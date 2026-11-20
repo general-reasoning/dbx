@@ -107,17 +107,23 @@ needs no VPN and no open ports.
 
 3. Start the workspace. These commands only reach a workspace that is RUNNING.
 
-### Each shell
+### Using it
 
 ```bash
+dbx.anyscale_workspace_setup --name my-workspace      # once, and after each restart
 export DBX_STORAGE_OPTIONS=`dbx.anyscale_storage_options --name my-workspace`
 export DBX_DATALAKE=`dbx.anyscale_datalake --name my-workspace --root /mnt/cluster_storage/datalake`
 hyp --journal
 ```
 
-- `dbx.anyscale_storage_options` prints `config=~/.dbx/anyscale/<workspace id>/config`.
-  That is the ssh config for reaching the workspace, which is what an
-  Anyscale datalake needs in `DBX_STORAGE_OPTIONS`. Unlike a
+- `dbx.anyscale_workspace_setup` makes the workspace reachable over ssh (see
+  [What it sets up](#what-it-sets-up)) and prints nothing. It is the one
+  command that changes anything, and you run it once, then again after each
+  workspace restart.
+- `dbx.anyscale_storage_options` prints `config=~/.dbx/anyscale/<workspace id>/config`,
+  the ssh config that the setup writes. That is what an Anyscale datalake needs
+  in `DBX_STORAGE_OPTIONS`. It only names the file, and warns if the setup
+  hasn't run yet. Unlike a
   [plain ssh host](#a-datalake-on-another-host-over-ssh), the workspace is not
   in `~/.ssh/config` unless you [include it](#plain-ssh-and-remote-python).
 - `dbx.anyscale_datalake` prints `ssh://<workspace id>/mnt/cluster_storage/datalake`.
@@ -144,12 +150,15 @@ Set the variables once and the commands need only `--root`:
 
 ```bash
 export ANYSCALE_WORKSPACE_NAME=my-workspace
+dbx.anyscale_workspace_setup
 export DBX_STORAGE_OPTIONS=`dbx.anyscale_storage_options`
 export DBX_DATALAKE=`dbx.anyscale_datalake --root /mnt/cluster_storage/datalake`
 ```
 
-`--id` is faster for `dbx.anyscale_datalake`: with an id it makes no Anyscale
-API call, and with a name it has to look the id up.
+`--id` is faster for `dbx.anyscale_storage_options` and
+`dbx.anyscale_datalake`: with an id they make no Anyscale API call, and with a
+name they have to look the id up. With an id, their output never changes, so
+you can write it into your shell profile instead of running them there.
 
 ### From Python
 
@@ -158,6 +167,7 @@ import fsspec
 from dbx import anyscale
 
 ws = dict(name='my-workspace')
+anyscale.workspace_setup(**ws)  # once, and after each restart
 fs, root = fsspec.url_to_fs(anyscale.datalake('/mnt/cluster_storage/datalake', **ws),
                             **anyscale.storage_options(**ws))
 fs.ls(root)
@@ -175,12 +185,14 @@ Include ~/.dbx/anyscale/*/config
 This also makes the workspace reachable by anything that starts a process on
 the datalake's host through plain `ssh`, such as `hyp --remote-python` and
 [`SshRay`](#a-ray-head-on-the-datalakes-host-sshray). Run
-`dbx.anyscale_storage_options` first, because it writes the config.
+`dbx.anyscale_workspace_setup` first, because it writes the config.
 
 ### After the workspace restarts
 
-Run `dbx.anyscale_storage_options` again. It prints the same thing, so you
-don't need to re-export anything. It's needed because a restart gives the
+Run `dbx.anyscale_workspace_setup` again, or any of its aliases:
+`dbx.anyscale_workspace_refreshed`, `dbx-anyscale-setup` or
+`dbx-anyscale-refresh`. You don't need to re-export anything: the
+storage options and datalake url name the same files and paths as before. It's needed because a restart gives the
 workspace a new cluster, with a new host key and a new sshd config (see the
 next section). The access token is not a reason to rerun it: a fresh token is
 fetched on every connection.
@@ -203,7 +215,7 @@ then hands the connection to Anyscale's own WebSocket proxy script.
 
 **On the workspace:** the workspace's own sshd runs as `ray` from
 `/tmp/ray/ssh/sshd_config`, and that config serves no sftp, which fsspec needs.
-If sftp is refused, `dbx.anyscale_storage_options` adds
+If sftp is refused, `dbx.anyscale_workspace_setup` adds
 `Subsystem sftp internal-sftp` to that file and sends the sshd a HUP to reread
 it. Sessions that are already open are not affected. It changes nothing else,
 and the change goes away when the workspace restarts.
@@ -216,7 +228,7 @@ and the change goes away when the workspace restarts.
 - **Auth errors from the Anyscale API**: run `anyscale login` again.
 - **`Can't create any SFTP connections!`** from sshfs: the workspace's sshd is
   not serving sftp. This is usually because the workspace restarted. Run
-  `dbx.anyscale_storage_options` again.
+  `dbx.anyscale_workspace_setup` again.
 - **To debug the tunnel**: `ANYSCALE_SSH_DEBUG=1 ssh -v -F ~/.dbx/anyscale/<id>/config <id>`.
 
 ## A Ray head on the datalake's host: SshRay

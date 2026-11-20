@@ -10,6 +10,7 @@ Anyscale, which is why `dbx.kube` and `dbx.container` ask for it (`anyscale=True
 
 A workspace as a datalake: fsspec over ssh, the way `anyscale workspace_v2 ssh` connects. From the shell:
 
+    dbx.anyscale_workspace_setup --name my-workspace     # once, and after each restart
     export DBX_STORAGE_OPTIONS=`dbx.anyscale_storage_options --name my-workspace`
     export DBX_DATALAKE=`dbx.anyscale_datalake --name my-workspace --root /mnt/cluster_storage/lake`
     hyp --journal
@@ -43,12 +44,14 @@ variables stay good across the token's expiry.
 
 The workspace end needs two things the Anyscale CLI does not: a host key to
 verify, and an sshd that serves sftp, which a workspace's own -- run as `ray`
-from `/tmp/ray/ssh/sshd_config` -- does not. `ssh_config()` connects once to
+from `/tmp/ray/ssh/sshd_config` -- does not. `workspace_setup()` connects once to
 pin the host key in `known_hosts` beside the config and, if sftp is refused,
 adds `Subsystem sftp internal-sftp` to that sshd's config and reloads it. Both
 last as long as the workspace's cluster: after a restart, run
-`dbx.anyscale_storage_options` again -- it prints the same thing, so nothing
-needs re-exporting.
+`dbx.anyscale_workspace_setup` (or its alias, `dbx.anyscale_workspace_refreshed`)
+again. The setup is the one thing that reaches the workspace: the storage
+options and the datalake url only name where it put things, so neither changes
+with a restart and nothing needs re-exporting.
 
 `Include ~/.dbx/anyscale/*/config` at the top of `~/.ssh/config` makes `ssh
 <id>` reach the workspace too, which is how a remote python (`hyp
@@ -68,8 +71,9 @@ import sys
 
 
 __all__ = ['IMAGE', 'PYTHON', 'RAY', 'RUN_AS', 'WORKING_DIR', 'VENV_HOOKS', 'present', 'job_options',
-           'image_options', 'working_dir', 'storage_options', 'datalake', 'ssh_config', 'workspace_id',
-           'workspace_dir', 'proxy', 'storage_options_main', 'datalake_main', 'main']
+           'image_options', 'working_dir', 'storage_options', 'datalake', 'workspace_setup', 'ssh_config',
+           'workspace_id', 'workspace_dir', 'proxy', 'workspace_setup_main', 'storage_options_main',
+           'datalake_main', 'main']
 
 
 # Jobs and images ---------------------------------------------------------------------------------- #
@@ -98,7 +102,7 @@ CLOUD_ENV_VAR = 'ANYSCALE_CLOUD'
 PROJECT_ENV_VAR = 'ANYSCALE_PROJECT'
 
 # A Host block for asyncssh and OpenSSH alike. The host key is the one
-# `ssh_config()` pins in known_hosts; asyncssh holds to it, and OpenSSH, told
+# `workspace_setup()` pins in known_hosts; asyncssh holds to it, and OpenSSH, told
 # StrictHostKeyChecking=no as `anyscale workspace_v2 ssh` tells it, only warns
 # when a restarted cluster's differs.
 SSH_CONFIG = """\
@@ -155,8 +159,11 @@ def working_dir(default: str | None = None) -> str:
 
 
 def storage_options(*, id=None, name=None, cloud=None, project=None) -> dict:
-    """The fsspec storage options for a `datalake()` url on the workspace: the ssh config `ssh_config()` writes."""
-    return dict(config=ssh_config(id=id, name=name, cloud=cloud, project=project))
+    """The fsspec storage options for a `datalake()` url on the workspace: its `ssh_config()`, which `workspace_setup()` writes.
+
+    Only names the file: with an id, nothing is looked up or written.
+    """
+    return dict(config=ssh_config(workspace_id(id=id, name=name, cloud=cloud, project=project)))
 
 
 def datalake(root: str, *, id=None, name=None, cloud=None, project=None) -> str:
@@ -166,18 +173,28 @@ def datalake(root: str, *, id=None, name=None, cloud=None, project=None) -> str:
     return f"ssh://{_host_(workspace_id(id=id, name=name, cloud=cloud, project=project))}{posixpath.normpath(root)}"
 
 
-def ssh_config(*, id=None, name=None, cloud=None, project=None) -> str:
-    """The path of the workspace's ssh config, written -- with its key -- under `~/.dbx/anyscale/<id>`."""
+def workspace_setup(*, id=None, name=None, cloud=None, project=None) -> str:
+    """Make the workspace reachable over ssh, and return its id: once, and again after each restart.
+
+    Writes its key, a token and its `ssh_config()` under `~/.dbx/anyscale/<id>`,
+    then connects to pin its host key there and, if its sshd refuses sftp, to
+    give that sshd an sftp subsystem.
+    """
     from anyscale.workspace._private.workspace_sdk import PrivateWorkspaceSDK  # [anyscale]
     sdk = PrivateWorkspaceSDK()
     model = _running_workspace_(sdk, **_workspace_args_(id, name, cloud, project))
     _refresh_(sdk, model)
     proxy = shlex.join([sys.executable, '-m', 'dbx.anyscale', 'proxy', model.id])
-    path = os.path.join(workspace_dir(model.id), 'config')
+    path = ssh_config(model.id)
     _write_private_(path, SSH_CONFIG.format(host=_host_(model.id), key=_key_path_(model.id),
                                             known_hosts=_known_hosts_path_(model.id), proxy=proxy))
     asyncio.run(_prepare_(model.id, path))
-    return path
+    return model.id
+
+
+def ssh_config(workspace_id: str) -> str:
+    """The path of the workspace's ssh config, which `workspace_setup()` writes: `~/.dbx/anyscale/<id>/config`."""
+    return os.path.join(workspace_dir(workspace_id), 'config')
 
 
 def workspace_id(*, id=None, name=None, cloud=None, project=None) -> str:
@@ -210,11 +227,23 @@ def proxy(workspace_id: str):
                               '--token-file', _token_path_(workspace_id)])
 
 
+def workspace_setup_main(argv=None):
+    """`dbx.anyscale_workspace_setup`, alias `dbx.anyscale_workspace_refreshed`, `dbx-anyscale-setup`, `dbx-anyscale-refresh`: `workspace_setup()`, which prints nothing on success."""
+    prog = os.path.basename(sys.argv[0]) or 'dbx.anyscale_workspace_setup'
+    args = _workspace_parser_("Make a running Anyscale workspace reachable over ssh -- key, token, host key, sftp -- "
+                              "once, and again after each restart.", prog=prog).parse_args(argv)
+    with _cli_errors_(prog):
+        workspace_setup(id=args.id, name=args.name, cloud=args.cloud, project=args.project)
+
+
 def storage_options_main(argv=None):
-    """`dbx.anyscale_storage_options`: print the workspace's storage options, as `DBX_STORAGE_OPTIONS` reads them."""
-    args = _workspace_parser_("Print DBX_STORAGE_OPTIONS for a datalake on a running Anyscale workspace.").parse_args(argv)
+    """`dbx.anyscale_storage_options`: print the workspace's `storage_options()`, as `DBX_STORAGE_OPTIONS` reads them."""
+    args = _workspace_parser_("Print DBX_STORAGE_OPTIONS for a datalake on an Anyscale workspace: the ssh config "
+                              "dbx.anyscale_workspace_setup writes.").parse_args(argv)
     with _cli_errors_('dbx.anyscale_storage_options'):
         options = storage_options(id=args.id, name=args.name, cloud=args.cloud, project=args.project)
+    if not os.path.exists(options['config']):
+        print(f"dbx.anyscale_storage_options: no {options['config']} yet: run dbx.anyscale_workspace_setup", file=sys.stderr)
     print(';'.join(f"{k}={v}" for k, v in options.items()))
 
 
@@ -228,7 +257,7 @@ def datalake_main(argv=None):
 
 
 def main(argv=None):
-    """`python -m dbx.anyscale proxy <id>`: the ProxyCommand `ssh_config()` writes."""
+    """`python -m dbx.anyscale proxy <id>`: the ProxyCommand in the `ssh_config()` `workspace_setup()` writes."""
     parser = argparse.ArgumentParser(prog='python -m dbx.anyscale')
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('proxy', help="tunnel ssh's stdin and stdout to the workspace").add_argument('id')
@@ -311,8 +340,8 @@ async def _serves_sftp_(conn) -> bool:
         return False
 
 
-def _workspace_parser_(description: str) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=description)
+def _workspace_parser_(description: str, prog: str | None = None) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=prog, description=description)
     parser.add_argument('--id', help=f"the workspace's id (default: ${ID_ENV_VARS[0]}, else ${ID_ENV_VARS[1]})")
     parser.add_argument('--name', help=f"the workspace's name, when no id is given (default: ${NAME_ENV_VAR})")
     parser.add_argument('--cloud', help=f"with --name: the workspace's cloud (default: ${CLOUD_ENV_VAR})")

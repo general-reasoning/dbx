@@ -53,3 +53,17 @@ def test_ssh_config_reads_as_asyncssh_reads_it(tmp_path):
     assert config.get('IdentityFile') == ['/k.pem']
     assert config.get('UserKnownHostsFile') == ['/kh']
     assert config.get('ProxyCommand') == 'python -m dbx.anyscale proxy expwrk_ab1'
+
+
+def test_storage_options_only_name_the_ssh_config(no_anyscale_env, tmp_path):
+    no_anyscale_env.setattr(anyscale, 'HOME', str(tmp_path))
+    assert anyscale.storage_options(id='expwrk_ab1') == dict(config=str(tmp_path / 'expwrk_ab1' / 'config'))
+    assert not (tmp_path / 'expwrk_ab1').exists()
+
+
+def test_storage_options_main_warns_until_the_setup_has_run(no_anyscale_env, tmp_path, capsys):
+    no_anyscale_env.setattr(anyscale, 'HOME', str(tmp_path))
+    anyscale.storage_options_main(['--id', 'expwrk_ab1'])
+    out, err = capsys.readouterr()
+    assert out == f"config={tmp_path / 'expwrk_ab1' / 'config'}\n"
+    assert 'run dbx.anyscale_workspace_setup' in err

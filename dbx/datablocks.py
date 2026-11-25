@@ -4602,7 +4602,12 @@ class Datablock:
             TOPICS definitions.
         validate : bool, default True
             If True, asserts that `self.valid()` returns True after
-            the copy completes.  Set to False to skip post-copy validation.
+            the copy completes.  Set to False to copy a partial build -- one
+            stopped where it ran, to be finished here: a topic missing at the
+            source is skipped, and when the copy is not valid it is journaled
+            `UNSAFE_copy_from:PARTIAL`, not `:END`, which says the block is
+            built (`SPECIALIZATION_EVENTS`, and tools such as hyp). Either
+            note is the source; a skipped topic is named after it.
         always_copy_whole_dirpath : bool, default False
             If False (default), copies individual topic files via
             `self.path(topic)`.  If True, copies entire topic
@@ -4634,16 +4639,26 @@ class Datablock:
                         f"{self.__class__.__name__}.UNSAFE_copy_from() requires TOPICS"
                     )
                 topics_iter = tqdm.tqdm(topics, desc="UNSAFE_copy_from", unit="topic") if show_progress else topics
+                skipped = []
                 for topic in topics_iter:
-                    self._UNSAFE_copy_topic_(
-                        topic, anchorkeypath, topicpaths=topicpaths,
-                        always_copy_whole_dirpath=always_copy_whole_dirpath, show_progress=show_progress,
-                        **kwargs,
-                    )
+                    try:
+                        self._UNSAFE_copy_topic_(
+                            topic, anchorkeypath, topicpaths=topicpaths,
+                            always_copy_whole_dirpath=always_copy_whole_dirpath, show_progress=show_progress,
+                            **kwargs,
+                        )
+                    except FileNotFoundError:
+                        if validate:
+                            raise
+                        skipped.append(topic)
+                        self.log.warning(f"UNSAFE_copy_from: topic {topic!r} is not at {anchorkeypath}; skipped")
 
-            self.write_journal_entry(event="UNSAFE_copy_from:END", note=anchorkeypath, inline_note=True)
+            valid = self.validate()
             if validate:
-                assert self.validate(), f"Invalid Datablock after copy: {self}"
+                assert valid, f"Invalid Datablock after copy: {self}"
+            note = f"{anchorkeypath}; skipped, not at the source: {', '.join(skipped)}" if skipped else anchorkeypath
+            event = "UNSAFE_copy_from:END" if valid else "UNSAFE_copy_from:PARTIAL"
+            self.write_journal_entry(event=event, note=note, inline_note=True)
         except Exception as e:
             self.log.error(f"UNSAFE_copy_from: Error when trying to copy files from {anchorkeypath}")
             self.log.error(f"EXCEPTION: {e}")

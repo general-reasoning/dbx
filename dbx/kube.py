@@ -86,6 +86,10 @@ from .databits import dbx_repos, dbx_revisions
 
 __all__ = ['KubeCluster', 'KubeRun', 'KubeRunner', 'cluster', 'clusters', 'jobs', 'queues']
 
+# A cluster's `storage_options` may name an ssh ProxyCommand (`proxy_command`), which each SFTP connection runs for
+# a socket of its own (`dbx.sftp`); registered by name, so paramiko is imported only when an SFTP URL is opened.
+fsspec.register_implementation('sftp', 'dbx.sftp.ProxySFTPFileSystem', clobber=True)
+
 
 @dataclasses.dataclass
 class KubeCluster(_clusters_.Cluster):
@@ -95,8 +99,9 @@ class KubeCluster(_clusters_.Cluster):
     mounted read-only. *storage* maps a path prefix here to the URL of the same files on the
     cluster's own filesystem -- empty when the cluster mounts what this process sees -- and
     *storage_options* are what fsspec needs to reach those URLs: a dict, or `'module:function'`
-    returning one, for options that are not data (an SSH socket, an auth strategy) and so cannot be
-    journaled as the cluster's record. *options* are `job` options always given on this cluster
+    returning one, for options that are not data (an auth strategy) and so cannot be journaled as the
+    cluster's record. An SFTP proxy goes as `proxy_command`, a string, which each connection runs for
+    its own socket (`dbx.sftp`); a `sock` would be one stream, good for one connection only. *options* are `job` options always given on this cluster
     (`anyscale`, `venv`, `ray`, ...).
 
     What runs here: `submit` (a shell command, as a Job; a pipeline's call is `Pipeline.runner`),

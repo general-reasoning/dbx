@@ -7388,6 +7388,11 @@ class Datablock:
             _src_path = os.path.join(*topic, _topic_filename_(self._topicnode_(*topic)))
         if dst_path is not None:
             src_path = os.path.join(anchorkeypath, _src_path)
+            # Not there: nothing is written. A download may open its local file before it reads the remote one
+            # (SFTP's does), and the empty file it leaves would read as the topic, valid.
+            src_fs, _ = self._url_to_fs_(src_path)
+            if not src_fs.exists(src_path):
+                raise FileNotFoundError(src_path)
             self.log.detailed(f"Copying file {src_path} to {dst_path}")
             self._UNSAFE_copy_fs_(src_path=src_path, dst_path=dst_path, recursive=False)
 

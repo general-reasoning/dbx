@@ -733,7 +733,6 @@ def test_a_start_that_fails_in_the_background_is_said_in_the_terminal(tmp_path, 
     assert len(list((tmp_path / "logs").glob("hyp-*.log"))) == 1
 
 
-
 def test_a_docs_directorys_claude_runs_on_its_own_dot_claude_unless_one_is_named(monkeypatch, tmp_path):
     import os
     from hyp import app as app_mod

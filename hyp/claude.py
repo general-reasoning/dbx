@@ -1664,7 +1664,6 @@ class ClaudeWindow(EditableTitle, DocWindow):
         return "\n".join(lines)
 
 
-
 def said(body):
     """A saved transcript's *body* as what was said: its markup -- the `# Claude · <title>` heading, the `## You` and `## Claude` lines -- left out."""
     body = re.sub(r"^# Claude · .*$", "", body, flags=re.M)

@@ -150,8 +150,6 @@ class TestEvalJournal:
         assert len(j_multi) == 2
 
 
-
-
 class TestExecStatements:
 
     def test_statements_share_a_namespace_and_the_last_is_the_value(self, tmp_path, monkeypatch):

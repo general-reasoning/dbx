@@ -664,9 +664,6 @@ class TestDatablockJournalArgThreading:
             assert name not in members, f"{name!r} belongs on Pretty now"
 
 
-
-
-
 # ---------------------------------------------------------------------------
 # 8. A column recorded null
 # ---------------------------------------------------------------------------

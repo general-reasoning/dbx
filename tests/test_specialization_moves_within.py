@@ -72,7 +72,6 @@ def test_a_dotted_name_with_no_dict_to_go_in_raises(tmp_path):
         block.specialization_hashes()
 
 
-
 def test_a_field_holding_nothing_renames_nothing(tmp_path):
     """A partition with no collator renders as it is under a specialization renaming its collator's keys."""
     sp = Datablock.Specialization(spec={}, topics=SAME,

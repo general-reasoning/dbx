@@ -11184,4 +11184,3 @@ def _fscopy_item_callable_(src_item, dst_item, storage_options):
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-

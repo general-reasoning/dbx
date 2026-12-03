@@ -1219,5 +1219,3 @@ def test_specialization_reconstructs_legacy_list_topics():
     assert old.hash == new.get_hash(ModernListBlock.SPECIALIZATIONS[0])
     assert old.hash in new.specialization_hashes()
 
-
-

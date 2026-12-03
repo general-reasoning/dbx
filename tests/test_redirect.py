@@ -1036,13 +1036,6 @@ class TestNewRedirectFeatures:
             assert src.read('output') == f'data-{10 + i}'
 
 
-
-
-
-
-
-
-
 class TestDryValidate:
     """`dry_run` says what it WOULD record; `dry_validate` says whether the data
     it would then read is THERE.

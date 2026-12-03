@@ -80,8 +80,6 @@ class MultiTopicBlock(Datablock):
                 f.write(f"{topic}:{self.var.n}")
 
 
-
-
 class DirTopicBlock(Datablock):
     """Datablock where TOPICS[topic]=None — artifact is a whole directory.
 
@@ -147,7 +145,6 @@ class MixedTopicBlock(Datablock):
         return all(self.validtopic(t) for t in self.TOPICS)
 
 
-
 class CountingBlock(Datablock):
     """Tracks how many times __build__ is called (to verify skip-if-valid)."""
     TOPICS = {'counter': 'counter.txt'}
@@ -200,8 +197,6 @@ class TestInitialState:
     def test_multi_topic_starts_invalid(self, tmp_path):
         block = _make_block(MultiTopicBlock, tmp_path)
         assert block.valid() is False
-
-
 
 
 # ---------------------------------------------------------------------------

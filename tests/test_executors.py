@@ -172,7 +172,6 @@ def test_executor_devices_parameter():
     assert ex_mp.devices == ["cuda:0", "cuda:1"]
 
 
-
 class DiesOnArrival:
     """Unpickling it in the worker ends the worker: it dies before it reports."""
 

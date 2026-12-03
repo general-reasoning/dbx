@@ -599,7 +599,6 @@ def test_a_part_of_a_partition_not_built_is_not_valid(tmp_path):
     assert p.partitioned() and p.part(0).pullback().build().valid()
 
 
-
 def test_a_map_is_a_table_its_tablets_storing_their_lots(tmp_path):
     """A part's map builds its tablets, in parallel, each storing its lot -- resolved once, from the partition."""
     p = bag_partition(tmp_path / 'p', bags(tmp_path))

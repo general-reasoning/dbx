@@ -1173,4 +1173,3 @@ class TestValidTabletAndSentinels:
         assert all(isinstance(v, (bool, np.bool_)) for v in valid_res)
         assert all(isinstance(r, (bool, np.bool_)) for r in red_res)
 
-

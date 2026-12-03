@@ -88,7 +88,6 @@ class DummyModelEvaluatorFactory(ModelEvaluatorBuilder):
         return DummyModel()
 
 
-
 def _fit_eval_(url, featuretable, tag='split'):
     """Two folds of the feature table -- one tablet each -- as a probe's fit_table and eval_table."""
     from dbx.dataparts import DatatablePartition

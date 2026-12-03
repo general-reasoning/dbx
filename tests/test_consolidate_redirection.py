@@ -14,6 +14,7 @@ import pytest
 from dataclasses import dataclass
 
 from dbx.datablocks import DATAFILE, Datablock
+import dbx
 from dbx.journals import BuildJournal
 
 
@@ -288,3 +289,9 @@ class TestTheCrawl:
         assert set(reports['event']) == {'UNSAFE_consolidate_redirection', 'UNSAFE_redirect'}
         back = reports.loc[reports['event'] == 'UNSAFE_redirect', 'consolidated_into']
         assert set(back) <= set(rows['anchorkeypath'])
+
+    def test_dbx_dispatches_to_the_build_journal(self, tmp_path):
+        source = built(tmp_path)
+        redirected(tmp_path, source)
+        rows = dbx.UNSAFE_consolidate_redirections(datalake=str(tmp_path))
+        assert list(rows['status']) == ['dry run']

@@ -1660,6 +1660,13 @@ def journal(cls_anchor_or_df=None, loc=None, **kwargs):
     return buildjournal(cls_anchor_or_df, loc, **kwargs)
 
 
+def UNSAFE_consolidate_redirections(anchors=None, **kwargs) -> 'pd.DataFrame | None':
+    """`BuildJournal.UNSAFE_consolidate_redirections`: every redirected datablock under *anchors* -- every anchor of
+    the datalake by default -- made to own its data (`Datablock.UNSAFE_consolidate_redirection`). A dry run by
+    default; *kwargs* are that method's."""
+    return BuildJournal.UNSAFE_consolidate_redirections(anchors, **kwargs)
+
+
 def constructed(anchor=None, *, event=..., datalake=None, storage_options=None,
                 n_workers=8, **filters) -> 'BuildJournalFrame':
     """The build journal entries of what was CONSTRUCTED: built, redirected, copied in, or noted.

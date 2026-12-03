@@ -1,6 +1,6 @@
 ---
 name: python-style
-description: The Python style rules in this repo that are not about class layout - one entry per line in a dict or keyword call that spans lines; a Datablock instance is named dblk or datablock, never block, in code and in prose, including what is said to the user; imports go at module level, except to break a circular import or to defer a heavy or questionable dependency like torch or ray; strings are formatted with f-strings, not % or .format(), except for a named template filled elsewhere; a section of computation is bracketed in log lines with Datalog.section(), not hand-written BEGIN/END lines; dbx commands are run through dbx.exec or dbx.pprint, even from Python, so that the exec journal records them; and docstrings and comments carry no reStructuredText or Sphinx markup - no :meth:/:func:/:class: roles (name it in single backticks), no double backticks, no :: before an example, no #: comments; a string meant to hold backticks, as a Markdown fence, is not a docstring and stays. Load when writing or reviewing any Python in dbx or hyp, writing a docstring or comment, adding an import, formatting a string, logging the start and end of a step, or running a dbx command. For member order and private naming, load class-layout.
+description: The Python style rules in this repo that are not about class layout - one entry per line in a dict or keyword call that spans lines; a Datablock instance is named dblk or datablock, never block, in code and in prose, including what is said to the user; the dbx-free code and data structures a Datablock wraps are its backend, backblock or backend datablock, always with a lower-case d; imports go at module level, except to break a circular import or to defer a heavy or questionable dependency like torch or ray; strings are formatted with f-strings, not % or .format(), except for a named template filled elsewhere; a section of computation is bracketed in log lines with Datalog.section(), not hand-written BEGIN/END lines; dbx commands are run through dbx.exec or dbx.pprint, even from Python, so that the exec journal records them; and docstrings and comments carry no reStructuredText or Sphinx markup - no :meth:/:func:/:class: roles (name it in single backticks), no double backticks, no :: before an example, no #: comments; a string meant to hold backticks, as a Markdown fence, is not a docstring and stays. Load when writing or reviewing any Python in dbx or hyp, writing a docstring or comment, adding an import, formatting a string, logging the start and end of a step, or running a dbx command. For member order and private naming, load class-layout.
 ---
 
 # Python style
@@ -90,6 +90,17 @@ A Datablock *class* is `cls` or `dblk_cls`. Existing names (`block=` keyword
 arguments of the public API, `Datastack.block`, `_block_record_`) stay until
 renamed on purpose -- a public keyword renamed is a break for its callers --
 but new code, and code you are rewriting anyway, uses `dblk`.
+
+### A Datablock's dbx-free side is its backend
+
+The dbx-free code and data structures a Datablock wraps -- the module it calls
+to build and read (a class's `BACKEND`, e.g. `sctx.models.qwen_vl`), and the
+plain class over its topics' files (e.g. `sctx`'s `Recordings`) -- are its
+**backend**, also called its **backblock** or **backend datablock**, in code,
+docs and anything said to the user. Lower-case "datablock" there, always:
+a backend datablock is not a dbx `Datablock` and must not read as one. A
+capital D means dbx's class and nothing else. "Backblock" is the one
+"-block" word allowed; a Datablock is still never a "block".
 
 ## Format strings with f-strings
 

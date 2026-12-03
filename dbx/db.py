@@ -159,7 +159,12 @@ def unlock(*targets: str, all: bool = False, url: str | None = None) -> pd.DataF
 # The server
 # --------------------------------------------------------------------------------------------- #
 
-def init(file: str, *, host: str, port: int = 5432, user: str = 'dbx', database: str = 'dbx',
+def init(file: str,
+         *,
+         host: str,
+         port: int = 5432,
+         user: str = 'dbx',
+         database: str = 'dbx',
          force: bool = False) -> str:
     """Write *file*: `export DBX_DB=postgresql://<user>:<password>@<host>:<port>/<database>`, a new password, mode 600.
 

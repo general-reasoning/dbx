@@ -559,7 +559,9 @@ class TestLoadWeightsOnly:
         with pytest.raises(ValueError, match='nothing loaded'):
             still._load_weights_only_(still.lightning_module, path, why='test')
 
-    def test_the_checkpoint_does_not_choose_the_device(self, still, tmp_path,
+    def test_the_checkpoint_does_not_choose_the_device(self,
+                                                       still,
+                                                       tmp_path,
                                                        monkeypatch):
         """Staged on the host, whatever device saved it.
 

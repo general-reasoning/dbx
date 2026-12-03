@@ -3015,7 +3015,10 @@ class Datablock:
     def __read__(self, *topicpath):
         raise NotImplementedError()
 
-    def __expand_spec__(self, expansion='repr', *, legacy: 'bool | None' = None,
+    def __expand_spec__(self,
+                        expansion='repr',
+                        *,
+                        legacy: 'bool | None' = None,
                         legacy_typing: 'bool | None' = None):
         """
             . legacy: override LEGACY_NORM or LEGACY_SIGNATURE for the 'signature' expansion.
@@ -3181,13 +3184,11 @@ class Datablock:
     #IDS: END
 
     #PATHS: BEGIN
-    def __path__(
-        self,
-        *topicpath,
-        ensure_dirpath: bool = False,
-        bare: bool = False,
-        local: bool = False,
-    ):
+    def __path__(self,
+                 *topicpath,
+                 ensure_dirpath: bool = False,
+                 bare: bool = False,
+                 local: bool = False):
         """Default path resolution for topics. May be implemented/overridden by specializations."""
         topicpath = self._normtopic_(topicpath)
         node = self._topicnode_(*topicpath)
@@ -3724,7 +3725,13 @@ class Datablock:
         src = self.path(topic, local=True) if path is None else os.path.join(root, path)
         return self.push(src, dst)
 
-    def synclocal(self, topic, *, suffix=None, key=None, validate=None, latest: bool = False,
+    def synclocal(self,
+                  topic,
+                  *,
+                  suffix=None,
+                  key=None,
+                  validate=None,
+                  latest: bool = False,
                   show_progress: bool = False):
         """Sync entries of directory-topic *topic* to local staging.
 
@@ -3833,14 +3840,22 @@ class Datablock:
         """`note`, under the event `'touch'`: the block marked constructed, as it stands -- its data there, however they got there."""
         return self.note(note, event='touch', inline=inline, message=message)
 
-    def update_tree(self, note: str | None = None, *, inline: bool = False, skips: str | None = 'TREE_SKIP_BUILDING',
+    def update_tree(self,
+                    note: str | None = None,
+                    *,
+                    inline: bool = False,
+                    skips: str | None = 'TREE_SKIP_BUILDING',
                     exclude_self: bool = False):
         """`update` every block of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
         for _, block in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
             block.update(note, inline=inline)
         return self
 
-    def touch_tree(self, note: str | None = None, *, inline: bool = False, skips: str | None = 'TREE_SKIP_BUILDING',
+    def touch_tree(self,
+                   note: str | None = None,
+                   *,
+                   inline: bool = False,
+                   skips: str | None = 'TREE_SKIP_BUILDING',
                    exclude_self: bool = False):
         """`touch` every block of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
         for _, block in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
@@ -3946,7 +3961,11 @@ class Datablock:
             if isinstance(c, Datablock):
                 c._adopt_exempt_(seen)
 
-    def walk_tree(self, skips: str | None = 'TREE_SKIP_BUILDING', *, exclude_self: bool = False, adopt: bool = False,
+    def walk_tree(self,
+                  skips: str | None = 'TREE_SKIP_BUILDING',
+                  *,
+                  exclude_self: bool = False,
+                  adopt: bool = False,
                   skip_callback=None):
         """Every block of this one's tree, bottom up, each once: `(path, block)`, *path* the spec keys from this one to it.
 
@@ -4171,12 +4190,21 @@ class Datablock:
             self.log.detailed(f"redirected: error checking .redirection topic: {e}")
             return False
 
-    def UNSAFE_redirect(self, *, redirector: Callable|None = None, journal: BuildJournalFrame|None = None, filter: dict|None = None, topic_map: dict|None = None,
-                        paths: dict|None = None, topics: list|None = None,
+    def UNSAFE_redirect(self,
+                        *,
+                        redirector: Callable|None = None,
+                        journal: BuildJournalFrame|None = None,
+                        filter: dict|None = None,
+                        topic_map: dict|None = None,
+                        paths: dict|None = None,
+                        topics: list|None = None,
                         specialization: 'Datablock.Specialization | None' = None,
                         merge: bool = False,
-                        dry_run: bool = False, dry_validate: bool = False,
-                        validate: bool = False, remote: bool | Remote = False, OVERRIDE: bool = False):
+                        dry_run: bool = False,
+                        dry_validate: bool = False,
+                        validate: bool = False,
+                        remote: bool | Remote = False,
+                        OVERRIDE: bool = False):
         """Record that this block's topics are read from somewhere else and the location of this somewhere else.
 
         *topics* redirects only the topics it names. Every other topic reads as
@@ -4481,9 +4509,15 @@ class Datablock:
                          f"{'reads its own data again' if had else 'was not redirected'}")
         return had
 
-    def UNSAFE_consolidate_redirection(self, *, clear: bool = False, redirect_back: bool = False, link: bool = True,
-                                       overwrite: bool = False, references: dict | None = None,
-                                       dry_run: bool = False, OVERRIDE: bool = False) -> dict | None:
+    def UNSAFE_consolidate_redirection(self,
+                                       *,
+                                       clear: bool = False,
+                                       redirect_back: bool = False,
+                                       link: bool = True,
+                                       overwrite: bool = False,
+                                       references: dict | None = None,
+                                       dry_run: bool = False,
+                                       OVERRIDE: bool = False) -> dict | None:
         """Make this datablock's redirected data its own: copy it in, then clear the redirection.
 
         Each redirected topic's data -- where its redirection leads, chained
@@ -4857,9 +4891,16 @@ class Datablock:
         """
         return self.path(*topic.split('/'))
 
-    def UNSAFE_ship(self, targets=None, /, *, relocate: dict | None = None,
-                    OVERRIDE: bool = False, overwrite: bool = False,
-                    validate: bool = True, show_progress: bool = True, pack: bool = False):
+    def UNSAFE_ship(self,
+                    targets=None,
+                    /,
+                    *,
+                    relocate: dict | None = None,
+                    OVERRIDE: bool = False,
+                    overwrite: bool = False,
+                    validate: bool = True,
+                    show_progress: bool = True,
+                    pack: bool = False):
         """Copy named topics OUT, to locations a reader needs no dbx to find.
 
         The outbound mirror of `UNSAFE_copy_from`: that one takes one source
@@ -4954,9 +4995,16 @@ class Datablock:
             targets[topic] = f"{base}/{os.path.relpath(src, self.dirpath())}"
         return targets
 
-    def UNSAFE_ship_tag(self, root, topics=None, /, *, relocate: dict | None = None,
-                        OVERRIDE: bool = False, overwrite: bool = False,
-                        validate: bool = True, show_progress: bool = True):
+    def UNSAFE_ship_tag(self,
+                        root,
+                        topics=None,
+                        /,
+                        *,
+                        relocate: dict | None = None,
+                        OVERRIDE: bool = False,
+                        overwrite: bool = False,
+                        validate: bool = True,
+                        show_progress: bool = True):
         """`UNSAFE_ship` every topic -- or the *topics* named -- to `{root}/{tag}`.
 
         Sugar for `UNSAFE_ship(self.ship_tag_targets(root, topics))`: a tagged block
@@ -4967,9 +5015,15 @@ class Datablock:
         return self.UNSAFE_ship(self.ship_tag_targets(root, topics), relocate=relocate, OVERRIDE=OVERRIDE,
                                 overwrite=overwrite, validate=validate, show_progress=show_progress)
 
-    def UNSAFE_ship_redirect(self, targets=None, /, *, relocate: dict | None = None,
-                             OVERRIDE: bool = False, overwrite: bool = False,
-                             validate: bool = True, show_progress: bool = True):
+    def UNSAFE_ship_redirect(self,
+                             targets=None,
+                             /,
+                             *,
+                             relocate: dict | None = None,
+                             OVERRIDE: bool = False,
+                             overwrite: bool = False,
+                             validate: bool = True,
+                             show_progress: bool = True):
         """Ship, then read the shipped topics from where they were shipped.
 
         After this the shipped location is the single source of truth: `read`
@@ -5035,7 +5089,11 @@ class Datablock:
             s.startswith('@') or s.startswith('$') or s.startswith('#')
         )
 
-    def quote(self, *, deslash: int = 0, cite: bool = False, pretty: bool = False,
+    def quote(self,
+              *,
+              deslash: int = 0,
+              cite: bool = False,
+              pretty: bool = False,
               tailkwargs: bool = True):
         """The evaluable `$fqcn(...)` specline that makes this datablock again, operating as it does.
 
@@ -5090,8 +5148,12 @@ class Datablock:
         self.log.detailed(f"repr: ------------> {r=}")
         return r
 
-    def cite(self, *, deslash: int = 2, pretty: bool = True,
-             tailkwargs: bool = False, _indent: str = ''):
+    def cite(self,
+             *,
+             deslash: int = 2,
+             pretty: bool = True,
+             tailkwargs: bool = False,
+             _indent: str = ''):
         """Every identity-affecting setting of the datablock graph, at a glance.
 
         Every nested datablock is expanded in place, an indented block of its
@@ -5157,10 +5219,16 @@ class Datablock:
         self.log.detailed(f"cite: ------------> {cite=}")
         return cite
 
-    def signaturestr(self, *, deslash: bool = False, legacy: bool | None = None,
-                  legacy_typing: bool | None = None,
-                  legacy_signature: bool | None = None, pretty: bool = False,
-                  omit=(), redirect_vars=None, nested=None):
+    def signaturestr(self,
+                     *,
+                     deslash: bool = False,
+                     legacy: bool | None = None,
+                     legacy_typing: bool | None = None,
+                     legacy_signature: bool | None = None,
+                     pretty: bool = False,
+                     omit=(),
+                     redirect_vars=None,
+                     nested=None):
         """The base identity string that `typestr` -- and hence `hash` and `code` -- is built from.
 
         Two independent opt-outs, because they were two different things
@@ -5223,18 +5291,16 @@ class Datablock:
         """Alias for `signaturestr` for backwards compatibility."""
         return self.signaturestr(*args, **kwargs)
 
-    def diffsignature(
-        self,
-        other_signature: 'Datablock | BuildJournalEntry | str | None' = ABSENT,
-        *,
-        journal: 'BuildJournalFrame | BuildJournalEntry | dict | str | int | None' = None,
-        raw: bool = False,
-        deslash: bool = False,
-        legacy: 'bool | None' = None,
-        recursive: bool = True,
-        report: bool = False,
-        maxlen: 'int | None' = 160,
-    ) -> 'dict | str':
+    def diffsignature(self,
+                      other_signature: 'Datablock | BuildJournalEntry | str | None' = ABSENT,
+                      *,
+                      journal: 'BuildJournalFrame | BuildJournalEntry | dict | str | int | None' = None,
+                      raw: bool = False,
+                      deslash: bool = False,
+                      legacy: 'bool | None' = None,
+                      recursive: bool = True,
+                      report: bool = False,
+                      maxlen: 'int | None' = 160) -> 'dict | str':
         """Diff this datablock's signature against another signature, key by key."""
         if isinstance(other_signature, Datablock):
             other_signature = other_signature.signaturestr(legacy=legacy)
@@ -5313,10 +5379,15 @@ class Datablock:
     def diffnorm(self, *args, **kwargs):
         return self.diffsignature(*args, **kwargs)
 
-    def signature(self, *, legacy: 'bool | None' = None,
-                      legacy_typing: 'bool | None' = None,
-                      legacy_signature: 'bool | None' = None,
-                      deslash: bool = False, omit=(), redirect_vars=None, nested=None) -> dict:
+    def signature(self,
+                  *,
+                  legacy: 'bool | None' = None,
+                  legacy_typing: 'bool | None' = None,
+                  legacy_signature: 'bool | None' = None,
+                  deslash: bool = False,
+                  omit=(),
+                  redirect_vars=None,
+                  nested=None) -> dict:
         """The signature as a nested dict of correctly-typed values.
 
         Built from `var` via `_typed_specdict_`, so an `int` field comes
@@ -5348,11 +5419,14 @@ class Datablock:
         """Alias for `signaturestr` (defaults to pretty=True)."""
         return self.signaturestr(deslash=deslash, legacy=legacy, pretty=pretty)
 
-    def type(self, *, deslash: bool = False, legacy: 'bool | None' = None,
-                 legacy_typing: 'bool | None' = None,
-                 legacy_signature: 'bool | None' = None,
-                 specialization: 'Datablock.Specialization | None' = None,
-                 with_block: bool = True) -> dict:
+    def type(self,
+             *,
+             deslash: bool = False,
+             legacy: 'bool | None' = None,
+             legacy_typing: 'bool | None' = None,
+             legacy_signature: 'bool | None' = None,
+             specialization: 'Datablock.Specialization | None' = None,
+             with_block: bool = True) -> dict:
         """The full type as a dictionary: the structured form of `typestr`.
 
         *specialization* describes the narrower block that one names instead,
@@ -5388,14 +5462,12 @@ class Datablock:
         """Alias for `typestr` (defaults to pretty=True)."""
         return self.typestr(deslash=deslash, legacy=legacy, pretty=pretty)
 
-    def difftopics(
-        self,
-        other_topics=ABSENT,
-        *,
-        journal: 'dict | None' = None,
-        report: bool = False,
-        maxlen: 'int | None' = 160,
-    ) -> 'dict | str':
+    def difftopics(self,
+                   other_topics=ABSENT,
+                   *,
+                   journal: 'dict | None' = None,
+                   report: bool = False,
+                   maxlen: 'int | None' = 160) -> 'dict | str':
         """Diff this block's topics against another's, the way `signature` sees them.
 
         Compares `_topics_signature_` -- the very segments the signature is
@@ -5480,15 +5552,13 @@ class Datablock:
             return None
         return (mine, other_version)
 
-    def diff(
-        self,
-        other=ABSENT,
-        *,
-        journal: 'dict | None' = None,
-        report: bool = False,
-        maxlen: 'int | None' = 160,
-        **kwargs,
-    ) -> 'Diff | tuple':
+    def diff(self,
+             other=ABSENT,
+             *,
+             journal: 'dict | None' = None,
+             report: bool = False,
+             maxlen: 'int | None' = 160,
+             **kwargs) -> 'Diff | tuple':
         """Diff this block against another across all three signature components."""
         if other is not ABSENT and not isinstance(other, (Datablock, BuildJournalEntry)) and journal is None:
             raise TypeError(f"diff requires a Datablock or BuildJournalEntry, got {type(other).__name__}: {other!r}")
@@ -5531,11 +5601,15 @@ class Datablock:
             return "no differences"
         return '\n'.join(lines)
 
-    def typestr(self, *, deslash: bool = False, legacy: 'bool | None' = None,
-             legacy_typing: 'bool | None' = None,
-             legacy_signature: 'bool | None' = None, pretty: bool = False,
-             specialization: 'Datablock.Specialization | None' = None,
-             with_block: bool = True):
+    def typestr(self,
+                *,
+                deslash: bool = False,
+                legacy: 'bool | None' = None,
+                legacy_typing: 'bool | None' = None,
+                legacy_signature: 'bool | None' = None,
+                pretty: bool = False,
+                specialization: 'Datablock.Specialization | None' = None,
+                with_block: bool = True):
         """The identity string `hash` is the sha256 of.
 
         *specialization* renders the identity of the NARROWER block that one
@@ -5599,7 +5673,9 @@ class Datablock:
             tp = tp.replace('\\', '')
         return tp
 
-    def get_hash(self, specialization: 'Datablock.Specialization | None' = None, *,
+    def get_hash(self,
+                 specialization: 'Datablock.Specialization | None' = None,
+                 *,
                  with_block: bool = True):
         """This block's hash, or the hash of one of its `SPECIALIZATIONS`.
 
@@ -5810,13 +5886,11 @@ class Datablock:
         )
         return None
 
-    def path(
-        self,
-        *topicpath,
-        ensure_dirpath: bool = False,
-        bare: bool = False,
-        local: bool = False,
-    ):
+    def path(self,
+             *topicpath,
+             ensure_dirpath: bool = False,
+             bare: bool = False,
+             local: bool = False):
         """Return the path for a topic, using self._redirected_paths_ if available, falling back onto anchorkeypath/topic."""
         if not local:
             red_paths = self._redirected_paths_
@@ -5941,14 +6015,12 @@ class Datablock:
         return size(self.list(*self._normtopic_(topicpath), local=local))
 
 
-    def dirpath(
-        self,
-        *topicpath,
-        ensure: bool = False,
-        list: bool = False,
-        local: bool = False,
-        redirect: bool = True,
-    ):
+    def dirpath(self,
+                *topicpath,
+                ensure: bool = False,
+                list: bool = False,
+                local: bool = False,
+                redirect: bool = True):
         """The directory for a topic, one path segment per level.
 
         A group has a directory of its own -- `dirpath('data')` is the parent
@@ -6052,10 +6124,18 @@ class Datablock:
     def anchorpath(self):
         return self._anchorpath_()
 
-    def write_journal_entry(self, event: str, *, note: str = None, inline_note: bool = False,
-                            message: str = None, inline_message: bool = False, journal_prefix: str = '',
-                            redirection: 'str | dict | None' = None, columns: dict | None = None,
-                            cluster: str | None = None, run: str | None = None):
+    def write_journal_entry(self,
+                            event: str,
+                            *,
+                            note: str = None,
+                            inline_note: bool = False,
+                            message: str = None,
+                            inline_message: bool = False,
+                            journal_prefix: str = '',
+                            redirection: 'str | dict | None' = None,
+                            columns: dict | None = None,
+                            cluster: str | None = None,
+                            run: str | None = None):
         """Write one journal entry for *event*, under the current `BuildJournal` session. See `BuildJournal.write`."""
         return BuildJournal.write(self, event, note=note, inline_note=inline_note,
                                  message=message, inline_message=inline_message,
@@ -6450,8 +6530,12 @@ class Datablock:
         loaded = object.__getattribute__(self.var, name)
         return loaded.term if isinstance(loaded, Datablock.VAR.LazyLoader) else loaded
 
-    def _typed_specdict_(self, *, legacy: 'bool | None' = None, omit=(),
-                         redirect_vars=None, nested=None) -> dict:
+    def _typed_specdict_(self,
+                         *,
+                         legacy: 'bool | None' = None,
+                         omit=(),
+                         redirect_vars=None,
+                         nested=None) -> dict:
         """The spec as real Python values -- ints as ints, blocks as sub-dicts.
 
         Built from `self.var`, NOT by parsing the rendered signature. The
@@ -7687,8 +7771,14 @@ class Datablock:
         else:
             self._UNSAFE_copy_fs_(src_path=src_path, dst_path=dst_path, recursive=True, show_progress=show_progress)
 
-    def _UNSAFE_ship_topic_(self, topic, target, *, overwrite: bool = False,
-                            relocate: dict | None = None, show_progress: bool = False, pack: bool = False):
+    def _UNSAFE_ship_topic_(self,
+                            topic,
+                            target,
+                            *,
+                            overwrite: bool = False,
+                            relocate: dict | None = None,
+                            show_progress: bool = False,
+                            pack: bool = False):
         """Copy one topic OUT to *target*. Returns `{topic: target}` as shipped.
 
         The outbound counterpart of `_UNSAFE_copy_topic_`, and the same
@@ -7807,8 +7897,14 @@ class Datablock:
             out = {name: out}
         return out
 
-    def _UNSAFE_copy_topic_(self, topic, anchorkeypath, *, topicpaths=None, always_copy_whole_dirpath: bool = False,
-                            show_progress: bool = False, **kwargs):
+    def _UNSAFE_copy_topic_(self,
+                            topic,
+                            anchorkeypath,
+                            *,
+                            topicpaths=None,
+                            always_copy_whole_dirpath: bool = False,
+                            show_progress: bool = False,
+                            **kwargs):
         """Copy one topic's data from anchorkeypath into this Datablock.
 
         Dispatches to `_UNSAFE_copy_topic_dir_` or
@@ -9180,13 +9276,11 @@ class DatablockValidationChecker:
 class DatablockSignatureMatcher:
     """Lightweight callable that checks if a block at index `idx` matches signature, tag, and/or path pattern clauses."""
 
-    def __init__(
-        self,
-        idx: int,
-        signature_clauses: list[tuple] | None = None,
-        tag_clauses: list[tuple] | None = None,
-        path_clauses: list[tuple] | None = None,
-    ):
+    def __init__(self,
+                 idx: int,
+                 signature_clauses: list[tuple] | None = None,
+                 tag_clauses: list[tuple] | None = None,
+                 path_clauses: list[tuple] | None = None):
         self.idx = idx
         self.signature_clauses = signature_clauses
         self.tag_clauses = tag_clauses
@@ -9233,8 +9327,14 @@ class InvalidBlocksError(RuntimeError):
                                       "adopted: build it without its specializations"),
     }
 
-    def __init__(self, stack, invalid, *, state: str | None = None, reader: str | None = None,
-                 validation: str = 'valid', reasons: dict | None = None):
+    def __init__(self,
+                 stack,
+                 invalid,
+                 *,
+                 state: str | None = None,
+                 reader: str | None = None,
+                 validation: str = 'valid',
+                 reasons: dict | None = None):
         self.stack = stack
         self.invalid = list(invalid)
         reasons = reasons or {}
@@ -9491,8 +9591,11 @@ class Datastack(Datablock):
             return entries
         return {**entries, 'BLOCK': block if isinstance(block, str) else block.fqcn}
 
-    def specialize(self, journal=None, parallelization: str | None = None,
-                   n_workers: int | None = None, **kwargs):
+    def specialize(self,
+                   journal=None,
+                   parallelization: str | None = None,
+                   n_workers: int | None = None,
+                   **kwargs):
         """Install block and stack specializations without building any unspecialized topics."""
         # The blocks' journal is read by the adoption, and only if a block needs it.
         self.specialize_blocks(journal=journal, parallelization=parallelization,
@@ -9501,8 +9604,12 @@ class Datastack(Datablock):
         super().specialize(journal=stack_journal)
         return self
 
-    def specialize_blocks(self, parallelization: str | None = None, n_workers: int | None = None,
-                          journal=None, validation: str | None = None, **kwargs) -> pd.Series | None:
+    def specialize_blocks(self,
+                          parallelization: str | None = None,
+                          n_workers: int | None = None,
+                          journal=None,
+                          validation: str | None = None,
+                          **kwargs) -> pd.Series | None:
         """Install the specialization each block that is not valid resolves -- building nothing (parallelized).
 
         The block half of `specialize`, whatever the stack's own state:
@@ -9807,8 +9914,11 @@ class Datastack(Datablock):
             return series[series]
         return series
 
-    def _check_blocks_(self, validation: str | None = None, parallelization: str | None = None,
-                       n_workers: int | None = None, **kwargs):
+    def _check_blocks_(self,
+                       validation: str | None = None,
+                       parallelization: str | None = None,
+                       n_workers: int | None = None,
+                       **kwargs):
         """`(valid, paths)`: whether each block is valid, and each block's path -- None when the manifest vouched."""
         n = self.n_blocks
         if n == 0:
@@ -9859,8 +9969,12 @@ class Datastack(Datablock):
     # The name `blocks_redirected` had first.
     redirected_blocks = blocks_redirected
 
-    def get_block_redirections(self, parallelization: str | None = None, n_workers: int | None = None,
-                               journal=None, redirected_only: bool = False, **kwargs) -> pd.Series:
+    def get_block_redirections(self,
+                               parallelization: str | None = None,
+                               n_workers: int | None = None,
+                               journal=None,
+                               redirected_only: bool = False,
+                               **kwargs) -> pd.Series:
         """Each block's `Redirection`, or None, as a Series indexed by block (parallelized).
 
         Resolving one reads the journal its entries are in, unlike
@@ -9891,8 +10005,12 @@ class Datastack(Datablock):
             return series[series.notna()]
         return series
 
-    def find_block_specializations(self, parallelization: str | None = None, n_workers: int | None = None,
-                                   journal=None, found_only: bool = False, **kwargs) -> pd.Series:
+    def find_block_specializations(self,
+                                   parallelization: str | None = None,
+                                   n_workers: int | None = None,
+                                   journal=None,
+                                   found_only: bool = False,
+                                   **kwargs) -> pd.Series:
         """The `Specialization` each block would install, or None, by block -- found, not installed (parallelized).
 
         Each block is formed with specializations off, so nothing is redirected
@@ -9926,9 +10044,12 @@ class Datastack(Datablock):
             return series[series.notna()]
         return series
 
-    def _install_block_specializations_(self, parallelization: str | None = None,
-                                        n_workers: int | None = None, journal=None,
-                                        validation: str | None = None, **kwargs):
+    def _install_block_specializations_(self,
+                                        parallelization: str | None = None,
+                                        n_workers: int | None = None,
+                                        journal=None,
+                                        validation: str | None = None,
+                                        **kwargs):
         """Install, block by block, the specialization each resolves -- only when BLOCK declares any.
 
         Returns the installed `Specialization`s by block index, or None when
@@ -9963,9 +10084,12 @@ class Datastack(Datablock):
                 f"path each pair -- the same hash, nothing in their identity telling them apart -- and would "
                 f"be built and read as one: give each block what tells it apart, its index say, in its spec")
 
-    def _adopt_block_specializations_(self, parallelization: str | None = None,
-                                      n_workers: int | None = None, journal=None,
-                                      validation: str | None = None, **kwargs):
+    def _adopt_block_specializations_(self,
+                                      parallelization: str | None = None,
+                                      n_workers: int | None = None,
+                                      journal=None,
+                                      validation: str | None = None,
+                                      **kwargs):
         """The blocks that are not valid adopt what their specializations resolve to: `(specializations, invalid, failed, paths)`.
 
         Which blocks need one is asked of the blocks themselves, by
@@ -10052,15 +10176,13 @@ class Datastack(Datablock):
         self._forget_blocks_manifest_()
         return False
 
-    def validate_blocks(
-        self,
-        parallelization: str | None = None,
-        n_workers: int | None = None,
-        work_stealing: bool | None = None,
-        false_only: bool = False,
-        true_only: bool = False,
-        **kwargs,
-    ) -> pd.Series:
+    def validate_blocks(self,
+                        parallelization: str | None = None,
+                        n_workers: int | None = None,
+                        work_stealing: bool | None = None,
+                        false_only: bool = False,
+                        true_only: bool = False,
+                        **kwargs) -> pd.Series:
         """Return a pandas Series of booleans, one per block, indicating validation result (parallelized)."""
         if false_only and true_only:
             raise ValueError("false_only and true_only are mutually exclusive")
@@ -10084,17 +10206,15 @@ class Datastack(Datablock):
             return series[series]
         return series
 
-    def find_blocks(
-        self,
-        signature=None,
-        *patterns,
-        tag=None,
-        path=None,
-        parallelization: str | None = None,
-        n_workers: int | None = None,
-        work_stealing: bool | None = None,
-        **kwargs,
-    ) -> list[int]:
+    def find_blocks(self,
+                    signature=None,
+                    *patterns,
+                    tag=None,
+                    path=None,
+                    parallelization: str | None = None,
+                    n_workers: int | None = None,
+                    work_stealing: bool | None = None,
+                    **kwargs) -> list[int]:
         """Return a list of indices of all blocks matching signature, tag, and/or path pattern(s) (parallelized)."""
         executor_kw_names = {
             'executor_cls', 'worker_done_timeout_sec', 'result_idle_timeout_sec',
@@ -10213,9 +10333,12 @@ class Datastack(Datablock):
         self.write_journal_entry(event="UNSAFE_clear_blocks:end")
         return self
 
-    def UNSAFE_clear_block_redirections(self, *, OVERRIDE: bool = False,
+    def UNSAFE_clear_block_redirections(self,
+                                        *,
+                                        OVERRIDE: bool = False,
                                         parallelization: str | None = None,
-                                        n_workers: int | None = None, **kwargs) -> pd.Series:
+                                        n_workers: int | None = None,
+                                        **kwargs) -> pd.Series:
         """Every block's `UNSAFE_clear_redirection`, parallelized; which ones had one, by block.
 
         Asks once, here, rather than once per block. No data is touched.

@@ -190,8 +190,11 @@ class TestRevision:
         assert 'dbx' in exports[-1] and 'proj' in exports[0]
         assert m['metadata']['annotations']['dbx/revision'] == f"{repos[0]}@{dsha} {repos[1]}@{psha}"
 
-    def test_from_a_work_repo_the_job_is_pinned_to_its_commits_not_the_sources_heads(self, cluster, repos,
-                                                                                     tmp_path, monkeypatch):
+    def test_from_a_work_repo_the_job_is_pinned_to_its_commits_not_the_sources_heads(self,
+                                                                                     cluster,
+                                                                                     repos,
+                                                                                     tmp_path,
+                                                                                     monkeypatch):
         work = [str(tmp_path / 'work' / os.path.basename(r)) for r in repos]
         for r, w in zip(repos, work):
             subprocess.run(['git', 'clone', '-q', r, w], check=True)
@@ -496,8 +499,11 @@ class TestSubmit:
 
 
 class TestPipelineRunner:
-    def test_the_runs_datalake_is_the_runners_else_the_clusters_else_the_entrys(self, cluster, kubectl, tmp_path,
-                                                                                 monkeypatch):
+    def test_the_runs_datalake_is_the_runners_else_the_clusters_else_the_entrys(self,
+                                                                                cluster,
+                                                                                kubectl,
+                                                                                tmp_path,
+                                                                                monkeypatch):
         monkeypatch.setenv('DBX_DATALAKE', str(tmp_path / 'here'))
         p = Single(spec={'n': 5})                                    # its datalake: this machine's
         lake = lambda: _env_(kubectl.created[-1])['DBX_DATALAKE']
@@ -868,8 +874,11 @@ class TestRunner:
         assert [r.id for r in p.runner(cluster).runs()[-1:].cancel()] == [gone.id]
         assert [r.id for r in p.runner(cluster).runs(open=True)] == [keep.id]
 
-    def test_a_datablock_built_in_a_run_finds_the_run_through_its_build_entries(self, cluster, kubectl, tmp_path,
-                                                                                  monkeypatch):
+    def test_a_datablock_built_in_a_run_finds_the_run_through_its_build_entries(self,
+                                                                                cluster,
+                                                                                kubectl,
+                                                                                tmp_path,
+                                                                                monkeypatch):
         p = Single(spec={'n': 1}, datalake=str(tmp_path))
         run = p.runner(cluster).build_tree()
         built_there = Leaf(spec={'n': 5}, datalake=str(tmp_path))   # in no pipeline's entry: built inside the Job
@@ -895,7 +904,10 @@ class TestRunner:
         assert _events_(p.entry) == ['job:submit', 'job:cancel']
         assert _pipe_events_(p) == ['job:submit', 'job:cancel']
 
-    def test_the_pipeline_journal_still_reads_and_compacts_as_creations(self, cluster, kubectl, tmp_path,
+    def test_the_pipeline_journal_still_reads_and_compacts_as_creations(self,
+                                                                        cluster,
+                                                                        kubectl,
+                                                                        tmp_path,
                                                                         monkeypatch):
         monkeypatch.setenv('DBX_DATALAKE', str(tmp_path))
         monkeypatch.setattr(Single, 'JOURNAL', True)

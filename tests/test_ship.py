@@ -196,7 +196,8 @@ def test_ship_redirect_refuses_a_relocation(tmp_path):
 
 @pytest.mark.pinned
 @pytest.mark.parametrize("target_exists", [False, True], ids=['fresh', 'existing'])
-def test_a_directory_topic_ships_its_contents_whatever_is_at_the_target(block, tmp_path,
+def test_a_directory_topic_ships_its_contents_whatever_is_at_the_target(block,
+                                                                        tmp_path,
                                                                         target_exists):
     """`<target>/data/bc.yaml`, never `<target>/configs/data/bc.yaml`.
 

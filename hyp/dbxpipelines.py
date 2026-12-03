@@ -1104,7 +1104,14 @@ def slice_plan(row, python=REMOTE_PYTHON):
         return handle.run(describe, quote, list(declared_columns(row)))
 
 
-def slice_sample(row, data, labels=None, fraction=1.0, tablets=None, workers=DEFAULT_WORKERS, python=REMOTE_PYTHON, seed=0,
+def slice_sample(row,
+                 data,
+                 labels=None,
+                 fraction=1.0,
+                 tablets=None,
+                 workers=DEFAULT_WORKERS,
+                 python=REMOTE_PYTHON,
+                 seed=0,
                  per_tablet=None):
     """A sample of *row*'s block -- *fraction* of the rows of each of *tablets*, or *per_tablet* of them -- as `(X, labels, rows, errors)`.
 

@@ -1648,8 +1648,15 @@ class _CallableExecutorBase_(_CarriesBuildJournal_):
         evaled_kwargs = {k: eval(v) for k, v in ctx_kwargs.items()}
         return evaled_args, evaled_kwargs
 
-    def _run_items_(self, items, ctx_args, ctx_kwargs, offset, worker_idx,
-                   result_queue, done_queue, abort_event):
+    def _run_items_(self,
+                    items,
+                    ctx_args,
+                    ctx_kwargs,
+                    offset,
+                    worker_idx,
+                    result_queue,
+                    done_queue,
+                    abort_event):
         """Run each item in *items* sequentially, accumulating results into
         batches of *self.batch_size* before putting them on *result_queue*.
         This amortises IPC / queue overhead when batch_size > 1.
@@ -1727,8 +1734,14 @@ class _CallableExecutorBase_(_CarriesBuildJournal_):
         """Hook called after each item is processed (e.g. to del block and gc)."""
         pass
 
-    def _run_items_stealing_(self, work_queue, ctx_args, ctx_kwargs, worker_idx,
-                            result_queue, done_queue, abort_event):
+    def _run_items_stealing_(self,
+                             work_queue,
+                             ctx_args,
+                             ctx_kwargs,
+                             worker_idx,
+                             result_queue,
+                             done_queue,
+                             abort_event):
         """Pull callables one-at-a-time from *work_queue* and execute them.
 
         Each item on *work_queue* is a `(global_idx, callable)` tuple.
@@ -1970,7 +1983,11 @@ class MultithreadingCallableExecutor(_CallableExecutorBase_):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, *, n_workers: int, batch_size: int = None, tag: str = "",
+    def __init__(self,
+                 *,
+                 n_workers: int,
+                 batch_size: int = None,
+                 tag: str = "",
                  worker_done_timeout_sec: int = 1000,
                  result_idle_timeout_sec: float = None,
                  shuffle_callables: bool = False,
@@ -2065,8 +2082,13 @@ class MultiprocessingCallableExecutor(_CallableExecutorBase_):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, *, n_workers: int, batch_size: int = None, tag: str = "",
-                 start_method: str = 'spawn', worker_done_timeout_sec: int = 1000,
+    def __init__(self,
+                 *,
+                 n_workers: int,
+                 batch_size: int = None,
+                 tag: str = "",
+                 start_method: str = 'spawn',
+                 worker_done_timeout_sec: int = 1000,
                  result_idle_timeout_sec: float = None,
                  shuffle_callables: bool = False,
                  work_stealing: bool = False,
@@ -2148,9 +2170,15 @@ class RayCallableExecutor(_CarriesBuildJournal_):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, *, n_workers: int = 1, workers=None, worker_factory=None,
-                 batch_size: int = None, tag: str = "",
-                 worker_done_timeout_sec: int = 1000, shuffle_callables: bool = False,
+    def __init__(self,
+                 *,
+                 n_workers: int = 1,
+                 workers=None,
+                 worker_factory=None,
+                 batch_size: int = None,
+                 tag: str = "",
+                 worker_done_timeout_sec: int = 1000,
+                 shuffle_callables: bool = False,
                  work_stealing: bool = False,
                  reuse_workers: bool = False,
                  devices: list | None = None,
@@ -2429,8 +2457,13 @@ class InlineCallableExecutor:
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, *, n_workers: int = 1, batch_size: int = None, tag: str = "",
-                 worker_done_timeout_sec: int = 1000, shuffle_callables: bool = False,
+    def __init__(self,
+                 *,
+                 n_workers: int = 1,
+                 batch_size: int = None,
+                 tag: str = "",
+                 worker_done_timeout_sec: int = 1000,
+                 shuffle_callables: bool = False,
                  work_stealing: bool = False,
                  reuse_workers: bool = False,
                  devices: list | None = None,
@@ -2559,12 +2592,17 @@ class _TorchCallableExecutorMixin_:
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, *, devices: list[str] = 'cuda', n_workers: int = None,
+    def __init__(self,
+                 *,
+                 devices: list[str] = 'cuda',
+                 n_workers: int = None,
                  batch_size: int = None,
-                 worker_done_timeout_sec: int = 1000, shuffle_callables: bool = False,
+                 worker_done_timeout_sec: int = 1000,
+                 shuffle_callables: bool = False,
                  work_stealing: bool = False,
                  reuse_workers: bool = False,
-                 tag: str = "", log: 'Datalog' = _datalog_()):
+                 tag: str = "",
+                 log: 'Datalog' = _datalog_()):
         if not _TORCH_AVAILABLE:
             raise ImportError(
                 "torch is required for TorchMulti*CallableExecutor. "
@@ -2614,8 +2652,15 @@ class _TorchCallableExecutorMixin_:
                          for k, v in kwargs.items()}
         return device_args, device_kwargs
 
-    def _run_items_(self, items, ctx_args, ctx_kwargs, offset, worker_idx,
-                   result_queue, done_queue, abort_event):
+    def _run_items_(self,
+                    items,
+                    ctx_args,
+                    ctx_kwargs,
+                    offset,
+                    worker_idx,
+                    result_queue,
+                    done_queue,
+                    abort_event):
         device = self._device_for_worker_(worker_idx)
         worker_label = self._worker_label_(worker_idx)
         self.log.debug(f"Executing {len(items)} callables on {worker_label} (device={device})")
@@ -2676,8 +2721,14 @@ class _TorchCallableExecutorMixin_:
                 self.log.debug(f"Done signal received on {worker_label}")
                 break
 
-    def _run_items_stealing_(self, work_queue, ctx_args, ctx_kwargs, worker_idx,
-                            result_queue, done_queue, abort_event):
+    def _run_items_stealing_(self,
+                             work_queue,
+                             ctx_args,
+                             ctx_kwargs,
+                             worker_idx,
+                             result_queue,
+                             done_queue,
+                             abort_event):
         device = self._device_for_worker_(worker_idx)
         worker_label = self._worker_label_(worker_idx)
         self.log.debug(f"Work-stealing worker started on {worker_label} (device={device})")
@@ -3397,7 +3448,14 @@ class SlurmRayCluster:
     Manages a Ray cluster running inside a Slurm job.
     """
 
-    def __init__(self, n_gpus=0, mem='8G', n_cpus=1, partition=None, n_nodes=1, nodelist=None, time='01:00:00',
+    def __init__(self,
+                 n_gpus=0,
+                 mem='8G',
+                 n_cpus=1,
+                 partition=None,
+                 n_nodes=1,
+                 nodelist=None,
+                 time='01:00:00',
                  log=_datalog_()):
         self.log = log
         self.job_id = None
@@ -4106,9 +4164,19 @@ class Ray:
 DEFAULT_RAY = Ray()
 
 
-def remote(*, revision=None, slurm=None, conda=None, address=None, shared_repo=None,
-           pin_root=None, pin_mode='auto', pin_source=None, gitrepo=None,
-           working_dir='auto', env: 'dict | None' = None, log: 'Datalog' = _datalog_()):
+def remote(*,
+           revision=None,
+           slurm=None,
+           conda=None,
+           address=None,
+           shared_repo=None,
+           pin_root=None,
+           pin_mode='auto',
+           pin_source=None,
+           gitrepo=None,
+           working_dir='auto',
+           env: 'dict | None' = None,
+           log: 'Datalog' = _datalog_()):
     """
     Instantiate a remote dbx interpreter and return a Remote handle to it.
 
@@ -4318,8 +4386,17 @@ def remote(*, revision=None, slurm=None, conda=None, address=None, shared_repo=N
     return Remote(revision=worker_revision, slurm=slurm, runtime_env=runtime_env)
 
 
-def slurm_remote(*, revision=None, conda=None, n_gpus=0, mem='8G', n_cpus=1, partition=None, n_nodes=1, nodelist=None,
-                 time='01:00:00', log: 'Datalog' = _datalog_()):
+def slurm_remote(*,
+                 revision=None,
+                 conda=None,
+                 n_gpus=0,
+                 mem='8G',
+                 n_cpus=1,
+                 partition=None,
+                 n_nodes=1,
+                 nodelist=None,
+                 time='01:00:00',
+                 log: 'Datalog' = _datalog_()):
     """
     Start a Slurm job with a Ray cluster and return a Remote handle to it.
     """
@@ -4328,8 +4405,19 @@ def slurm_remote(*, revision=None, conda=None, n_gpus=0, mem='8G', n_cpus=1, par
     return remote(revision=revision, slurm=cluster, conda=conda, log=log)
 
 
-def slurm_exec(s=None, *, revision=None, conda=None, n_gpus=0, mem='8G', n_cpus=1, partition=None, n_nodes=1, nodelist=None,
-               time='01:00:00', log: 'Datalog' = _datalog_(), **kwargs):
+def slurm_exec(s=None,
+               *,
+               revision=None,
+               conda=None,
+               n_gpus=0,
+               mem='8G',
+               n_cpus=1,
+               partition=None,
+               n_nodes=1,
+               nodelist=None,
+               time='01:00:00',
+               log: 'Datalog' = _datalog_(),
+               **kwargs):
     if s is None:
         if len(sys.argv) < 2:
             raise ValueError(f"Too few args: {sys.argv}")
@@ -4363,8 +4451,19 @@ def slurm_exec(s=None, *, revision=None, conda=None, n_gpus=0, mem='8G', n_cpus=
                  r._slurm = None
 
 
-def slurm_pprint(s=None, *, revision=None, conda=None, n_gpus=0, mem='8G', n_cpus=1, partition=None, n_nodes=1, nodelist=None,
-                 time='01:00:00', log: 'Datalog' = _datalog_(), **kwargs):
+def slurm_pprint(s=None,
+                 *,
+                 revision=None,
+                 conda=None,
+                 n_gpus=0,
+                 mem='8G',
+                 n_cpus=1,
+                 partition=None,
+                 n_nodes=1,
+                 nodelist=None,
+                 time='01:00:00',
+                 log: 'Datalog' = _datalog_(),
+                 **kwargs):
     _pprint_.pprint(slurm_exec(s, revision=revision, conda=conda, n_gpus=n_gpus, mem=mem, n_cpus=n_cpus,
                                partition=partition, n_nodes=n_nodes, nodelist=nodelist, time=time, log=log, **kwargs))
 

@@ -217,18 +217,16 @@ class Featuretablet(Layered, Datatablet):
     #   * Both build paths have to write it: __build_from_data__ can take it out of
     #     the `sample_data` it already read, but __build_from_dataset__ sees rows
     #     only as whatever _passthrough_collate_ made of the batch.
-    def __init__(
-        self,
-        *args,
-        device_batch_size: int = 64,
-        device: str = "cpu",
-        evaluator_use_dataset: bool | None = None,
-        evaluator_dataloader_kwargs: dict | None = None,
-        shared_upstream_column: 'str | None' = None,
-        streaming: bool | None = None,
-        dataloader_kwargs: dict | None = None,
-        **kwargs,
-    ):
+    def __init__(self,
+                 *args,
+                 device_batch_size: int = 64,
+                 device: str = "cpu",
+                 evaluator_use_dataset: bool | None = None,
+                 evaluator_dataloader_kwargs: dict | None = None,
+                 shared_upstream_column: 'str | None' = None,
+                 streaming: bool | None = None,
+                 dataloader_kwargs: dict | None = None,
+                 **kwargs):
         # How the evaluator reads the upstream tablet: False, `upstream.data()`, whole, in batches
         # of *device_batch_size*; True, `upstream.dataset()` through a DataLoader of
         # *evaluator_dataloader_kwargs* -- its *num_workers* read and decode as the device computes.
@@ -408,19 +406,17 @@ class Featuretable(Layered, Datatable):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(
-        self,
-        *args,
-        device_batch_size: int = 64,
-        devices: list | None = None,
-        evaluator_use_dataset: bool | None = None,
-        evaluator_dataloader_kwargs: dict | None = None,
-        filter_built_tablets: bool = False,
-        shared_upstream_column: 'str | None' = None,
-        streaming: bool | None = None,
-        dataloader_kwargs: dict | None = None,
-        **kwargs,
-    ):
+    def __init__(self,
+                 *args,
+                 device_batch_size: int = 64,
+                 devices: list | None = None,
+                 evaluator_use_dataset: bool | None = None,
+                 evaluator_dataloader_kwargs: dict | None = None,
+                 filter_built_tablets: bool = False,
+                 shared_upstream_column: 'str | None' = None,
+                 streaming: bool | None = None,
+                 dataloader_kwargs: dict | None = None,
+                 **kwargs):
         # The feature evaluation -- building the tablets -- queues off *devices*,
         # one worker per device: `Datastack`'s *device_parallelization*, else
         # *parallelization*, else multiprocessing for several devices and inline

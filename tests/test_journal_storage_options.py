@@ -45,7 +45,9 @@ class TestDefaultStorageOptions:
 # BuildJournalEntry storage_options
 # ---------------------------------------------------------------------------
 
-def _make_entry(datalake='/tmp/dbx', anchor='mod.Block', hash_='abc123',
+def _make_entry(datalake='/tmp/dbx',
+                anchor='mod.Block',
+                hash_='abc123',
                 storage_options=None):
     """Helper to construct a BuildJournalEntry with minimal fields."""
     data = {

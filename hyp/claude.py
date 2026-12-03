@@ -131,8 +131,22 @@ class Session:
     from, resumed at the last message of its turn *fork* (`branch`).
     """
 
-    def __init__(self, root, subdir="", storage_options=None, command=None, id=None, started=None, title=None,
-                 prior="", resumable=False, md_url=None, choice=None, usage=None, updated=None, above=None, fork=0,
+    def __init__(self,
+                 root,
+                 subdir="",
+                 storage_options=None,
+                 command=None,
+                 id=None,
+                 started=None,
+                 title=None,
+                 prior="",
+                 resumable=False,
+                 md_url=None,
+                 choice=None,
+                 usage=None,
+                 updated=None,
+                 above=None,
+                 fork=0,
                  source=None):
         self.root, self.subdir = str(root).rstrip("/") or "/", subdir
         self.storage_options = storage_options or {}

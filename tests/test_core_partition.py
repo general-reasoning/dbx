@@ -69,8 +69,18 @@ def points(tmp_path, **spec):
 X, LABEL, PATIENT, SITE = ('pts', 'x'), ('pts', 'label'), ('pts', 'patient'), ('pts', 'site')
 
 
-def core(tmp_path, table, fractions=(0.8, 0.2), build=True, coreby=(X,), stratifyby=None, partitionby=None,
-         carry=None, name='core', parallelization=None, n_workers=1, **spec):
+def core(tmp_path,
+         table,
+         fractions=(0.8, 0.2),
+         build=True,
+         coreby=(X,),
+         stratifyby=None,
+         partitionby=None,
+         carry=None,
+         name='core',
+         parallelization=None,
+         n_workers=1,
+         **spec):
     columns = {'coreby': list(coreby)}
     if stratifyby is not None:
         columns['stratifyby'] = stratifyby

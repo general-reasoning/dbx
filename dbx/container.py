@@ -48,9 +48,19 @@ SKIP_SITE = ('__editable__', '_virtualenv', 'distutils-precedence.pth', 'pip', '
 SKIP_NAMES = {'.git', '__pycache__', '.pytest_cache', '.ipynb_checkpoints'}
 
 
-def build(venv: str, *, repo: str, base: str | None = None, prefix: str = '/opt/dbx', extra: dict | None = None,
-          env: dict | None = None, python: str | None = None, run_as: tuple | None = None, skip: tuple = (),
-          anyscale: bool = False, login=None, dry_run: bool = False) -> str:
+def build(venv: str,
+          *,
+          repo: str,
+          base: str | None = None,
+          prefix: str = '/opt/dbx',
+          extra: dict | None = None,
+          env: dict | None = None,
+          python: str | None = None,
+          run_as: tuple | None = None,
+          skip: tuple = (),
+          anyscale: bool = False,
+          login=None,
+          dry_run: bool = False) -> str:
     """Build the image of *venv*'s code on *base* and push it to *repo*; its reference, `repo:tag`.
 
     *extra* maps more trees to ship to their paths under *prefix*; *env* is set in the image (over
@@ -88,8 +98,14 @@ def build(venv: str, *, repo: str, base: str | None = None, prefix: str = '/opt/
         return ref
 
 
-def write_layer(out, venv: str, *, prefix: str = '/opt/dbx', extra: dict | None = None, python: str,
-                run_as: tuple = (0, 0), skip: tuple = ()) -> str:
+def write_layer(out,
+                venv: str,
+                *,
+                prefix: str = '/opt/dbx',
+                extra: dict | None = None,
+                python: str,
+                run_as: tuple = (0, 0),
+                skip: tuple = ()) -> str:
     """Write the layer tar of *venv*'s code to *out* (`build` for the rest); its sha256."""
     prefix = prefix.strip('/')
     site = _site_packages_(venv)

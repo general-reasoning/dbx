@@ -414,7 +414,10 @@ def clusters() -> dict:
 # Watching: jobs and queues, over clusters
 # --------------------------------------------------------------------------------------------- #
 
-def jobs(clusters_: list | None = None, *, user: str | None = None, mine_only: bool = False,
+def jobs(clusters_: list | None = None,
+         *,
+         user: str | None = None,
+         mine_only: bool = False,
          status: str = 'running') -> pd.DataFrame:
     """`KubeCluster.jobs` of each of *clusters_* (Clusters, or their names; default every `dbx.clusters` one), as one table, newest first.
 
@@ -441,7 +444,10 @@ def jobs_main(argv: list | None = None) -> None:
         print(df.to_string(index=False))
 
 
-def queues(clusters_: list | None = None, *, resource: str = 'nvidia.com/gpu', queues: str | None = None,
+def queues(clusters_: list | None = None,
+           *,
+           resource: str = 'nvidia.com/gpu',
+           queues: str | None = None,
            all: bool = False) -> pd.DataFrame:
     """`KubeCluster.queues` of each of *clusters_* (Clusters, or their names; default every `dbx.clusters` one), as one table.
 
@@ -498,12 +504,31 @@ _BYTES_ = {'k': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12, 'P': 1e15, 'Ki': 2 ** 10, 'M
            'Ti': 2 ** 40, 'Pi': 2 ** 50}
 
 
-def _manifest_(command: str, c: KubeCluster, *, name: str = 'dbx', n_gpus: int = 0, n_cpus: int | None = None,
-               mem_gib: int | None = None, disk_gib: int = 100, image: str | None = None, venv: str | None = None,
-               cwd: str | None = None, revision=None, pin_source=None, env: dict | None = None, setup: list | None = None,
-               anyscale: bool = False, ray: bool = False, ray_bin: str = 'ray', run_as: tuple | None = None,
-               priority: str | None = None, deadline_hours: float = 24, ttl_days: float = 7,
-               workdirs: dict | None = None, pack: bool = False, packs: list | None = None) -> dict:
+def _manifest_(command: str,
+               c: KubeCluster,
+               *,
+               name: str = 'dbx',
+               n_gpus: int = 0,
+               n_cpus: int | None = None,
+               mem_gib: int | None = None,
+               disk_gib: int = 100,
+               image: str | None = None,
+               venv: str | None = None,
+               cwd: str | None = None,
+               revision=None,
+               pin_source=None,
+               env: dict | None = None,
+               setup: list | None = None,
+               anyscale: bool = False,
+               ray: bool = False,
+               ray_bin: str = 'ray',
+               run_as: tuple | None = None,
+               priority: str | None = None,
+               deadline_hours: float = 24,
+               ttl_days: float = 7,
+               workdirs: dict | None = None,
+               pack: bool = False,
+               packs: list | None = None) -> dict:
     """`job`'s manifest, from all its options.
 
     *n_cpus* and *mem_gib* default to the cluster's per-GPU share times *n_gpus*; lower them when the

@@ -204,7 +204,11 @@ class Run:
             self._cancel_()
             self._close_(CANCEL, f"{self._where_()} cancelled")
 
-    def output(self, idx: int | None = None, *, basename: str | None = None, datalake: str | None = None,
+    def output(self,
+               idx: int | None = None,
+               *,
+               basename: str | None = None,
+               datalake: str | None = None,
                storage_options: dict | None = None) -> None:
         """Print what the run printed, as its `command` captured it: `ExecJournalEntry.output` for *idx* and *basename*.
 
@@ -371,8 +375,14 @@ class Runner:
 
     # 1. Protocol ---------------------------------------------------------------------------- #
 
-    def __init__(self, what=None, cluster: 'str | Cluster | None' = None, *, mode: str | None = None,
-                 force: bool = False, datalake: str | None = None, **options):
+    def __init__(self,
+                 what=None,
+                 cluster: 'str | Cluster | None' = None,
+                 *,
+                 mode: str | None = None,
+                 force: bool = False,
+                 datalake: str | None = None,
+                 **options):
         from .pipelines import Pipeline  # pipelines imports this module
         self._what_, self._force_ = what, force
         self._cluster_ = _cluster_of_(cluster, mode) if cluster is not None else None
@@ -484,7 +494,12 @@ class Runner:
         cluster_env = (getattr(self._cluster_, 'options', None) or {}).get('env') or {}
         return env.get('DBX_DATALAKE') or cluster_env.get('DBX_DATALAKE') or self._pipeline_.datalake
 
-    def _launch_(self, command: str, *, on=None, expression: str | None = None, method: str | None = None,
+    def _launch_(self,
+                 command: str,
+                 *,
+                 on=None,
+                 expression: str | None = None,
+                 method: str | None = None,
                  **options) -> Run:
         """Launch *command* with *options* (over those given at construction); journaled on *on* -- a pipeline or a datablock -- when given."""
         options = {**self._options_, **options}
@@ -641,8 +656,13 @@ def cluster(t: 'str | Cluster', mode: str | None = None) -> Cluster:
     return t
 
 
-def runner(what, cluster: 'str | Cluster | None' = None, *, mode: str | None = None, force: bool = False,
-           datalake: str | None = None, **options) -> Runner:
+def runner(what,
+           cluster: 'str | Cluster | None' = None,
+           *,
+           mode: str | None = None,
+           force: bool = False,
+           datalake: str | None = None,
+           **options) -> Runner:
     """The `Runner` of *what* on *cluster* -- of the cluster's kind, or a plain one with no cluster.
 
     *what* is a Pipeline (its entry's runs, and what launches them: `Pipeline.runner`), a datablock
@@ -656,7 +676,11 @@ def runner(what, cluster: 'str | Cluster | None' = None, *, mode: str | None = N
     return (t.RUNNER if t is not None else Runner)(what, t, force=force, datalake=datalake, **options)
 
 
-def runs(what, cluster: 'str | Cluster | None' = None, *, open: bool | None = None, adopted: bool = False,
+def runs(what,
+         cluster: 'str | Cluster | None' = None,
+         *,
+         open: bool | None = None,
+         adopted: bool = False,
          datalake: str | None = None) -> list:
     """`runner(what, cluster, datalake=datalake).runs(open=open, adopted=adopted)`: the runs of a pipeline, a datablock, or a class or anchor."""
     return runner(what, cluster, datalake=datalake).runs(open=open, adopted=adopted)

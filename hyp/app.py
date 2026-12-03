@@ -310,8 +310,19 @@ class Dropdown:
     ROWS = 16
     NOTE_S = 2.5
 
-    def __init__(self, label, items, on_select, empty="none", value=None, match=None, visible=lambda: True,
-                 enabled=lambda: True, on_context=None, copy=None, copy_hint="right-click: copy", keep_open=False):
+    def __init__(self,
+                 label,
+                 items,
+                 on_select,
+                 empty="none",
+                 value=None,
+                 match=None,
+                 visible=lambda: True,
+                 enabled=lambda: True,
+                 on_context=None,
+                 copy=None,
+                 copy_hint="right-click: copy",
+                 keep_open=False):
         self.label = label
         self.keep_open = keep_open
         # Right click on an item: `on_context(value, pos)`; None, and a right click only closes the list.

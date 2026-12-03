@@ -1991,8 +1991,15 @@ class Still(CheckpointBuilder):
             return default
         return hook() if callable(hook) else hook
 
-    def _dataloader_(self, dataset, *, batch_size, num_workers, prefetch_factor,
-                     collate_fn, sampler, loader_cls=None):
+    def _dataloader_(self,
+                     dataset,
+                     *,
+                     batch_size,
+                     num_workers,
+                     prefetch_factor,
+                     collate_fn,
+                     sampler,
+                     loader_cls=None):
         """Build one DataLoader.  The single place a loader is constructed.
 
         Both loaders come through here so that `dataloader_worker_init_fn`

@@ -1673,6 +1673,13 @@ def consolidation_reports(anchors=None, **kwargs) -> 'pd.DataFrame':
     return BuildJournal.consolidation_reports(anchors, **kwargs)
 
 
+def session_entries(session: str, **kwargs) -> list:
+    """`BuildJournal.session_entries`: references to the entries written under *session* -- a `dbx.exec` or
+    `dbx.pprint` command's, from every process it started -- in the order written, for `read_refs`; *kwargs* are
+    that method's."""
+    return BuildJournal.session_entries(session, **kwargs)
+
+
 def constructed(anchor=None, *, event=..., datalake=None, storage_options=None,
                 n_workers=8, **filters) -> 'BuildJournalFrame':
     """The build journal entries of what was CONSTRUCTED: built, redirected, copied in, or noted.

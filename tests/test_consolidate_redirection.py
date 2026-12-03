@@ -295,3 +295,11 @@ class TestTheCrawl:
         redirected(tmp_path, source)
         rows = dbx.UNSAFE_consolidate_redirections(datalake=str(tmp_path))
         assert list(rows['status']) == ['dry run']
+
+    def test_dbx_reads_the_reports_back(self, tmp_path):
+        source = built(tmp_path)
+        dblk = redirected(tmp_path, source)
+        dbx.UNSAFE_consolidate_redirections(dry_run=False, datalake=str(tmp_path), OVERRIDE=True)
+        reports = dbx.consolidation_reports(datalake=str(tmp_path))
+        assert list(reports['anchorkeypath']) == [dblk.anchorkeypath]
+        assert list(reports['status']) == ['consolidated']

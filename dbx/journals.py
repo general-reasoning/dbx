@@ -1667,6 +1667,12 @@ def UNSAFE_consolidate_redirections(anchors=None, **kwargs) -> 'pd.DataFrame | N
     return BuildJournal.UNSAFE_consolidate_redirections(anchors, **kwargs)
 
 
+def consolidation_reports(anchors=None, **kwargs) -> 'pd.DataFrame':
+    """`BuildJournal.consolidation_reports`: what consolidating redirections did under *anchors* -- every anchor of
+    the datalake by default -- newest first; *kwargs* are that method's."""
+    return BuildJournal.consolidation_reports(anchors, **kwargs)
+
+
 def constructed(anchor=None, *, event=..., datalake=None, storage_options=None,
                 n_workers=8, **filters) -> 'BuildJournalFrame':
     """The build journal entries of what was CONSTRUCTED: built, redirected, copied in, or noted.

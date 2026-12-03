@@ -1,11 +1,11 @@
 ---
 name: python-style
-description: The Python style rules in this repo that are not about class layout - one entry per line in a dict or keyword call that spans lines, and one parameter per line in a def whose parameters span lines; a Datablock instance is named dblk or datablock, never block, in code and in prose, including what is said to the user; the dbx-free code and data structures a Datablock wraps are its backend, backblock or backend datablock, always with a lower-case d; imports go at module level, except to break a circular import or to defer a heavy or questionable dependency like torch or ray; strings are formatted with f-strings, not % or .format(), except for a named template filled elsewhere; a section of computation is bracketed in log lines with Datalog.section(), not hand-written BEGIN/END lines; dbx commands are run through dbx.exec or dbx.pprint, even from Python, so that the exec journal records them; and docstrings and comments carry no reStructuredText or Sphinx markup - no :meth:/:func:/:class: roles (name it in single backticks), no double backticks, no :: before an example, no #: comments; a string meant to hold backticks, as a Markdown fence, is not a docstring and stays. Load when writing or reviewing any Python in dbx or hyp, writing a docstring or comment, adding an import, formatting a string, logging the start and end of a step, or running a dbx command. For member order and private naming, load class-layout.
+description: The Python style rules in this repo that are not about class layout - one entry per line in a dict or keyword call that spans lines, and one parameter per line in a def whose parameters span lines; blank lines as PEP 8 has them, never more: two around a top-level definition, one between methods; a Datablock instance is named dblk or datablock, never block, in code and in prose, including what is said to the user; the dbx-free code and data structures a Datablock wraps are its backend, backblock or backend datablock, always with a lower-case d; imports go at module level, except to break a circular import or to defer a heavy or questionable dependency like torch or ray; strings are formatted with f-strings, not % or .format(), except for a named template filled elsewhere; a section of computation is bracketed in log lines with Datalog.section(), not hand-written BEGIN/END lines; dbx commands are run through dbx.exec or dbx.pprint, even from Python, so that the exec journal records them; and docstrings and comments carry no reStructuredText or Sphinx markup - no :meth:/:func:/:class: roles (name it in single backticks), no double backticks, no :: before an example, no #: comments; a string meant to hold backticks, as a Markdown fence, is not a docstring and stays. Load when writing or reviewing any Python in dbx or hyp, writing a docstring or comment, adding an import, formatting a string, logging the start and end of a step, or running a dbx command. For member order and private naming, load class-layout.
 ---
 
 # Python style
 
-Seven rules, and the few exceptions each one allows. Member order and naming
+Eight rules, and the few exceptions each one allows. Member order and naming
 inside a class are covered in class-layout. This skill covers everything else
 in a Python file.
 
@@ -221,6 +221,18 @@ parameter, its type and its default by scanning down one column; and a diff
 adding or changing one parameter touches one line. The pass on sctx
 (2026-12-03) was made with an AST-checked rewrite, like the dicts': the syntax
 tree before and after must be identical.
+
+## Blank lines: two around a top-level definition, one between methods, never more
+
+As PEP 8 has them: **two** blank lines before and after a top-level `def` or
+`class`, **one** between the methods of a class, and at most one inside a
+function, to separate its steps. Never three or more anywhere: a run of blank
+lines is what is left where code was deleted, and it reads as a gap where
+something is missing. When you delete a function or a block, delete the blank
+lines that went with it, so that what remains is spaced as above.
+
+A section banner (`# ----` lines naming a part of a module) counts as a
+top-level definition: two blank lines before it and after it.
 
 ## Bracket a section of computation with `Datalog.section`
 

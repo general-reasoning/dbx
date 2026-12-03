@@ -68,6 +68,8 @@ import fsspec
 
 import pandas as pd
 
+import yaml
+
 
 __eval__ = __builtins__['eval']
 
@@ -4479,6 +4481,124 @@ class Datablock:
                          f"{'reads its own data again' if had else 'was not redirected'}")
         return had
 
+    def UNSAFE_consolidate_redirection(self, *, clear: bool = False, redirect_back: bool = False, link: bool = True,
+                                       overwrite: bool = False, references: dict | None = None,
+                                       dry_run: bool = False, OVERRIDE: bool = False) -> dict | None:
+        """Make this datablock's redirected data its own: copy it in, then clear the redirection.
+
+        Each redirected topic's data -- where its redirection leads, chained
+        redirections followed to their end -- is put at the topic's own path, by
+        hard links when *link* and both are on one local filesystem (no bytes
+        written, no disk spent), by a copy otherwise. The topics it built itself
+        are not touched. Once every consolidated topic is at its own path, the
+        redirection is cleared (`UNSAFE_clear_redirection`): the datablock is
+        then valid on its own, and a specialization that adopted the data has
+        nothing left to do for it.
+
+        Nothing is written unless every redirected topic's data is there to
+        take, and no own path is in the way of it -- unless *overwrite*, which
+        replaces what is there. A datablock that is not redirected is left as
+        it is.
+
+        *clear* also removes the data taken from where it was. That is the unsafe
+        part: another datablock may read the same data. Every redirection
+        recorded in the lake is consulted (*references*, as
+        `BuildJournal.redirection_references` returns them, which it is by
+        default), and data another datablock is redirected to is kept. What no
+        redirection says is not seen: a specialization not yet installed would
+        find nothing there and rebuild, and code pinned to an older revision,
+        looking for the older datablock, would miss it. *redirect_back* covers
+        both: before the data goes, the datablock it was taken from is
+        redirected, journaled, to where it now is, so it stays reachable under
+        its old identity. It needs *clear*.
+
+        *dry_run* says what would be done, and does and journals nothing.
+        Otherwise the outcome is journaled -- `UNSAFE_consolidate_redirection`,
+        or `:SKIPPED` with why -- the report in the entry's `consolidation`
+        column (`BuildJournal.consolidation_reports` reads them back), and
+        returned: `status` ('consolidated', 'skipped', 'not redirected', 'dry
+        run'), `why`, and per topic where its data came `from`, went `to` and
+        `how`; with *clear*, the sources `cleared`, those `kept` and why, and
+        those `redirected_back`, each to the datablock it now redirects.
+        """
+        if redirect_back and not clear:
+            raise ValueError("UNSAFE_consolidate_redirection: redirect_back= redirects what clear= removes; "
+                             "it needs clear=True")
+        report = {'anchor': self.anchor,
+                  'hash': self.hash,
+                  'anchorkeypath': self.anchorkeypath,
+                  'status': None,
+                  'why': None,
+                  'topics': {},
+                  'cleared': [],
+                  'kept': {},
+                  'redirected_back': {}}
+        paths = self._redirected_paths_
+        if not paths:
+            report['status'] = 'not redirected'
+            return report
+        if not dry_run and not UNSAFE_allowed(f"UNSAFE_consolidate_redirection of {self.anchorkeypath}",
+                                              OVERRIDE=OVERRIDE):
+            return None
+        pairs = self._consolidation_pairs_(self._chase_redirected_paths_(paths))
+        for topic, src, dest in pairs:
+            report['topics'][topic] = {'from': src, 'to': dest, 'how': None}
+        missing = [src for _, src, _ in pairs if not self.fs.exists(src)]
+        occupied = [dest for _, _, dest in pairs if self.fs.exists(dest)]
+        if missing:
+            report['why'] = f"redirected to data that is not there: {missing}"
+        elif occupied and not overwrite:
+            report['why'] = f"its own paths are in the way (overwrite=True replaces them): {occupied}"
+        if report['why'] is not None:
+            report['status'] = 'skipped'
+            self.log.warning(f"UNSAFE_consolidate_redirection: {self.anchorkeypath}: {report['why']}")
+            if not dry_run:
+                self._journal_consolidation_(report, event='UNSAFE_consolidate_redirection:SKIPPED')
+            return report
+        if dry_run:
+            report['status'] = 'dry run'
+            return report
+
+        with self.log.section(f"UNSAFE_consolidate_redirection: {len(pairs)} topic(s) into {self.anchorkeypath}"):
+            for topic, src, dest in pairs:
+                if self.fs.exists(dest):
+                    self.fs.rm(dest, recursive=True)
+                report['topics'][topic]['how'] = self._consolidate_path_(src, dest, link=link)
+            unconsolidated = [dest for _, _, dest in pairs if not self.fs.exists(dest)]
+            if unconsolidated:
+                raise RuntimeError(f"UNSAFE_consolidate_redirection: {self.anchorkeypath}: {unconsolidated} are "
+                                   f"not there after consolidating; the redirection is left as it was")
+            self.UNSAFE_clear_redirection(OVERRIDE=True)
+
+            if clear:
+                if references is None:
+                    references = BuildJournal.redirection_references(datalake=self.datalake,
+                                                                     storage_options=self.storage_options)
+                for topic, src, dest in pairs:
+                    readers = sorted(akp for akp, targets in references.items()
+                                     if akp != self.anchorkeypath
+                                     and any(self._paths_overlap_(src, p) for p in targets.values()))
+                    if readers:
+                        report['kept'][src] = f"other datablocks are redirected to it: {readers}"
+                        continue
+                    if redirect_back:
+                        target, why = self._redirect_back_(src, dest)
+                        if target is None:
+                            report['kept'][src] = why
+                            continue
+                        report['redirected_back'][src] = target
+                    was_file = self.fs.isfile(src)
+                    self.fs.rm(src, recursive=True)
+                    if was_file:
+                        self._remove_emptied_dir_(os.path.dirname(src))
+                    report['cleared'].append(src)
+
+        report['status'] = 'consolidated'
+        self._journal_consolidation_(report, event='UNSAFE_consolidate_redirection')
+        self.log.info(f"UNSAFE_consolidate_redirection: {self.anchorkeypath}: {len(pairs)} topic(s) consolidated"
+                      + (f", {len(report['cleared'])} source(s) cleared, {len(report['kept'])} kept" if clear else ''))
+        return report
+
     #REDIRECT: END
     def UNSAFE_clear(self, *topics, OVERRIDE: bool = False, clear_dirpath: bool = False):
         if not UNSAFE_allowed("UNSAFE_clear", OVERRIDE=OVERRIDE):
@@ -7127,6 +7247,106 @@ class Datablock:
                 break
             final_paths[topic] = curr_path
         return final_paths
+
+    def _consolidation_pairs_(self, sources: dict, topicpath: tuple = ()) -> list:
+        """`(topic, where its data is, its own path)` for each leaf of *sources*, a redirection's `{topic: path}`.
+
+        A group's entry is a dict of its own, walked to its leaves; a topic this
+        datablock does not have is left out, as nothing of its reads it.
+        """
+        pairs = []
+        for name, src in sources.items():
+            tp = (*topicpath, name)
+            if not topicpath and name not in self.topics():
+                continue
+            if isinstance(src, dict):
+                pairs.extend(self._consolidation_pairs_(src, tp))
+            elif isinstance(src, str):
+                pairs.append(('/'.join(tp), src, self.__path__(*tp)))
+        return pairs
+
+    def _consolidate_path_(self, src: str, dest: str, *, link: bool) -> str:
+        """Put the file or directory *src* at *dest*: 'link' if hard-linked, file by file, else 'copy'.
+
+        Linked only on a local filesystem and within one device, where a link
+        is the same bytes under a second name; anywhere else it is copied.
+        """
+        fs = self.fs
+        s, d = fs._strip_protocol(src), fs._strip_protocol(dest)
+        if link and self.is_local_fs and self._same_device_(s, d):
+            if os.path.isdir(s):
+                for root, _, files in os.walk(s):
+                    out = os.path.join(d, os.path.relpath(root, s))
+                    os.makedirs(out, exist_ok=True)
+                    for name in files:
+                        os.link(os.path.join(root, name), os.path.join(out, name))
+            else:
+                os.makedirs(os.path.dirname(d), exist_ok=True)
+                os.link(s, d)
+            return 'link'
+        fs.makedirs(os.path.dirname(d), exist_ok=True)
+        fs.copy(s, d, recursive=fs.isdir(s))
+        return 'copy'
+
+    def _redirect_back_(self, src: str, dest: str) -> tuple:
+        """Redirect the datablock *src* belongs to, its topic there, to *dest*: `(its anchorkeypath, None)`, or
+        `(None, why not)`.
+
+        That datablock is found by its journal (`BuildJournal.owner_entry`), not
+        its class, which may be renamed or gone; its redirection is written as
+        `UNSAFE_redirect` writes one -- the hidden `.redirection` topic and a
+        journal entry recording the paths (`BuildJournal.write_as`) -- with its
+        other redirected topics kept.
+        """
+        entry = BuildJournal.owner_entry(src, datalake=self.datalake, storage_options=self.storage_options)
+        if entry is None:
+            return None, "no journal entry of a datablock holding it, to redirect back"
+        akp = BuildJournalEntry.column(entry, 'anchorkeypath')
+        rel = os.path.relpath(src, akp).split(os.sep)
+        if len(rel) > 2:
+            return None, f"a nested topic of {akp} ({'/'.join(rel)}), which is not redirected back"
+        red_yaml = os.path.join(akp, '.redirection', 'paths.yaml')
+        paths = (read_yaml(red_yaml, storage_options=self.storage_options) or {}) if self.fs.exists(red_yaml) else {}
+        paths = {**paths, rel[0]: dest}
+        self.fs.makedirs(os.path.dirname(red_yaml), exist_ok=True)
+        write_yaml(paths, red_yaml, storage_options=self.storage_options)
+        BuildJournal.write_as(entry, 'UNSAFE_redirect',
+                              redirection={'paths': paths},
+                              columns={'consolidation': yaml.safe_dump({'consolidated_into': self.anchorkeypath,
+                                                                        'topic': rel[0],
+                                                                        'from': src,
+                                                                        'to': dest}, sort_keys=False)},
+                              storage_options=self.storage_options)
+        return akp, None
+
+    def _journal_consolidation_(self, report: dict, *, event: str):
+        """Journal *report*, an `UNSAFE_consolidate_redirection` outcome, as *event*, in its `consolidation` column."""
+        self.write_journal_entry(event=event, columns={'consolidation': yaml.safe_dump(report, sort_keys=False)})
+
+    def _remove_emptied_dir_(self, dirpath: str):
+        """Remove *dirpath* if it is an empty directory: a file topic's, its file taken."""
+        try:
+            if self.fs.isdir(dirpath) and not self.fs.ls(dirpath, detail=False):
+                self.fs.rmdir(dirpath)
+        except OSError as e:
+            self.log.detailed(f"could not remove the emptied {dirpath}: {e}")
+
+    @staticmethod
+    def _same_device_(src: str, dest: str) -> bool:
+        """Whether local *src* and *dest* -- or the nearest of its parents that exists -- are on one device."""
+        d = dest
+        while not os.path.exists(d):
+            parent = os.path.dirname(d)
+            if parent == d:
+                return False
+            d = parent
+        return os.stat(src).st_dev == os.stat(d).st_dev
+
+    @staticmethod
+    def _paths_overlap_(a: str, b: str) -> bool:
+        """Whether *a* and *b* are one path, or one is under the other."""
+        a, b = a.rstrip('/'), b.rstrip('/')
+        return a == b or a.startswith(b + '/') or b.startswith(a + '/')
 
     def _journal_hashdirpath_(self):
         """The directory holding THIS block's journal entries, and no others."""

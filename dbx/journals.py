@@ -3694,6 +3694,226 @@ class BuildJournal:
         """The directory holding *block*'s artefact *x* -- for `'journal'`, this block's entries and no others."""
         return os.path.join(cls._lake_(block)[2], ".journal", block.fqcn, x, block.hash)
 
+    @classmethod
+    def write_as(cls, entry: 'BuildJournalEntry', event: str, *, redirection: 'str | dict | None' = None,
+                 columns: dict | None = None, storage_options=None) -> str:
+        """Write an entry for *event* for the datablock *entry* records, as `write` would, from the entry alone.
+
+        For a datablock with no live instance to write through -- its class
+        renamed or gone, or rendering since changed its hash -- as
+        `Datablock.UNSAFE_consolidate_redirection` redirects back to where its
+        data went. What the entry records of the datablock -- identity, paths,
+        spec, quote and the rest -- is copied; the moment (`datetime`, `id`,
+        `session`, `event`) and the process (`env`, `host`, `python`) are
+        this write's. *redirection* and *columns* as `write`'s. Filed where the
+        datablock's own entries are, under its `anchorkeypath`; returns its `id`.
+        """
+        if storage_options is None:
+            storage_options = default_storage_options()
+        akp = BuildJournalEntry.column(entry, 'anchorkeypath')
+        anchor = BuildJournalEntry.column(entry, 'anchor')
+        hash = BuildJournalEntry.column(entry, 'hash')
+        fs, _ = fsspec.url_to_fs(akp, **storage_options)
+        journals = os.path.join(akp, '.journal')
+        fqcns = [os.path.basename(p.rstrip('/')) for p in fs.ls(journals, detail=False)] if fs.exists(journals) else []
+        fqcn = fqcns[0] if len(fqcns) == 1 else anchor
+        dj = cls.current()
+        entry_id = str(uuid.uuid4())
+        dt = datetime.datetime.now().isoformat().replace(' ', '-').replace(':', '-')
+        row = {k: BuildJournalEntry.column(entry, k) for k in cls._DATABLOCK_COLUMNS_}
+        row.update({'datetime': dt,
+                    'session': dj.session,
+                    'id': entry_id,
+                    'cluster': _env_.DBX_CLUSTER,
+                    'run': _env_.DBX_RUN,
+                    'event': event,
+                    'redirection': redirection if (redirection is None or isinstance(redirection, str))
+                    else str(redirection),
+                    'env': _yaml_text_(recorded_env()),
+                    'gitrepo': databits.DBX_GIT_REPO,
+                    'wrkrepo': databits.DBX_USE_WORK_REPO,
+                    'python': sys.executable,
+                    'host': socket.gethostname()})
+        if columns:
+            clash = sorted(set(columns) & set(row))
+            if clash:
+                raise ValueError(f"{cls.__name__}.write_as: columns {clash} are the entry's own")
+            row.update(columns)
+        journal_dir = os.path.join(journals, fqcn, 'journal', hash)
+        fs.makedirs(journal_dir, exist_ok=True)
+        path = os.path.join(journal_dir, f'{fqcn}-journal-{hash}-{dt}-{entry_id}.parquet')
+        with fs.open(path, 'wb') as f:
+            pd.DataFrame.from_records([row]).to_parquet(f)
+        return entry_id
+
+    @classmethod
+    def owner_entry(cls, path: str, *, datalake=None, storage_options=None) -> 'BuildJournalEntry | None':
+        """The newest journal entry of the datablock whose directory holds *path*, or None.
+
+        Found by its journal, never its class: the nearest directory above *path*
+        with a `.journal` of entries for itself is that datablock's
+        `anchorkeypath`; a datablock whose entries were compacted
+        (`UNSAFE_compact`) is found in its anchor's journal, the first directory
+        of *path* under *datalake*.
+        """
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        fs, root = fsspec.url_to_fs(datalake, **storage_options)
+        root = fs._strip_protocol(root).rstrip('/')
+        path = fs._strip_protocol(path).rstrip('/')
+        if not path.startswith(root + '/'):
+            return None
+        d = os.path.dirname(path)
+        while d.startswith(root + '/'):
+            files = fs.glob(os.path.join(d, '.journal', '*', 'journal', '*', '*.parquet'))
+            frames = [df for df in cls._read_files_(fs, files, n_workers=8, log=Datalog()) if df is not None]
+            entry = (cls._newest_at_(cls._normalize_columns_(pd.concat(frames, ignore_index=True)), d)
+                     if frames else None)
+            if entry is not None:
+                return entry
+            d = os.path.dirname(d)
+        anchor = os.path.relpath(path, root).split(os.sep)[0]
+        try:
+            journal = cls.read(anchor, datalake=datalake, storage_options=storage_options)
+        except FileNotFoundError:
+            return None
+        if journal is None or len(journal) == 0 or 'anchorkeypath' not in journal.columns:
+            return None
+        akps = journal['anchorkeypath'].astype(str).map(lambda a: fs._strip_protocol(a).rstrip('/'))
+        holding = akps[akps.map(lambda a: path.startswith(a + '/'))]
+        if holding.empty:
+            return None
+        return cls._newest_at_(journal, max(holding, key=len))
+
+    @classmethod
+    def redirection_references(cls, anchors=None, *, datalake=None, storage_options=None) -> dict:
+        """Every redirected datablock under *anchors* -- every anchor of *datalake* by default -- and where it reads:
+        `{anchorkeypath: {topic: path}}`, a group's topics as `group/topic`.
+
+        A datablock is redirected while its hidden `.redirection` topic is there
+        (`Datablock.redirected`), and reads what its `paths.yaml` names: it is
+        what is listed, a few directory levels under each anchor, rather than
+        every journal read. What these name is what removing data must spare
+        (`UNSAFE_consolidate_redirection`'s *clear*).
+        """
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        fs, root = fsspec.url_to_fs(datalake, **storage_options)
+        if anchors is None:
+            anchors = cls._anchors_(datalake, storage_options)
+        anchors = [anchors] if isinstance(anchors, str) else list(anchors)
+        with ThreadPoolExecutor(max_workers=_threads_(fs, max(1, min(16, len(anchors))))) as ex:
+            found = list(ex.map(lambda anchor: cls._redirected_dirs_(fs, os.path.join(root, anchor)), anchors))
+        references = {}
+        for akp in (akp for dirs in found for akp in dirs):
+            paths = read_yaml(fs_full_path(fs, os.path.join(akp, '.redirection', 'paths.yaml')),
+                              storage_options=storage_options) or {}
+            references[fs_full_path(fs, akp)] = dict(cls._flat_paths_(paths))
+        return references
+
+    @classmethod
+    def UNSAFE_consolidate_redirections(cls, anchors=None, *, clear: bool = False, redirect_back: bool = False,
+                                        link: bool = True, overwrite: bool = False, dry_run: bool = True,
+                                        datalake=None, storage_options=None, OVERRIDE: bool = False) -> pd.DataFrame:
+        """`Datablock.UNSAFE_consolidate_redirection` for every redirected datablock under *anchors*, every anchor by
+        default: one row per datablock, its report.
+
+        Each is found by its hidden `.redirection` topic (`redirection_references`)
+        and constructed from its newest journal entry's quote, here, at this
+        revision; one that does not construct, or comes back as another datablock
+        -- its class renamed or gone, its rendering changed -- is skipped, and
+        says so, as is one whose redirected data is not there. With *clear*, what
+        every other redirection in the whole lake reads is spared -- not only
+        those under *anchors* -- and a datablock consolidated stops counting as a
+        reader, so data two datablocks read goes with the second of them.
+
+        A dry run by default: says what would be done, and journals nothing.
+        Otherwise every outcome is journaled on its datablock -- one not
+        constructed, through its entry (`write_as`) -- and
+        `consolidation_reports` reads them back. *clear*, *redirect_back*,
+        *link* and *overwrite* are `UNSAFE_consolidate_redirection`'s.
+        """
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        references = cls.redirection_references(datalake=datalake, storage_options=storage_options)
+        if anchors is None:
+            candidates = sorted(references)
+        else:
+            anchors = [anchors] if isinstance(anchors, str) else list(anchors)
+            candidates = sorted(cls.redirection_references(anchors, datalake=datalake,
+                                                           storage_options=storage_options))
+        if not dry_run and not UNSAFE_allowed(
+                f"{cls.__name__}.UNSAFE_consolidate_redirections of {len(candidates)} datablock(s) under {datalake}",
+                OVERRIDE=OVERRIDE):
+            return None
+        rows = []
+        for akp in candidates:
+            entry = cls.owner_entry(os.path.join(akp, '.redirection'), datalake=datalake,
+                                    storage_options=storage_options)
+            dblk, why = cls._consolidating_datablock_(entry, akp)
+            if dblk is None:
+                report = {'anchor': BuildJournalEntry.column(entry, 'anchor') if entry is not None else None,
+                          'hash': BuildJournalEntry.column(entry, 'hash') if entry is not None else None,
+                          'anchorkeypath': akp,
+                          'status': 'skipped',
+                          'why': why}
+                if entry is not None and not dry_run:
+                    cls.write_as(entry, 'UNSAFE_consolidate_redirection:SKIPPED',
+                                 columns={'consolidation': yaml.safe_dump(report, sort_keys=False)},
+                                 storage_options=storage_options)
+                rows.append(report)
+                continue
+            report = dblk.UNSAFE_consolidate_redirection(clear=clear, redirect_back=redirect_back, link=link,
+                                                         overwrite=overwrite, references=references,
+                                                         dry_run=dry_run, OVERRIDE=True)
+            if report['status'] == 'consolidated':
+                references.pop(akp, None)
+            rows.append(report)
+        return pd.DataFrame(rows)
+
+    @classmethod
+    def consolidation_reports(cls, anchors=None, *, datalake=None, storage_options=None,
+                              n_workers=None) -> pd.DataFrame:
+        """What consolidating redirections did under *anchors* -- every anchor of *datalake* by default -- newest first:
+        one row per journaled outcome, its report's fields as columns.
+
+        `UNSAFE_consolidate_redirection` journals each consolidation, or why it
+        was skipped (`event` `UNSAFE_consolidate_redirection`, `...:SKIPPED`),
+        and each datablock it redirected back (`UNSAFE_redirect`, with
+        `consolidated_into`): every entry with a `consolidation` report.
+        """
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        if anchors is None:
+            anchors = cls._anchors_(datalake, storage_options)
+        anchors = [anchors] if isinstance(anchors, str) else list(anchors)
+        rows = []
+        for anchor in anchors:
+            try:
+                journal = cls.read(anchor, datalake=datalake, storage_options=storage_options, n_workers=n_workers)
+            except FileNotFoundError:
+                continue
+            if journal is None or 'consolidation' not in journal.columns:
+                continue
+            for _, entry in journal[journal['consolidation'].notna()].iterrows():
+                rows.append({'datetime': entry.get('datetime'),
+                             'anchor': entry.get('anchor'),
+                             'hash': entry.get('hash'),
+                             'anchorkeypath': entry.get('anchorkeypath'),
+                             'event': entry.get('event'),
+                             'session': entry.get('session'),
+                             **(yaml.safe_load(entry['consolidation']) or {})})
+        columns = ['datetime', 'anchor', 'hash', 'anchorkeypath', 'event', 'session', 'status', 'why', 'topics',
+                   'cleared', 'kept', 'redirected_back', 'consolidated_into', 'topic', 'from', 'to']
+        frame = pd.DataFrame(rows)
+        frame = frame.reindex(columns=[c for c in columns if c in frame.columns]
+                              + [c for c in frame.columns if c not in columns])
+        return frame.sort_values('datetime', ascending=False, ignore_index=True) if len(frame) else frame
+
     # 3. Accessors ---------------------------------------------------------
 
     @property
@@ -3707,6 +3927,80 @@ class BuildJournal:
         return self._session
 
     # 4. Helpers -----------------------------------------------------------
+
+    # What an entry records of its datablock (`_block_record_`'s columns, and the repo it came from): what
+    # `write_as` copies from an entry to the next one it writes.
+    _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'hash', 'keyby', 'key',
+                           'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'topics', 'paths', 'slices', 'spec',
+                           'ops', 'quote', 'cite', 'signature', 'type', 'repr')
+    # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
+    # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
+    _MAX_KEY_DEPTH_ = 5
+
+    @staticmethod
+    def _flat_paths_(paths: dict, prefix: str = ''):
+        """`(topic, path)` for each leaf of *paths*, a redirection's `{topic: path}`; a group's as `group/topic`."""
+        for name, path in (paths or {}).items():
+            topic = f"{prefix}{name}"
+            if isinstance(path, dict):
+                yield from BuildJournal._flat_paths_(path, f"{topic}/")
+            elif isinstance(path, str):
+                yield topic, path
+
+    @classmethod
+    def _redirected_dirs_(cls, fs, anchordirpath: str) -> list:
+        """The directories of the redirected datablocks under *anchordirpath*: those with `.redirection/paths.yaml`.
+
+        Walked level by level, and not below a datablock's own directory -- one
+        with a `.journal` or a `.redirection` -- so a datablock's topics, a
+        thousand videos say, are never listed; nor below `_MAX_KEY_DEPTH_`.
+        The anchor's own directory is walked whatever it holds: its `.journal`
+        is the compacted journal (`UNSAFE_compact`), not a datablock's.
+        """
+        redirected, level = [], [anchordirpath]
+        for depth in range(cls._MAX_KEY_DEPTH_):
+            below = []
+            for d in level:
+                try:
+                    entries = fs.ls(d, detail=True)
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                names = {os.path.basename(e['name'].rstrip('/')): e for e in entries}
+                if '.redirection' in names and fs.exists(os.path.join(d, '.redirection', 'paths.yaml')):
+                    redirected.append(d)
+                if depth and ('.journal' in names or '.redirection' in names):
+                    continue
+                below.extend(e['name'] for name, e in names.items()
+                             if e['type'] == 'directory' and not name.startswith('.'))
+            level = below
+        return redirected
+
+    @staticmethod
+    def _newest_at_(frame: pd.DataFrame, akp: str) -> 'BuildJournalEntry | None':
+        """The newest of *frame*'s entries whose `anchorkeypath` is *akp* -- the protocol aside -- or None."""
+        if 'anchorkeypath' not in frame.columns:
+            return None
+        bare = lambda a: str(a).split('://', 1)[-1].rstrip('/')
+        rows = frame[frame['anchorkeypath'].map(bare) == bare(akp)]
+        if rows.empty:
+            return None
+        row = rows.sort_values('datetime', ascending=False).iloc[0]
+        return BuildJournalEntry(row.dropna())
+
+    @staticmethod
+    def _consolidating_datablock_(entry: 'BuildJournalEntry | None', akp: str) -> tuple:
+        """The datablock at *akp*, constructed from its newest *entry* here: `(it, None)`, or `(None, why not)`."""
+        if entry is None:
+            return None, "no journal entry of it to construct it from"
+        try:
+            dblk = entry.instantiate()
+        except Exception as e:
+            return None, f"does not construct at this revision: {type(e).__name__}: {e}"
+        bare = lambda a: str(a).split('://', 1)[-1].rstrip('/')
+        if bare(dblk.anchorkeypath) != bare(akp):
+            return None, (f"constructs at this revision as another datablock, {dblk.anchorkeypath}: its class or "
+                          f"its rendering changed")
+        return dblk, None
 
     @staticmethod
     def _block_record_(block) -> dict:

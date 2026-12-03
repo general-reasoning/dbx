@@ -1,11 +1,11 @@
 ---
 name: python-style
-description: The Python style rules in this repo that are not about class layout - one entry per line in a dict or keyword call that spans lines; a Datablock instance is named dblk or datablock, never block, in code and in prose, including what is said to the user; the dbx-free code and data structures a Datablock wraps are its backend, backblock or backend datablock, always with a lower-case d; imports go at module level, except to break a circular import or to defer a heavy or questionable dependency like torch or ray; strings are formatted with f-strings, not % or .format(), except for a named template filled elsewhere; a section of computation is bracketed in log lines with Datalog.section(), not hand-written BEGIN/END lines; dbx commands are run through dbx.exec or dbx.pprint, even from Python, so that the exec journal records them; and docstrings and comments carry no reStructuredText or Sphinx markup - no :meth:/:func:/:class: roles (name it in single backticks), no double backticks, no :: before an example, no #: comments; a string meant to hold backticks, as a Markdown fence, is not a docstring and stays. Load when writing or reviewing any Python in dbx or hyp, writing a docstring or comment, adding an import, formatting a string, logging the start and end of a step, or running a dbx command. For member order and private naming, load class-layout.
+description: The Python style rules in this repo that are not about class layout - one entry per line in a dict or keyword call that spans lines, and one parameter per line in a def whose parameters span lines; a Datablock instance is named dblk or datablock, never block, in code and in prose, including what is said to the user; the dbx-free code and data structures a Datablock wraps are its backend, backblock or backend datablock, always with a lower-case d; imports go at module level, except to break a circular import or to defer a heavy or questionable dependency like torch or ray; strings are formatted with f-strings, not % or .format(), except for a named template filled elsewhere; a section of computation is bracketed in log lines with Datalog.section(), not hand-written BEGIN/END lines; dbx commands are run through dbx.exec or dbx.pprint, even from Python, so that the exec journal records them; and docstrings and comments carry no reStructuredText or Sphinx markup - no :meth:/:func:/:class: roles (name it in single backticks), no double backticks, no :: before an example, no #: comments; a string meant to hold backticks, as a Markdown fence, is not a docstring and stays. Load when writing or reviewing any Python in dbx or hyp, writing a docstring or comment, adding an import, formatting a string, logging the start and end of a step, or running a dbx command. For member order and private naming, load class-layout.
 ---
 
 # Python style
 
-Six rules, and the few exceptions each one allows. Member order and naming
+Seven rules, and the few exceptions each one allows. Member order and naming
 inside a class are covered in class-layout. This skill covers everything else
 in a Python file.
 
@@ -190,6 +190,37 @@ fit on one line stay there -- `dict(hash='str', anchorkeypath='str')`, a
 two-key `over=`. A long string inside an entry may run past 120 rather than be
 split mid-phrase. The pass on sctx (2026-11-13) was made with an AST-checked
 rewrite: the syntax tree before and after must be identical.
+
+## One parameter per line in a def whose parameters span lines
+
+A `def` whose parameters do not fit on one line puts **each parameter on its own
+line**, aligned under the first, the same rule as a dict's entries above. The
+bare `*` (and `/`) gets a line of its own, and the return annotation follows the
+closing parenthesis on the last parameter's line:
+
+```python
+def train(model: vqa.VQABackend,
+          *,
+          clips,
+          adapter_dirpath,
+          views: str = 'front3',
+          n_epochs: int = 1,
+          lr: float = 1e-4,
+          log=print) -> dict:
+```
+
+not a paragraph of parameters wrapped wherever 120 characters fell:
+
+```python
+def train(model: vqa.VQABackend, *, clips, adapter_dirpath, views: str = 'front3', n_epochs: int = 1,
+          lr: float = 1e-4, log=print) -> dict:
+```
+
+A signature that fits on one line stays on one line. A reader looks for a
+parameter, its type and its default by scanning down one column; and a diff
+adding or changing one parameter touches one line. The pass on sctx
+(2026-12-03) was made with an AST-checked rewrite, like the dicts': the syntax
+tree before and after must be identical.
 
 ## Bracket a section of computation with `Datalog.section`
 

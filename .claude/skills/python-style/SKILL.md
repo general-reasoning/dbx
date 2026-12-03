@@ -199,7 +199,7 @@ bare `*` (and `/`) gets a line of its own, and the return annotation follows the
 closing parenthesis on the last parameter's line:
 
 ```python
-def train(model: vqa.VQABackend,
+def train(model: vqa.VQAProtocol,
           *,
           clips,
           adapter_dirpath,
@@ -212,7 +212,7 @@ def train(model: vqa.VQABackend,
 not a paragraph of parameters wrapped wherever 120 characters fell:
 
 ```python
-def train(model: vqa.VQABackend, *, clips, adapter_dirpath, views: str = 'front3', n_epochs: int = 1,
+def train(model: vqa.VQAProtocol, *, clips, adapter_dirpath, views: str = 'front3', n_epochs: int = 1,
           lr: float = 1e-4, log=print) -> dict:
 ```
 

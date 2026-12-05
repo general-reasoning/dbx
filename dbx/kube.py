@@ -80,6 +80,7 @@ from . import anyscale
 from . import clusters as _clusters_
 from .clusters import Run, Runner
 from . import databits
+from . import db
 from .databits import _env_
 from .databits import dbx_repos, dbx_revisions
 
@@ -104,6 +105,12 @@ class KubeCluster(_clusters_.Cluster):
     its own socket (`dbx.sftp`); a `sock` would be one stream, good for one connection only. *options* are `job` options always given on this cluster
     (`anyscale`, `venv`, `ray`, ...).
 
+    *mount_sources* maps a path in the Job to the network filesystem its pods see mounted there, as
+    their `/proc/mounts` says (`server:/export`): what a pod there keys its datablock locks by
+    (`dbx.db`), and so what a process here locks the cluster's copy of a path by (`lock_key`) --
+    a ship onto its storage, say. Needed only where the cluster's storage is not this process's
+    (*storage*).
+
     What runs here: `submit` (a shell command, as a Job; a pipeline's call is `Pipeline.runner`),
     `job` (its manifest), `sync` (a tree onto the cluster's storage); what is here: `jobs`, `queues`.
     """
@@ -120,6 +127,7 @@ class KubeCluster(_clusters_.Cluster):
     image: str | None = None
     storage: dict = dataclasses.field(default_factory=dict)
     storage_options: 'dict | str' = dataclasses.field(default_factory=dict)
+    mount_sources: dict = dataclasses.field(default_factory=dict)
     user: str | None = None                     # prefixes Job names; $USER by default
     options: dict = dataclasses.field(default_factory=dict)
     # 1. Protocol ---------------------------------------------------------------------------- #
@@ -266,6 +274,31 @@ class KubeCluster(_clusters_.Cluster):
             if not rel.startswith('..'):
                 return f"{remote.rstrip('/')}/{rel}" if rel != '.' else remote
         raise ValueError(f"{path} is under none of cluster {self.name!r}'s storage: {sorted(self.storage)}")
+
+    def path(self, url: str) -> str:
+        """The path a pod sees *url* at, the inverse of `url`: *url* under `storage` mapped back; a path is itself."""
+        if '://' not in url:
+            return url
+        for local, remote in self.storage.items():
+            remote = remote.rstrip('/')
+            if url == remote or url.startswith(f"{remote}/"):
+                return f"{local.rstrip('/')}{url[len(remote):]}"
+        raise ValueError(f"{url} is under none of cluster {self.name!r}'s storage: {sorted(self.storage.values())}")
+
+    def lock_key(self, path: str) -> str:
+        """The key a pod here locks *path* by (`dbx.db.storage_key`): *path* as a pod sees it, or its `url`.
+
+        By `mount_sources` where one is under it. Otherwise, on a cluster that mounts what this process
+        sees (no `storage`), the key this process computes. Otherwise there is no telling, and it raises.
+        """
+        path = self.path(path)
+        with contextlib.suppress(ValueError):
+            return db.storage_key(path, mounts=self.mount_sources)
+        if not self.storage:
+            return db.storage_key(path)
+        raise ValueError(f"cluster {self.name!r}: {path} is under none of its mount_sources "
+                         f"{sorted(self.mount_sources)}, and its storage is not this process's: add the "
+                         f"network filesystem its pods see mounted there, as their /proc/mounts says")
 
     def fsspec_options(self) -> dict:
         """The fsspec storage options for the cluster's `url`s: `storage_options`, called first when a `'module:function'`."""

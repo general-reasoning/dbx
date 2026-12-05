@@ -26,7 +26,7 @@ import threading
 import zipfile
 from datetime import datetime
 
-from dbx.datablocks import DATADIR, DATAFILE, Datablock
+from dbx.datablocks import DATADIR, DATAFILE, Datablock, exclusive_writer
 from dbx.databits import UNSAFE_allowed
 
 __all__ = [
@@ -142,6 +142,7 @@ class BaseStill(CheckpointBuilder):
         """
         return self.linklocal('logs', self._logslink_)
 
+    @exclusive_writer
     def UNSAFE_done(self, *, OVERRIDE: bool = False):
         """Write the `done` topic locally and remotely, forcing `valid`.
 
@@ -175,6 +176,7 @@ class BaseStill(CheckpointBuilder):
         )
         return self
 
+    @exclusive_writer
     def UNSAFE_clear(self, *topics, OVERRIDE: bool = False, clear_dirpath: bool = False):
         """As the base, plus `done`, the local staging dirs and the log symlink.
 

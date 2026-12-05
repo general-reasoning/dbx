@@ -4002,7 +4002,8 @@ class BuildJournal:
         and constructed from its newest journal entry's quote, here, at this
         revision; one that does not construct, or comes back as another datablock
         -- its class renamed or gone, its rendering changed -- is skipped, and
-        says so, as is one whose redirected data is not there. With *clear*, what
+        says so, as is one whose redirected data is not there, or that another
+        process holds a lock on (`dbx.db`). With *clear*, what
         every other redirection in the whole lake reads is spared -- not only
         those under *anchors* -- and a datablock consolidated stops counting as a
         reader, so data two datablocks read goes with the second of them.
@@ -4013,6 +4014,7 @@ class BuildJournal:
         `consolidation_reports` reads them back. *clear*, *redirect_back*,
         *link* and *overwrite* are `UNSAFE_consolidate_redirection`'s.
         """
+        from . import db  # Circular: dbx.db imports dbx.journals.
         datalake = datalake or default_datalake()
         if storage_options is None:
             storage_options = default_storage_options()
@@ -4044,9 +4046,14 @@ class BuildJournal:
                                  storage_options=storage_options)
                 rows.append(report)
                 continue
-            report = dblk.UNSAFE_consolidate_redirection(clear=clear, redirect_back=redirect_back, link=link,
-                                                         overwrite=overwrite, references=references,
-                                                         dry_run=dry_run, OVERRIDE=True)
+            try:
+                report = dblk.UNSAFE_consolidate_redirection(clear=clear, redirect_back=redirect_back, link=link,
+                                                             overwrite=overwrite, references=references,
+                                                             dry_run=dry_run, OVERRIDE=True)
+            except db.LockHeld as e:
+                # Another process builds or reads it: left as it is, for a later pass.
+                report = {'anchor': dblk.anchor, 'hash': dblk.hash, 'anchorkeypath': akp, 'status': 'skipped',
+                          'why': str(e)}
             if report['status'] == 'consolidated':
                 references.pop(akp, None)
             rows.append(report)

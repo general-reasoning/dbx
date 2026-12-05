@@ -21,6 +21,7 @@ import time
 import pytest
 
 from dbx import db
+from dbx.databits import quote
 from dbx.kube import KubeCluster
 
 
@@ -45,6 +46,45 @@ class SlowDatablock(Datablock):
             f.write('built')
 '''
 
+
+# A training that reads its clips, as the incident of 2026-12-04 had it: the clips (selected from recordings,
+# nested in their VAR) are its inputs; its warm start, which `TREE_SKIP_*` exempts, is not.
+_INPUTS_MODULE_ = '''
+import os, time
+from dataclasses import dataclass
+from dbx.datablocks import DATAFILE, Datablock
+
+class Clips(Datablock):
+    TOPICS = {'clips': DATAFILE('clips.txt')}
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        label: str = "'clips'"
+        source: str = "'none'"
+
+    def __build__(self):
+        with open(self.path('clips', ensure_dirpath=True), 'w') as f:
+            f.write(self.var.label)
+
+class Training(Datablock):
+    """Reads its clips for BUILD_S seconds, after writing READING_FILE."""
+    TOPICS = {'model': DATAFILE('model.txt')}
+    TREE_SKIP_BUILDING = ('warm',)
+    TREE_SKIP_VALIDATION = ('warm',)
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        clips: str = "'none'"
+        warm: str = "'none'"
+
+    def __build__(self):
+        if os.environ.get('READING_FILE'):
+            with open(os.environ['READING_FILE'], 'w') as f:
+                f.write('reading')
+        time.sleep(float(os.environ.get('BUILD_S', '0')))
+        with open(self.var.clips.path('clips')) as f, open(self.path('model', ensure_dirpath=True), 'w') as g:
+            g.write(f.read())
+'''
 
 # Measured on 2026-12-05: what Lambda's pods see mounted at the team's path, and what the workspace and Crusoe do.
 _LAMBDA_TEAM_ = '10.10.125.11:/001397b5-149c-4edf-a669-bf0e4115ffde/teams/scene-representation'
@@ -83,6 +123,28 @@ def server(tmp_path_factory):
             os.environ.pop('DBX_DB', None)
         else:
             os.environ['DBX_DB'] = old
+
+
+@pytest.fixture(scope='module')
+def inputs_dir(tmp_path_factory):
+    """A directory holding `lockinputs`, `_INPUTS_MODULE_`: importable here and by a subprocess."""
+    d = tmp_path_factory.mktemp('lockinputs')
+    (d / 'lockinputs.py').write_text(_INPUTS_MODULE_)
+    return d
+
+
+@pytest.fixture
+def inputs(inputs_dir, monkeypatch, tmp_path):
+    """`(module, clips, training, warm)`: a training of clips selected from raw ones, warm-started from other clips."""
+    monkeypatch.syspath_prepend(str(inputs_dir))
+    monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
+    import lockinputs as m
+    lake = str(tmp_path / 'lake')
+    raw = m.Clips(datalake=lake, spec=dict(label="'raw'"))
+    clips = m.Clips(datalake=lake, spec=dict(label="'selected'", source=quote(raw)))
+    warm = m.Clips(datalake=lake, spec=dict(label="'warm'", source=quote(raw)))
+    training = m.Training(datalake=lake, spec=dict(clips=quote(clips), warm=quote(warm)))
+    return m, clips, training, warm
 
 
 def _fake_mounts_(monkeypatch, tmp_path, text):
@@ -224,6 +286,39 @@ def test_a_cluster_with_storage_of_its_own_and_no_mount_source_cannot_key_a_path
         lam.lock_key('/mnt/team-x/lake/a')
 
 
+def test_a_ship_onto_a_datablock_s_copy_locks_that_copy(inputs):
+    """Each topic at its own place under a directory: the directory is the datablock there."""
+    _, clips, training, _ = inputs
+    far = KubeCluster('far', storage={clips.root: 'sftp://far/data'})
+    for dblk in (clips, training):
+        for t in dblk.topics():
+            target = far.url(dblk.path(t, local=True))
+            assert dblk._ship_root_(t, target) == far.url(dblk.anchorkeypath)
+    assert clips._ship_root_('clips', 'sftp://far/data/somewhere.txt') == 'sftp://far/data/somewhere.txt'
+
+
+def test_a_build_reads_its_var_subtree_but_not_what_it_exempts(inputs):
+    _, clips, training, warm = inputs
+    got = [d.anchorkeypath for d in training._inputs_()]
+    assert got == [clips.anchorkeypath, clips.var.source.anchorkeypath]
+    assert warm.anchorkeypath not in got
+
+
+def test_without_dbx_db_a_build_and_a_writer_take_no_lock(monkeypatch, inputs):
+    """Nothing is walked or keyed: a cluster that cannot key a path is not asked to."""
+    monkeypatch.delenv('DBX_DB', raising=False)
+    _, clips, training, _ = inputs
+    monkeypatch.setattr(type(training), '_inputs_', lambda self: pytest.fail('inputs walked without DBX_DB'))
+    training.build_tree()
+    assert training.valid()
+    far = KubeCluster('far', storage={clips.root: 'file:///nowhere'})
+    with db.lock_many([('/x', 'exclusive'), ('/x', 'shared')], wait=False), \
+            clips._ship_locks_({'clips': '/nowhere/clips.txt'}, cluster=far):
+        pass
+    clips.UNSAFE_clear(OVERRIDE=True)
+    assert not clips.valid()
+
+
 # --------------------------------------------------------------------------------------------- #
 # With a server
 # --------------------------------------------------------------------------------------------- #
@@ -333,6 +428,92 @@ def test_lock_many_takes_a_key_once_in_its_strongest_mode(with_db, tmp_path):
         assert mine.loc[a, 'mode'] == 'exclusive' and mine.loc[b, 'mode'] == 'shared'
         assert list(db.locks()['path']).count(a) == 1
     assert db.locks().empty
+
+
+def test_a_writer_inside_a_lock_its_thread_holds_is_granted_it(with_db, inputs):
+    """As a writer a build calls is -- a Still's `UNSAFE_done` -- even failing fast."""
+    _, clips, training, _ = inputs
+    training.build_tree()
+    with clips._lock_('shared'), clips._lock_('exclusive'):
+        clips.UNSAFE_clear(OVERRIDE=True)
+    assert not clips.valid()
+    training.build_tree(deep=True)
+    assert training.valid() and clips.valid()
+
+
+def _reading_(training, tmp_path, *, build_s):
+    """A process building *training*, and so reading its clips for *build_s* seconds: once it has started reading."""
+    reading = tmp_path / 'reading'
+    code = (f"import lockinputs as m; from dbx import eval as e; "
+            f"t = e({training.quote()!r}); t.build(); print('valid', t.valid())")
+    env = {**os.environ, 'PYTHONPATH': f"{os.path.dirname(sys.modules['lockinputs'].__file__)}{os.pathsep}"
+                                       f"{os.environ.get('PYTHONPATH', '')}",
+           'READING_FILE': str(reading), 'BUILD_S': str(build_s), 'DBX_RUN': 'run-training'}
+    p = subprocess.Popen([sys.executable, '-c', code], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True)
+    t = time.monotonic()
+    while not reading.exists():
+        if p.poll() is not None or time.monotonic() - t > 120:
+            p.kill()
+            raise AssertionError(p.communicate()[0])
+        time.sleep(0.1)
+    return p
+
+
+@pytest.mark.pinned
+def test_a_build_holds_its_inputs_against_writers_until_it_ends(with_db, inputs, tmp_path):
+    """While a build reads a datablock nested in its VAR, nothing rewrites it.
+
+    A writer fails fast, naming the build; one that waits gets it when the build is done. The
+    datablock it exempts -- a warm start -- is not held: a training may hold that for days.
+    """
+    _, clips, training, warm = inputs
+    clips.build_tree(), warm.build_tree()
+    p = _reading_(training, tmp_path, build_s=8)
+    try:
+        with pytest.raises(db.LockHeld, match=rf":{p.pid} \(run run-training\) \[shared\]"):
+            clips.UNSAFE_clear(OVERRIDE=True)
+        with pytest.raises(db.LockHeld):
+            clips.var.source.UNSAFE_clear(OVERRIDE=True)
+        assert clips.valid()
+        warm.UNSAFE_clear(OVERRIDE=True)
+        assert not warm.valid()
+        t = time.monotonic()
+        clips.UNSAFE_clear(OVERRIDE=True, wait=True)
+        assert time.monotonic() - t > 1
+        out = p.communicate(timeout=60)[0]
+        assert p.returncode == 0 and 'valid True' in out, out
+        with open(training.path('model')) as f:
+            assert 'selected' in f.read()
+    finally:
+        p.kill(), p.wait()
+
+
+@pytest.mark.pinned
+def test_a_ship_onto_a_cluster_contends_with_its_pods(with_db, inputs, tmp_path):
+    """A ship onto a cluster's copy of a datablock is locked as that cluster's pods lock it.
+
+    A pod reading the copy -- simulated by a process holding the key a pod there computes -- makes
+    the ship fail fast; a ship that waits goes once the pod is done.
+    """
+    _, clips, _, _ = inputs
+    clips.build_tree()
+    lake = clips.root
+    far_dir = tmp_path / 'far'
+    far = KubeCluster('far', storage={lake: f"file://{far_dir}"}, mount_sources={lake: 'nfs-far:/export/lake'})
+    pod_key = f"nfs-far:/export/lake{clips.anchorkeypath[len(lake):]}"
+    targets = {t: far.url(clips.path(t, local=True)) for t in clips.topics()}
+    p = _holder_(clips.anchorkeypath, 'shared', key=pod_key, hold_s=3, env={'DBX_RUN': 'run-pod'})
+    try:
+        with pytest.raises(db.LockHeld, match=r"nfs-far:/export/lake.*run-pod"):
+            clips.UNSAFE_ship(targets, cluster=far, OVERRIDE=True, show_progress=False)
+        assert not any(far_dir.rglob('clips.txt'))
+        t = time.monotonic()
+        shipped = clips.UNSAFE_ship(targets, cluster=far, OVERRIDE=True, show_progress=False, wait=True)
+        assert time.monotonic() - t > 1
+        assert shipped and len(list(far_dir.rglob('clips.txt'))) == 1
+    finally:
+        p.kill(), p.wait()
 
 
 # --------------------------------------------------------------------------------------------- #

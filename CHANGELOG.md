@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **A build holds shared locks on its inputs; writers lock what they write; a ship locks a cluster's copy as its pods
+  do (`dbx.db`).** With `DBX_DB` set, `build()` holds a shared lock on every Datablock in its VAR subtree -- not what
+  `TREE_SKIP_*` exempts -- for the whole build, taken first in the order of their keys. `UNSAFE_clear`,
+  `UNSAFE_copy_from` (its source shared), `UNSAFE_redirect`, `UNSAFE_clear_redirection`,
+  `UNSAFE_consolidate_redirection` and a still's `UNSAFE_done` lock their datablock exclusive, and `UNSAFE_ship` its
+  targets; each fails fast with `dbx.db.LockHeld`, naming the holder, unless `wait=True`. `KubeCluster.mount_sources`
+  says what a cluster's pods see mounted, and `KubeCluster.lock_key(path)` is the key a pod there locks *path* by:
+  `UNSAFE_ship(targets, cluster=...)` and `UNSAFE_copy_from(url, cluster=...)` lock by it. `dbx.db.lock(key=,
+  wait=)`, `dbx.db.lock_many`, `dbx.db.storage_key(path, mounts=)`, `dbx.db.enabled()`; `KubeCluster.path(url)`, the
+  inverse of `url`.
 - **`dbx.Ray`: the Ray cluster this process is connected to, current as a journal is.** `with dbx.Ray('ray://h:10001'):`
   names the cluster `dbx.remote` -- and `entry.originst()` -- and `dbx.gpu.run` connect to; outside one, `DEFAULT_RAY`'s,
   `DBX_RAY`. A process holds one Ray connection, and connecting to another cluster ends what lives on it, so

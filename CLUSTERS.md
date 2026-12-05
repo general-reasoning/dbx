@@ -324,6 +324,7 @@ LAMBDA = kube.KubeCluster(
     image='registry/image:tag',                 # the Job's image, unless given
     storage={'/mnt/team-x': 'sftp://host/data'},  # the cluster's own filesystem, by URL (see 3)
     storage_options='myproject.clusters:sftp_options',  # fsspec's options for those URLs (see 3)
+    mount_sources={'/mnt/team-x': '10.0.0.1:/export/team-x'},  # what its pods see mounted there (dbx.db)
     user='me',                                  # prefixes Job names; $USER by default
     options=dict(venv='/mnt/team-x/me/venv', ray=True),  # job options always given here
 )
@@ -435,7 +436,8 @@ What the run imports and reads must be there, at the paths the expression names:
   `UNSAFE_copy_from(cluster.url(dblk.anchorkeypath))` inside `with cluster.fsspec_defaults():` --
   `UNSAFE_copy_from` opens its source with the datablock's own options, so the cluster's are set as
   fsspec's defaults for its protocols, and only while the datablock copies. Its anchorkeypath is the
-  same path on both sides.
+  same path on both sides. Pass `cluster=` to `UNSAFE_copy_from` and to `UNSAFE_ship`, so that each
+  locks the cluster's copy as the cluster's pods do (see the next section).
 - **The code itself:** `revision` pins the dbx and project repos to commits, cloned in the Job.
 - **The code and the venv, as an image:** `image=dbx.container.build(venv, repo=..., anyscale=True)` --
   the venv's editable installs as they are on disk, the packages it adds over the base image, and any
@@ -599,12 +601,50 @@ Two processes whose trees share a datablock -- two Jobs built over the same data
 find it unbuilt and build it into the same directory at once. `dbx.db` makes them take turns. It
 locks datablocks in a Postgres database named by `DBX_DB`:
 
-- `build()` takes an exclusive lock on its datablock. A second builder waits for the first, then
-  finds the datablock valid and skips it.
+- `build()`, when it builds, takes an exclusive lock on its datablock. A second builder waits for
+  the first, then finds the datablock valid and skips it.
+- For the whole build, it also holds a shared lock on each of its inputs: every Datablock in its VAR,
+  in theirs, and so on. They are taken before its own lock, in the order of their keys, so that two
+  processes never each hold what the other waits for, and released after it. Nothing can then clear,
+  copy over or ship over the clips a training reads while it reads them.
 - `read()`, `ls()` and `paths()` take shared locks, held for the call: they wait for a build in
   progress and not for each other.
+- A writer outside a build takes an exclusive lock on the datablock it writes: `UNSAFE_clear`,
+  `UNSAFE_copy_from` (and a shared lock on its source), `UNSAFE_redirect`,
+  `UNSAFE_clear_redirection`, `UNSAFE_consolidate_redirection`, a still's `UNSAFE_done`.
+  `UNSAFE_ship` takes a shared lock on the datablock and an exclusive one on where it ships to.
+  `UNSAFE_ship_tag` and `UNSAFE_ship_redirect` ship through it, and a stack's `UNSAFE_*_blocks`
+  methods lock each block they write.
 - With `DBX_DB` unset, every lock is a no-op and nothing else changes. With it set and the database
   unreachable, the first lock raises, saying how to bring the database up or unset `DBX_DB`.
+
+### What a build does not lock
+
+A subtree that `TREE_SKIP_BUILDING` or `TREE_SKIP_VALIDATION` exempts is not one of a build's
+inputs. A still's warm-start source, `ckpt_builder`, is exempt: it is read once, as the training
+starts, so a lock held on it for the rest of the training protects nothing. It may also be
+training itself, under its own exclusive lock, and a shared lock would make this build wait for that
+whole training. A partition's map is exempt too: the map's build builds the partition, so a shared
+lock on the map held by the partition's build would wait on itself.
+
+A redirected input is locked at its own `anchorkeypath`, not at the data its redirection reads from.
+
+### Writers fail fast, or wait
+
+A writer does not wait by default: when another process holds a conflicting lock, it raises
+`dbx.db.LockHeld`, naming the holder:
+
+```
+LOCK exclusive: <anchorkeypath>: held by <host>:<pid> (run <run>) [shared]. Not waiting: retry once
+it is released, or pass wait=True to wait for it. Who holds what: dbx.db locks
+```
+
+A ship that silently waited hours behind a training would be as surprising as one that broke it.
+Every writer takes `wait=True` to wait instead. A dry run takes no lock. A writer called from within
+a build of the same datablock, such as a still's `UNSAFE_done`, is granted the lock the build
+already holds. A specialization found while building a tree is adopted only if the datablock is not
+locked, and is otherwise left for the next look; `UNSAFE_consolidate_redirections` skips a locked
+datablock and says why in its report.
 
 ### What a lock is on
 
@@ -616,7 +656,34 @@ A datablock's full, absolute `anchorkeypath`, datalake included:
 
 Machines that mount one share contend for its datablocks, wherever each mounts it. Two clusters
 that mount different shares at the same path do not. Two spellings of one URL (a host alias and its
-IP) are two keys.
+IP) are two keys. `dbx.db.storage_key(path)` is the key.
+
+### Locking another cluster's copy
+
+A process that writes a cluster's own storage through a URL -- a ship from the workspace onto
+Lambda's share, `sftp://.../data/...` -- would key the lock by that URL, while a pod on that cluster
+keys the same files by the network filesystem it sees mounted there. The two would not contend. So
+a cluster with storage of its own declares what its pods see mounted, in `mount_sources`, from a
+pod's `/proc/mounts`:
+
+```python
+LAMBDA = kube.KubeCluster('lambda', ...,
+                          storage={'/mnt/team-x': 'sftp://host/data'},
+                          mount_sources={'/mnt/team-x': '10.0.0.1:/export/team-x'})
+LAMBDA.lock_key(LAMBDA.url(dblk.anchorkeypath))   # == the key a pod there computes for dblk
+```
+
+`KubeCluster.lock_key(path)` takes a path as a pod sees it, or its `url`, and returns the pod's key.
+A cluster that mounts the same storage as this process, with no `storage`, needs no mapping: its
+key is this process's. A cluster with `storage` and no mapping for the path raises rather than lock
+under a key no pod computes.
+
+`UNSAFE_ship(targets, cluster=LAMBDA)` locks each target as that cluster does. A target where the
+datablock keeps the topic -- `LAMBDA.url(dblk.path(topic, local=True))` -- locks the datablock's
+directory there, which a build or a read of it on that cluster locks too. Any other target locks
+itself. `UNSAFE_copy_from(LAMBDA.url(...), cluster=LAMBDA)` takes its shared lock on the source the
+same way. A cluster's pods contend with processes elsewhere only when they reach the same server: a
+Job given `DBX_DB=''` takes no locks at all.
 
 ### Who holds a lock, and for how long
 
@@ -705,8 +772,9 @@ only the matching one, and does not stop the process: it goes on unprotected. Fr
 
 ### Caveats
 
-- **Workers.** A process holding an exclusive lock waits forever on a worker of its own that reads
-  the same datablock through dbx, and neither dbx nor the server can see it. Work a build hands to
+- **Workers.** A process holding a lock waits forever on a worker of its own that takes a
+  conflicting one through dbx -- reads the datablock the process builds, or builds one of the
+  inputs the process reads -- and neither dbx nor the server can see it. Work a build hands to
   workers should read and write plain paths.
 - **NFS.** After waiting, a lock walks the datablock's directory, so an NFS client sees what the
   holder wrote rather than its cached "not there", and the build is skipped, not repeated

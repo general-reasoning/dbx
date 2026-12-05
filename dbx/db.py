@@ -1,10 +1,26 @@
 """dbx.db -- datablock locks, held in a Postgres database that `DBX_DB` names.
 
-A datablock's `build()` takes an exclusive lock on it, and its `read()`, `ls()` and `paths()` a shared
-one, released when the call returns. Two processes building the same datablock -- two Jobs whose
-trees share a subtree -- take turns: the second waits for the first, then finds the datablock valid
-and skips it, rather than building into the same directory at the same time. With `DBX_DB` unset,
-every lock is a no-op.
+What is locked, and when:
+
+- A datablock's `build()`, when it builds, takes an exclusive lock on the datablock, and a shared
+  lock on each of its inputs -- every Datablock in its VAR, in theirs, and so on -- for the whole
+  build. The inputs are taken first, in the order of their keys, and released last. A subtree that
+  `TREE_SKIP_BUILDING` or `TREE_SKIP_VALIDATION` exempts is not an input: a warm-start source is
+  read once as a build starts, and may itself be training under its own lock for days.
+- Its `read()`, `ls()` and `paths()` take a shared lock, released when the call returns.
+- A writer outside a build -- `UNSAFE_clear`, `UNSAFE_copy_from`, `UNSAFE_redirect`,
+  `UNSAFE_clear_redirection`, `UNSAFE_consolidate_redirection`, a still's `UNSAFE_done` -- takes an
+  exclusive lock on the datablock it writes, and a copy a shared one on its source.
+  `UNSAFE_ship` takes a shared lock on the datablock and an exclusive one on each place it ships
+  to. These fail fast by default: when another process holds the datablock, they raise `LockHeld`,
+  naming the holder, rather than wait, perhaps for hours, behind a training. `wait=True` waits.
+
+So two processes building the same datablock -- two Jobs whose trees share a subtree -- take
+turns: the second waits for the first, then finds the datablock valid and skips it, rather than
+building into the same directory at the same time. And nothing clears, copies over or ships over
+a datablock while a build reads it. Every lock is reentrant within a thread, in either mode: a
+writer that a build calls is granted the lock the build holds. With `DBX_DB` unset, every lock is
+a no-op, and nothing is walked or keyed.
 
     dbx.db init ~/.dbx-db --host dbx-db.kueue-team-x.svc.cluster.local   # once: DBX_DB, a new password
     source ~/.dbx-db                                  # in every shell that locks, and before up
@@ -19,10 +35,16 @@ process dies and the server notices its connection is gone (TCP keepalives, a mi
 table, `dbx_locks`, says which datablock each one is, and who holds or waits for it; `locks`
 reads it against the server's own lock table, so a row whose holder is gone is never shown.
 
-A lock is keyed by the storage the datablock is on and its path there: the source of the network
-filesystem mounted at that path (`/proc/mounts`), or the host, for a local one, or the URL, for
-an object store. Two clusters mounting different shares at the same path do not contend; a
-workspace and the Jobs that mount its share do.
+A lock is keyed by the storage the datablock is on and its path there (`storage_key`): the source
+of the network filesystem mounted at that path (`/proc/mounts`), or the host, for a local one, or
+the URL, for an object store. Two clusters mounting different shares at the same path do not
+contend; a workspace and the Jobs that mount its share do. A process that writes another
+cluster's storage through a URL -- a ship from the workspace onto Lambda's share, over SFTP --
+would key it by that URL, which no pod there computes. So it keys it as the cluster's pods do:
+`KubeCluster.lock_key` maps the path a pod sees to the network filesystem the pods see mounted
+there, which the cluster declares in `KubeCluster.mount_sources`, and `UNSAFE_ship(cluster=...)`
+and `UNSAFE_copy_from(cluster=...)` lock by it. Locks taken on two clusters contend only when
+both reach the same server.
 
 The server is local to the machine that runs `up`: its data directory is on local disk (`/tmp`),
 so a reboot of that machine clears every lock, and `up` starts a fresh server. `up` takes the
@@ -30,10 +52,10 @@ role, password, port and database from `DBX_DB`; `--expose` makes the URL's host
 each cluster -- through the pod network where this machine is a pod of that cluster (`pod`), or
 through the cluster's Tailscale egress proxy (`tailnet`).
 
-A process that holds an exclusive lock on a datablock and waits on another process that reads it
--- a Ray worker reading the datablock its driver is building -- waits forever: neither the server
-nor dbx can see that wait. The work a build hands to workers reads and writes plain paths, as
-dbx's skills ask, and takes no lock.
+A process that holds a lock on a datablock and waits on another process that takes a conflicting
+one -- a Ray worker reading the datablock its driver is building, or building one its driver
+reads -- waits forever: neither the server nor dbx can see that wait. The work a build hands to
+workers reads and writes plain paths, as dbx's skills ask, and takes no lock.
 """
 import argparse
 import atexit

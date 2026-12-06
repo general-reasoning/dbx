@@ -42,16 +42,14 @@ class ModelEvaluator:
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(
-        self,
-        model: Any,
-        *,
-        capture_layers: list[str] | None = None,
-        capture_final: bool = True,
-        transform=None,
-        device: str = "cuda",
-        log: Datalog | None = None,
-    ):
+    def __init__(self,
+                 model: Any,
+                 *,
+                 capture_layers: list[str] | None = None,
+                 capture_final: bool = True,
+                 transform=None,
+                 device: str = "cuda",
+                 log: Datalog | None = None):
         self.device = device
         self.log = log or Datalog(stack_depth=3)
         self._model = model
@@ -280,18 +278,16 @@ class TransformerEvaluator(ModelEvaluator):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(
-        self,
-        model: Any,
-        *,
-        capture_blocks: list[int] | str | None = None,
-        capture_layers: list[str] | None = None,
-        capture_final: bool = True,
-        cls_token_only: bool = False,
-        transform=None,
-        device: str = "cuda",
-        log: Datalog | None = None,
-    ):
+    def __init__(self,
+                 model: Any,
+                 *,
+                 capture_blocks: list[int] | str | None = None,
+                 capture_layers: list[str] | None = None,
+                 capture_final: bool = True,
+                 cls_token_only: bool = False,
+                 transform=None,
+                 device: str = "cuda",
+                 log: Datalog | None = None):
         super().__init__(
             model,
             capture_layers=capture_layers,

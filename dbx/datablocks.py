@@ -68,6 +68,8 @@ import fsspec
 
 import pandas as pd
 
+import yaml
+
 
 __eval__ = __builtins__['eval']
 
@@ -1644,6 +1646,31 @@ def shown_tag(tag: str) -> str:
 PACK_SUFFIX = '.dbx-pack.tar'
 
 
+def exclusive_writer(method):
+    """Make *method*, a Datablock's UNSAFE writer, hold an exclusive lock on its datablock while it runs (`dbx.db`).
+
+    The method takes one keyword more, *wait*. False, the default, raises `dbx.db.LockHeld`, naming
+    the holder, when another process holds a lock on the datablock -- a build of it, a build that
+    reads it, a read -- rather than waiting, perhaps for hours, behind a training; True waits.
+    A dry run (`dry_run=True`) writes nothing and takes no lock. Reentrant within a thread: a
+    writer that a build of the datablock calls, or another writer, is granted the lock it holds.
+    A no-op without `DBX_DB`.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, wait: bool = False, **kwargs):
+        if kwargs.get('dry_run'):
+            return method(self, *args, **kwargs)
+        with self._lock_('exclusive', wait=wait):
+            return method(self, *args, **kwargs)
+
+    sig = inspect.signature(method)
+    params = list(sig.parameters.values())
+    at = next((i for i, p in enumerate(params) if p.kind is p.VAR_KEYWORD), len(params))
+    params.insert(at, inspect.Parameter('wait', inspect.Parameter.KEYWORD_ONLY, default=False, annotation=bool))
+    wrapper.__signature__ = sig.replace(parameters=params)
+    return wrapper
+
+
 class Datablock:
     """
     Declare topics via TOPICS:
@@ -3013,7 +3040,10 @@ class Datablock:
     def __read__(self, *topicpath):
         raise NotImplementedError()
 
-    def __expand_spec__(self, expansion='repr', *, legacy: 'bool | None' = None,
+    def __expand_spec__(self,
+                        expansion='repr',
+                        *,
+                        legacy: 'bool | None' = None,
                         legacy_typing: 'bool | None' = None):
         """
             . legacy: override LEGACY_NORM or LEGACY_SIGNATURE for the 'signature' expansion.
@@ -3179,13 +3209,11 @@ class Datablock:
     #IDS: END
 
     #PATHS: BEGIN
-    def __path__(
-        self,
-        *topicpath,
-        ensure_dirpath: bool = False,
-        bare: bool = False,
-        local: bool = False,
-    ):
+    def __path__(self,
+                 *topicpath,
+                 ensure_dirpath: bool = False,
+                 bare: bool = False,
+                 local: bool = False):
         """Default path resolution for topics. May be implemented/overridden by specializations."""
         topicpath = self._normtopic_(topicpath)
         node = self._topicnode_(*topicpath)
@@ -3535,8 +3563,9 @@ class Datablock:
             return self
         # Exclusive from here: a process building the same datablock -- another Job whose tree
         # shares it -- is waited for, and its build then found valid below and skipped, rather
-        # than built over (`dbx.db`; a no-op without `DBX_DB`).
-        with self._lock_('exclusive'):
+        # than built over (`dbx.db`; a no-op without `DBX_DB`). Shared on what it reads, first and
+        # for as long: nothing rewrites an input -- a ship, a copy, a clear -- while it is read.
+        with self._input_locks_(), self._lock_('exclusive'):
             # A SPECIALIZATION is installed here: an older build of a
             # narrower block that covers what this build would produce is adopted
             # rather than recomputed -- recorded, so every later construction reads
@@ -3722,7 +3751,13 @@ class Datablock:
         src = self.path(topic, local=True) if path is None else os.path.join(root, path)
         return self.push(src, dst)
 
-    def synclocal(self, topic, *, suffix=None, key=None, validate=None, latest: bool = False,
+    def synclocal(self,
+                  topic,
+                  *,
+                  suffix=None,
+                  key=None,
+                  validate=None,
+                  latest: bool = False,
                   show_progress: bool = False):
         """Sync entries of directory-topic *topic* to local staging.
 
@@ -3831,14 +3866,22 @@ class Datablock:
         """`note`, under the event `'touch'`: the block marked constructed, as it stands -- its data there, however they got there."""
         return self.note(note, event='touch', inline=inline, message=message)
 
-    def update_tree(self, note: str | None = None, *, inline: bool = False, skips: str | None = 'TREE_SKIP_BUILDING',
+    def update_tree(self,
+                    note: str | None = None,
+                    *,
+                    inline: bool = False,
+                    skips: str | None = 'TREE_SKIP_BUILDING',
                     exclude_self: bool = False):
         """`update` every block of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
         for _, block in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
             block.update(note, inline=inline)
         return self
 
-    def touch_tree(self, note: str | None = None, *, inline: bool = False, skips: str | None = 'TREE_SKIP_BUILDING',
+    def touch_tree(self,
+                   note: str | None = None,
+                   *,
+                   inline: bool = False,
+                   skips: str | None = 'TREE_SKIP_BUILDING',
                    exclude_self: bool = False):
         """`touch` every block of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
         for _, block in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
@@ -3944,7 +3987,11 @@ class Datablock:
             if isinstance(c, Datablock):
                 c._adopt_exempt_(seen)
 
-    def walk_tree(self, skips: str | None = 'TREE_SKIP_BUILDING', *, exclude_self: bool = False, adopt: bool = False,
+    def walk_tree(self,
+                  skips: str | None = 'TREE_SKIP_BUILDING',
+                  *,
+                  exclude_self: bool = False,
+                  adopt: bool = False,
                   skip_callback=None):
         """Every block of this one's tree, bottom up, each once: `(path, block)`, *path* the spec keys from this one to it.
 
@@ -4169,12 +4216,22 @@ class Datablock:
             self.log.detailed(f"redirected: error checking .redirection topic: {e}")
             return False
 
-    def UNSAFE_redirect(self, *, redirector: Callable|None = None, journal: BuildJournalFrame|None = None, filter: dict|None = None, topic_map: dict|None = None,
-                        paths: dict|None = None, topics: list|None = None,
+    @exclusive_writer
+    def UNSAFE_redirect(self,
+                        *,
+                        redirector: Callable|None = None,
+                        journal: BuildJournalFrame|None = None,
+                        filter: dict|None = None,
+                        topic_map: dict|None = None,
+                        paths: dict|None = None,
+                        topics: list|None = None,
                         specialization: 'Datablock.Specialization | None' = None,
                         merge: bool = False,
-                        dry_run: bool = False, dry_validate: bool = False,
-                        validate: bool = False, remote: bool | Remote = False, OVERRIDE: bool = False):
+                        dry_run: bool = False,
+                        dry_validate: bool = False,
+                        validate: bool = False,
+                        remote: bool | Remote = False,
+                        OVERRIDE: bool = False):
         """Record that this block's topics are read from somewhere else and the location of this somewhere else.
 
         *topics* redirects only the topics it names. Every other topic reads as
@@ -4446,6 +4503,7 @@ class Datablock:
         self.log.verbose(f"UNSAFE_redirect: {self.hash} -> {redirect_record!r} (entry {code})")
         return True
 
+    @exclusive_writer
     def UNSAFE_clear_redirection(self, *, OVERRIDE: bool = False) -> bool:
         """Stop this block reading elsewhere: undo `UNSAFE_redirect`, and nothing else.
 
@@ -4479,7 +4537,133 @@ class Datablock:
                          f"{'reads its own data again' if had else 'was not redirected'}")
         return had
 
+    @exclusive_writer
+    def UNSAFE_consolidate_redirection(self,
+                                       *,
+                                       clear: bool = False,
+                                       redirect_back: bool = False,
+                                       link: bool = True,
+                                       overwrite: bool = False,
+                                       references: dict | None = None,
+                                       dry_run: bool = False,
+                                       OVERRIDE: bool = False) -> dict | None:
+        """Make this datablock's redirected data its own: copy it in, then clear the redirection.
+
+        Each redirected topic's data -- where its redirection leads, chained
+        redirections followed to their end -- is put at the topic's own path, by
+        hard links when *link* and both are on one local filesystem (no bytes
+        written, no disk spent), by a copy otherwise. The topics it built itself
+        are not touched. Once every consolidated topic is at its own path, the
+        redirection is cleared (`UNSAFE_clear_redirection`): the datablock is
+        then valid on its own, and a specialization that adopted the data has
+        nothing left to do for it.
+
+        Nothing is written unless every redirected topic's data is there to
+        take, and no own path is in the way of it -- unless *overwrite*, which
+        replaces what is there. A datablock that is not redirected is left as
+        it is.
+
+        *clear* also removes the data taken from where it was. That is the unsafe
+        part: another datablock may read the same data. Every redirection
+        recorded in the lake is consulted (*references*, as
+        `BuildJournal.redirection_references` returns them, which it is by
+        default), and data another datablock is redirected to is kept. What no
+        redirection says is not seen: a specialization not yet installed would
+        find nothing there and rebuild, and code pinned to an older revision,
+        looking for the older datablock, would miss it. *redirect_back* covers
+        both: before the data goes, the datablock it was taken from is
+        redirected, journaled, to where it now is, so it stays reachable under
+        its old identity. It needs *clear*.
+
+        *dry_run* says what would be done, and does and journals nothing.
+        Otherwise the outcome is journaled -- `UNSAFE_consolidate_redirection`,
+        or `:SKIPPED` with why -- the report in the entry's `consolidation`
+        column (`BuildJournal.consolidation_reports` reads them back), and
+        returned: `status` ('consolidated', 'skipped', 'not redirected', 'dry
+        run'), `why`, and per topic where its data came `from`, went `to` and
+        `how`; with *clear*, the sources `cleared`, those `kept` and why, and
+        those `redirected_back`, each to the datablock it now redirects.
+        """
+        if redirect_back and not clear:
+            raise ValueError("UNSAFE_consolidate_redirection: redirect_back= redirects what clear= removes; "
+                             "it needs clear=True")
+        report = {'anchor': self.anchor,
+                  'hash': self.hash,
+                  'anchorkeypath': self.anchorkeypath,
+                  'status': None,
+                  'why': None,
+                  'topics': {},
+                  'cleared': [],
+                  'kept': {},
+                  'redirected_back': {}}
+        paths = self._redirected_paths_
+        if not paths:
+            report['status'] = 'not redirected'
+            return report
+        if not dry_run and not UNSAFE_allowed(f"UNSAFE_consolidate_redirection of {self.anchorkeypath}",
+                                              OVERRIDE=OVERRIDE):
+            return None
+        pairs = self._consolidation_pairs_(self._chase_redirected_paths_(paths))
+        for topic, src, dest in pairs:
+            report['topics'][topic] = {'from': src, 'to': dest, 'how': None}
+        missing = [src for _, src, _ in pairs if not self.fs.exists(src)]
+        occupied = [dest for _, _, dest in pairs if self.fs.exists(dest)]
+        if missing:
+            report['why'] = f"redirected to data that is not there: {missing}"
+        elif occupied and not overwrite:
+            report['why'] = f"its own paths are in the way (overwrite=True replaces them): {occupied}"
+        if report['why'] is not None:
+            report['status'] = 'skipped'
+            self.log.warning(f"UNSAFE_consolidate_redirection: {self.anchorkeypath}: {report['why']}")
+            if not dry_run:
+                self._journal_consolidation_(report, event='UNSAFE_consolidate_redirection:SKIPPED')
+            return report
+        if dry_run:
+            report['status'] = 'dry run'
+            return report
+
+        with self.log.section(f"UNSAFE_consolidate_redirection: {len(pairs)} topic(s) into {self.anchorkeypath}"):
+            for topic, src, dest in pairs:
+                if self.fs.exists(dest):
+                    self.fs.rm(dest, recursive=True)
+                report['topics'][topic]['how'] = self._consolidate_path_(src, dest, link=link)
+            unconsolidated = [dest for _, _, dest in pairs if not self.fs.exists(dest)]
+            if unconsolidated:
+                raise RuntimeError(f"UNSAFE_consolidate_redirection: {self.anchorkeypath}: {unconsolidated} are "
+                                   f"not there after consolidating; the redirection is left as it was")
+            self.UNSAFE_clear_redirection(OVERRIDE=True)
+
+            if clear:
+                if references is None:
+                    references = BuildJournal.redirection_references(datalake=self.datalake,
+                                                                     storage_options=self.storage_options)
+                for topic, src, dest in pairs:
+                    readers = sorted(akp for akp, targets in references.items()
+                                     if akp != self.anchorkeypath
+                                     and any(self._paths_overlap_(src, p) for p in targets.values()))
+                    if readers:
+                        report['kept'][src] = f"other datablocks are redirected to it: {readers}"
+                        continue
+                    if redirect_back:
+                        target, why = self._redirect_back_(src, dest)
+                        if target is None:
+                            report['kept'][src] = why
+                            continue
+                        report['redirected_back'][src] = target
+                    was_file = self.fs.isfile(src)
+                    self.fs.rm(src, recursive=True)
+                    if was_file:
+                        self._remove_emptied_dir_(os.path.dirname(src))
+                    report['cleared'].append(src)
+
+        report['status'] = 'consolidated'
+        self._journal_consolidation_(report, event='UNSAFE_consolidate_redirection')
+        self.log.info(f"UNSAFE_consolidate_redirection: {self.anchorkeypath}: {len(pairs)} topic(s) consolidated"
+                      + (f", {len(report['cleared'])} source(s) cleared, {len(report['kept'])} kept" if clear else ''))
+        return report
+
     #REDIRECT: END
+    @exclusive_writer
     def UNSAFE_clear(self, *topics, OVERRIDE: bool = False, clear_dirpath: bool = False):
         if not UNSAFE_allowed("UNSAFE_clear", OVERRIDE=OVERRIDE):
             return self
@@ -4579,7 +4763,18 @@ class Datablock:
         self.log.info(msg)
         return self
 
-    def UNSAFE_copy_from(self, anchorkeypath, *, OVERRIDE: bool = False, overwrite: bool = False, topicpaths=None, validate: bool = True, always_copy_whole_dirpath: bool = False, show_progress: bool = True, **kwargs):
+    def UNSAFE_copy_from(self,
+                         anchorkeypath,
+                         *,
+                         OVERRIDE: bool = False,
+                         overwrite: bool = False,
+                         topicpaths=None,
+                         validate: bool = True,
+                         always_copy_whole_dirpath: bool = False,
+                         show_progress: bool = True,
+                         cluster=None,
+                         wait: bool = False,
+                         **kwargs):
         """Copy topic data from an external directory into this Datablock.
 
         Parameters
@@ -4602,7 +4797,12 @@ class Datablock:
             TOPICS definitions.
         validate : bool, default True
             If True, asserts that `self.valid()` returns True after
-            the copy completes.  Set to False to skip post-copy validation.
+            the copy completes.  Set to False to copy a partial build -- one
+            stopped where it ran, to be finished here: a topic missing at the
+            source is skipped, and when the copy is not valid it is journaled
+            `UNSAFE_copy_from:PARTIAL`, not `:END`, which says the block is
+            built (`SPECIALIZATION_EVENTS`, and tools such as hyp). Either
+            note is the source; a skipped topic is named after it.
         always_copy_whole_dirpath : bool, default False
             If False (default), copies individual topic files via
             `self.path(topic)`.  If True, copies entire topic
@@ -4613,6 +4813,14 @@ class Datablock:
             already reporting aggregate progress across many blocks, so
             each block's own (typically 1-topic, so always instantly
             "100%") bar doesn't flood the output.
+        cluster : dbx.kube.KubeCluster, optional
+            The cluster *anchorkeypath* is on, a path there or its `url`:
+            the source is locked as its pods lock it (`KubeCluster.lock_key`).
+        wait : bool, default False
+            While the copy runs, this datablock is locked exclusive and the
+            source shared (`dbx.db`). When another process holds a conflicting
+            lock -- a build or a read of either -- False raises
+            `dbx.db.LockHeld`, naming it; True waits.
         **kwargs
             Forwarded to `_UNSAFE_copy_topic_` for every topic; ignored
             by the base implementation but available to subclasses that
@@ -4621,34 +4829,45 @@ class Datablock:
         """
         if not UNSAFE_allowed("UNSAFE_copy_from", OVERRIDE=OVERRIDE):
             return self
-        if not overwrite:
-            assert not self.valid(), f"Attempting to overwrite a valid Datablock {self}. Missing 'overwrite' argument?"
-        fs, _ = self._url_to_fs_(anchorkeypath)
-        assert fs.isdir(anchorkeypath), f"Nonexistent hashpath {anchorkeypath}"
-        self.write_journal_entry(event="UNSAFE_copy_from:BEGIN", note=anchorkeypath, inline_note=True)
-        try:
-            with self.log.section(f"Copying files from {anchorkeypath}"):
-                topics = self.topics()
-                if not topics:
-                    raise NotImplementedError(
-                        f"{self.__class__.__name__}.UNSAFE_copy_from() requires TOPICS"
-                    )
-                topics_iter = tqdm.tqdm(topics, desc="UNSAFE_copy_from", unit="topic") if show_progress else topics
-                for topic in topics_iter:
-                    self._UNSAFE_copy_topic_(
-                        topic, anchorkeypath, topicpaths=topicpaths,
-                        always_copy_whole_dirpath=always_copy_whole_dirpath, show_progress=show_progress,
-                        **kwargs,
-                    )
+        with self._writer_locks_(reads=(anchorkeypath,), cluster=cluster, wait=wait):
+            if not overwrite:
+                assert not self.valid(), f"Attempting to overwrite a valid Datablock {self}. Missing 'overwrite' argument?"
+            fs, _ = self._url_to_fs_(anchorkeypath)
+            assert fs.isdir(anchorkeypath), f"Nonexistent hashpath {anchorkeypath}"
+            self.write_journal_entry(event="UNSAFE_copy_from:BEGIN", note=anchorkeypath, inline_note=True)
+            try:
+                with self.log.section(f"Copying files from {anchorkeypath}"):
+                    topics = self.topics()
+                    if not topics:
+                        raise NotImplementedError(
+                            f"{self.__class__.__name__}.UNSAFE_copy_from() requires TOPICS"
+                        )
+                    topics_iter = tqdm.tqdm(topics, desc="UNSAFE_copy_from", unit="topic") if show_progress else topics
+                    skipped = []
+                    for topic in topics_iter:
+                        try:
+                            self._UNSAFE_copy_topic_(
+                                topic, anchorkeypath, topicpaths=topicpaths,
+                                always_copy_whole_dirpath=always_copy_whole_dirpath, show_progress=show_progress,
+                                **kwargs,
+                            )
+                        except FileNotFoundError:
+                            if validate:
+                                raise
+                            skipped.append(topic)
+                            self.log.warning(f"UNSAFE_copy_from: topic {topic!r} is not at {anchorkeypath}; skipped")
 
-            self.write_journal_entry(event="UNSAFE_copy_from:END", note=anchorkeypath, inline_note=True)
-            if validate:
-                assert self.validate(), f"Invalid Datablock after copy: {self}"
-        except Exception as e:
-            self.log.error(f"UNSAFE_copy_from: Error when trying to copy files from {anchorkeypath}")
-            self.log.error(f"EXCEPTION: {e}")
-            self.write_journal_entry(event="UNSAFE_copy_from:ERROR", note=anchorkeypath, inline_note=True)
-            raise e
+                valid = self.validate()
+                if validate:
+                    assert valid, f"Invalid Datablock after copy: {self}"
+                note = f"{anchorkeypath}; skipped, not at the source: {', '.join(skipped)}" if skipped else anchorkeypath
+                event = "UNSAFE_copy_from:END" if valid else "UNSAFE_copy_from:PARTIAL"
+                self.write_journal_entry(event=event, note=note, inline_note=True)
+            except Exception as e:
+                self.log.error(f"UNSAFE_copy_from: Error when trying to copy files from {anchorkeypath}")
+                self.log.error(f"EXCEPTION: {e}")
+                self.write_journal_entry(event="UNSAFE_copy_from:ERROR", note=anchorkeypath, inline_note=True)
+                raise e
         return self
 
     def UNSAFE_copy_from_journal(self, journal: dict, *, OVERRIDE: bool = False, overwrite: bool = False, topicpaths=None, validate: bool = True, always_copy_whole_dirpath: bool = False, show_progress: bool = True, **kwargs):
@@ -4722,9 +4941,18 @@ class Datablock:
         """
         return self.path(*topic.split('/'))
 
-    def UNSAFE_ship(self, targets=None, /, *, relocate: dict | None = None,
-                    OVERRIDE: bool = False, overwrite: bool = False,
-                    validate: bool = True, show_progress: bool = True, pack: bool = False):
+    def UNSAFE_ship(self,
+                    targets=None,
+                    /,
+                    *,
+                    relocate: dict | None = None,
+                    OVERRIDE: bool = False,
+                    overwrite: bool = False,
+                    validate: bool = True,
+                    show_progress: bool = True,
+                    pack: bool = False,
+                    cluster=None,
+                    wait: bool = False):
         """Copy named topics OUT, to locations a reader needs no dbx to find.
 
         The outbound mirror of `UNSAFE_copy_from`: that one takes one source
@@ -4753,6 +4981,18 @@ class Datablock:
         lands, so it is unpacked there by the first dbx process that checks the topic
         at that path (`valid_topic`): a datablock of the same identity on that lake,
         say a build there. Until then the topic is not there.
+
+        While it ships, this datablock is locked shared and each place it ships
+        to exclusive (`dbx.db`): a target laid out as this datablock is -- the
+        topic at its own place under a directory -- locks that directory, as a
+        build or read of the datablock there would; any other locks itself.
+        *cluster*, a `dbx.kube.KubeCluster`, is where the targets are, paths
+        there or their `url`s: each is locked as the cluster's pods lock it
+        (`KubeCluster.lock_key`), so a ship onto a datablock that a run there
+        reads waits for it, or fails. Without it a target is locked as this
+        process sees it -- a URL by itself, which no pod contends with. When
+        another process holds a conflicting lock, *wait* False, the default,
+        raises `dbx.db.LockHeld`, naming it; True waits.
         """
         targets = dict(targets) if targets else {}
         if not targets:
@@ -4775,26 +5015,27 @@ class Datablock:
             return {}
         if validate:
             assert self.valid(), f"Attempting to ship an invalid Datablock {self}"
-        note = ', '.join(f"{t}->{d}" for t, d in sorted(targets.items()))
-        self.log.verbose(f"Shipping topics: BEGIN ({note})")
-        self.write_journal_entry(event="UNSAFE_ship:BEGIN", note=note, inline_note=True)
-        try:
-            items = sorted(targets.items())
-            items_iter = tqdm.tqdm(items, desc="UNSAFE_ship", unit="topic") if show_progress else items
-            shipped = {}
-            for topic, target in items_iter:
-                shipped.update(self._UNSAFE_ship_topic_(topic, target,
-                                                        overwrite=overwrite,
-                                                        relocate=relocate,
-                                                        show_progress=show_progress,
-                                                        pack=pack))
-            self.log.verbose(f"Shipping topics: END ({note})")
-            self.write_journal_entry(event="UNSAFE_ship:END", note=note, inline_note=True)
-        except Exception as e:
-            self.log.error(f"UNSAFE_ship: Error when trying to ship {note}")
-            self.log.error(f"EXCEPTION: {e}")
-            self.write_journal_entry(event="UNSAFE_ship:ERROR", note=note, inline_note=True)
-            raise e
+        with self._ship_locks_(targets, cluster=cluster, wait=wait):
+            note = ', '.join(f"{t}->{d}" for t, d in sorted(targets.items()))
+            self.log.verbose(f"Shipping topics: BEGIN ({note})")
+            self.write_journal_entry(event="UNSAFE_ship:BEGIN", note=note, inline_note=True)
+            try:
+                items = sorted(targets.items())
+                items_iter = tqdm.tqdm(items, desc="UNSAFE_ship", unit="topic") if show_progress else items
+                shipped = {}
+                for topic, target in items_iter:
+                    shipped.update(self._UNSAFE_ship_topic_(topic, target,
+                                                            overwrite=overwrite,
+                                                            relocate=relocate,
+                                                            show_progress=show_progress,
+                                                            pack=pack))
+                self.log.verbose(f"Shipping topics: END ({note})")
+                self.write_journal_entry(event="UNSAFE_ship:END", note=note, inline_note=True)
+            except Exception as e:
+                self.log.error(f"UNSAFE_ship: Error when trying to ship {note}")
+                self.log.error(f"EXCEPTION: {e}")
+                self.write_journal_entry(event="UNSAFE_ship:ERROR", note=note, inline_note=True)
+                raise e
         return shipped
 
     def ship_tag_targets(self, root, topics=None) -> dict:
@@ -4819,9 +5060,18 @@ class Datablock:
             targets[topic] = f"{base}/{os.path.relpath(src, self.dirpath())}"
         return targets
 
-    def UNSAFE_ship_tag(self, root, topics=None, /, *, relocate: dict | None = None,
-                        OVERRIDE: bool = False, overwrite: bool = False,
-                        validate: bool = True, show_progress: bool = True):
+    def UNSAFE_ship_tag(self,
+                        root,
+                        topics=None,
+                        /,
+                        *,
+                        relocate: dict | None = None,
+                        OVERRIDE: bool = False,
+                        overwrite: bool = False,
+                        validate: bool = True,
+                        show_progress: bool = True,
+                        cluster=None,
+                        wait: bool = False):
         """`UNSAFE_ship` every topic -- or the *topics* named -- to `{root}/{tag}`.
 
         Sugar for `UNSAFE_ship(self.ship_tag_targets(root, topics))`: a tagged block
@@ -4830,11 +5080,20 @@ class Datablock:
         land under.
         """
         return self.UNSAFE_ship(self.ship_tag_targets(root, topics), relocate=relocate, OVERRIDE=OVERRIDE,
-                                overwrite=overwrite, validate=validate, show_progress=show_progress)
+                                overwrite=overwrite, validate=validate, show_progress=show_progress, cluster=cluster,
+                                wait=wait)
 
-    def UNSAFE_ship_redirect(self, targets=None, /, *, relocate: dict | None = None,
-                             OVERRIDE: bool = False, overwrite: bool = False,
-                             validate: bool = True, show_progress: bool = True):
+    def UNSAFE_ship_redirect(self,
+                             targets=None,
+                             /,
+                             *,
+                             relocate: dict | None = None,
+                             OVERRIDE: bool = False,
+                             overwrite: bool = False,
+                             validate: bool = True,
+                             show_progress: bool = True,
+                             cluster=None,
+                             wait: bool = False):
         """Ship, then read the shipped topics from where they were shipped.
 
         After this the shipped location is the single source of truth: `read`
@@ -4860,12 +5119,12 @@ class Datablock:
                 f"would make read() answer with something it did not build. Use "
                 f"UNSAFE_ship() for a relocated shipment.")
         shipped = self.UNSAFE_ship(targets, OVERRIDE=OVERRIDE, overwrite=overwrite,
-                                   validate=validate, show_progress=show_progress)
+                                   validate=validate, show_progress=show_progress, cluster=cluster, wait=wait)
         if not shipped:
             return shipped
         # merge=True: shipping one topic now must not drop a redirection already in
         # place for another. OVERRIDE: the one confirmation was given to UNSAFE_ship.
-        self.UNSAFE_redirect(paths=shipped, topics=sorted(shipped), merge=True, OVERRIDE=True)
+        self.UNSAFE_redirect(paths=shipped, topics=sorted(shipped), merge=True, OVERRIDE=True, wait=wait)
         return shipped
 
     def leave_breadcrumbs_at_path(self, path, crumbs=None):
@@ -4900,7 +5159,11 @@ class Datablock:
             s.startswith('@') or s.startswith('$') or s.startswith('#')
         )
 
-    def quote(self, *, deslash: int = 0, cite: bool = False, pretty: bool = False,
+    def quote(self,
+              *,
+              deslash: int = 0,
+              cite: bool = False,
+              pretty: bool = False,
               tailkwargs: bool = True):
         """The evaluable `$fqcn(...)` specline that makes this datablock again, operating as it does.
 
@@ -4955,8 +5218,12 @@ class Datablock:
         self.log.detailed(f"repr: ------------> {r=}")
         return r
 
-    def cite(self, *, deslash: int = 2, pretty: bool = True,
-             tailkwargs: bool = False, _indent: str = ''):
+    def cite(self,
+             *,
+             deslash: int = 2,
+             pretty: bool = True,
+             tailkwargs: bool = False,
+             _indent: str = ''):
         """Every identity-affecting setting of the datablock graph, at a glance.
 
         Every nested datablock is expanded in place, an indented block of its
@@ -5022,10 +5289,16 @@ class Datablock:
         self.log.detailed(f"cite: ------------> {cite=}")
         return cite
 
-    def signaturestr(self, *, deslash: bool = False, legacy: bool | None = None,
-                  legacy_typing: bool | None = None,
-                  legacy_signature: bool | None = None, pretty: bool = False,
-                  omit=(), redirect_vars=None, nested=None):
+    def signaturestr(self,
+                     *,
+                     deslash: bool = False,
+                     legacy: bool | None = None,
+                     legacy_typing: bool | None = None,
+                     legacy_signature: bool | None = None,
+                     pretty: bool = False,
+                     omit=(),
+                     redirect_vars=None,
+                     nested=None):
         """The base identity string that `typestr` -- and hence `hash` and `code` -- is built from.
 
         Two independent opt-outs, because they were two different things
@@ -5088,18 +5361,16 @@ class Datablock:
         """Alias for `signaturestr` for backwards compatibility."""
         return self.signaturestr(*args, **kwargs)
 
-    def diffsignature(
-        self,
-        other_signature: 'Datablock | BuildJournalEntry | str | None' = ABSENT,
-        *,
-        journal: 'BuildJournalFrame | BuildJournalEntry | dict | str | int | None' = None,
-        raw: bool = False,
-        deslash: bool = False,
-        legacy: 'bool | None' = None,
-        recursive: bool = True,
-        report: bool = False,
-        maxlen: 'int | None' = 160,
-    ) -> 'dict | str':
+    def diffsignature(self,
+                      other_signature: 'Datablock | BuildJournalEntry | str | None' = ABSENT,
+                      *,
+                      journal: 'BuildJournalFrame | BuildJournalEntry | dict | str | int | None' = None,
+                      raw: bool = False,
+                      deslash: bool = False,
+                      legacy: 'bool | None' = None,
+                      recursive: bool = True,
+                      report: bool = False,
+                      maxlen: 'int | None' = 160) -> 'dict | str':
         """Diff this datablock's signature against another signature, key by key."""
         if isinstance(other_signature, Datablock):
             other_signature = other_signature.signaturestr(legacy=legacy)
@@ -5178,10 +5449,15 @@ class Datablock:
     def diffnorm(self, *args, **kwargs):
         return self.diffsignature(*args, **kwargs)
 
-    def signature(self, *, legacy: 'bool | None' = None,
-                      legacy_typing: 'bool | None' = None,
-                      legacy_signature: 'bool | None' = None,
-                      deslash: bool = False, omit=(), redirect_vars=None, nested=None) -> dict:
+    def signature(self,
+                  *,
+                  legacy: 'bool | None' = None,
+                  legacy_typing: 'bool | None' = None,
+                  legacy_signature: 'bool | None' = None,
+                  deslash: bool = False,
+                  omit=(),
+                  redirect_vars=None,
+                  nested=None) -> dict:
         """The signature as a nested dict of correctly-typed values.
 
         Built from `var` via `_typed_specdict_`, so an `int` field comes
@@ -5213,11 +5489,14 @@ class Datablock:
         """Alias for `signaturestr` (defaults to pretty=True)."""
         return self.signaturestr(deslash=deslash, legacy=legacy, pretty=pretty)
 
-    def type(self, *, deslash: bool = False, legacy: 'bool | None' = None,
-                 legacy_typing: 'bool | None' = None,
-                 legacy_signature: 'bool | None' = None,
-                 specialization: 'Datablock.Specialization | None' = None,
-                 with_block: bool = True) -> dict:
+    def type(self,
+             *,
+             deslash: bool = False,
+             legacy: 'bool | None' = None,
+             legacy_typing: 'bool | None' = None,
+             legacy_signature: 'bool | None' = None,
+             specialization: 'Datablock.Specialization | None' = None,
+             with_block: bool = True) -> dict:
         """The full type as a dictionary: the structured form of `typestr`.
 
         *specialization* describes the narrower block that one names instead,
@@ -5253,14 +5532,12 @@ class Datablock:
         """Alias for `typestr` (defaults to pretty=True)."""
         return self.typestr(deslash=deslash, legacy=legacy, pretty=pretty)
 
-    def difftopics(
-        self,
-        other_topics=ABSENT,
-        *,
-        journal: 'dict | None' = None,
-        report: bool = False,
-        maxlen: 'int | None' = 160,
-    ) -> 'dict | str':
+    def difftopics(self,
+                   other_topics=ABSENT,
+                   *,
+                   journal: 'dict | None' = None,
+                   report: bool = False,
+                   maxlen: 'int | None' = 160) -> 'dict | str':
         """Diff this block's topics against another's, the way `signature` sees them.
 
         Compares `_topics_signature_` -- the very segments the signature is
@@ -5345,15 +5622,13 @@ class Datablock:
             return None
         return (mine, other_version)
 
-    def diff(
-        self,
-        other=ABSENT,
-        *,
-        journal: 'dict | None' = None,
-        report: bool = False,
-        maxlen: 'int | None' = 160,
-        **kwargs,
-    ) -> 'Diff | tuple':
+    def diff(self,
+             other=ABSENT,
+             *,
+             journal: 'dict | None' = None,
+             report: bool = False,
+             maxlen: 'int | None' = 160,
+             **kwargs) -> 'Diff | tuple':
         """Diff this block against another across all three signature components."""
         if other is not ABSENT and not isinstance(other, (Datablock, BuildJournalEntry)) and journal is None:
             raise TypeError(f"diff requires a Datablock or BuildJournalEntry, got {type(other).__name__}: {other!r}")
@@ -5396,11 +5671,15 @@ class Datablock:
             return "no differences"
         return '\n'.join(lines)
 
-    def typestr(self, *, deslash: bool = False, legacy: 'bool | None' = None,
-             legacy_typing: 'bool | None' = None,
-             legacy_signature: 'bool | None' = None, pretty: bool = False,
-             specialization: 'Datablock.Specialization | None' = None,
-             with_block: bool = True):
+    def typestr(self,
+                *,
+                deslash: bool = False,
+                legacy: 'bool | None' = None,
+                legacy_typing: 'bool | None' = None,
+                legacy_signature: 'bool | None' = None,
+                pretty: bool = False,
+                specialization: 'Datablock.Specialization | None' = None,
+                with_block: bool = True):
         """The identity string `hash` is the sha256 of.
 
         *specialization* renders the identity of the NARROWER block that one
@@ -5464,7 +5743,9 @@ class Datablock:
             tp = tp.replace('\\', '')
         return tp
 
-    def get_hash(self, specialization: 'Datablock.Specialization | None' = None, *,
+    def get_hash(self,
+                 specialization: 'Datablock.Specialization | None' = None,
+                 *,
                  with_block: bool = True):
         """This block's hash, or the hash of one of its `SPECIALIZATIONS`.
 
@@ -5675,13 +5956,11 @@ class Datablock:
         )
         return None
 
-    def path(
-        self,
-        *topicpath,
-        ensure_dirpath: bool = False,
-        bare: bool = False,
-        local: bool = False,
-    ):
+    def path(self,
+             *topicpath,
+             ensure_dirpath: bool = False,
+             bare: bool = False,
+             local: bool = False):
         """Return the path for a topic, using self._redirected_paths_ if available, falling back onto anchorkeypath/topic."""
         if not local:
             red_paths = self._redirected_paths_
@@ -5806,14 +6085,12 @@ class Datablock:
         return size(self.list(*self._normtopic_(topicpath), local=local))
 
 
-    def dirpath(
-        self,
-        *topicpath,
-        ensure: bool = False,
-        list: bool = False,
-        local: bool = False,
-        redirect: bool = True,
-    ):
+    def dirpath(self,
+                *topicpath,
+                ensure: bool = False,
+                list: bool = False,
+                local: bool = False,
+                redirect: bool = True):
         """The directory for a topic, one path segment per level.
 
         A group has a directory of its own -- `dirpath('data')` is the parent
@@ -5917,10 +6194,18 @@ class Datablock:
     def anchorpath(self):
         return self._anchorpath_()
 
-    def write_journal_entry(self, event: str, *, note: str = None, inline_note: bool = False,
-                            message: str = None, inline_message: bool = False, journal_prefix: str = '',
-                            redirection: 'str | dict | None' = None, columns: dict | None = None,
-                            cluster: str | None = None, run: str | None = None):
+    def write_journal_entry(self,
+                            event: str,
+                            *,
+                            note: str = None,
+                            inline_note: bool = False,
+                            message: str = None,
+                            inline_message: bool = False,
+                            journal_prefix: str = '',
+                            redirection: 'str | dict | None' = None,
+                            columns: dict | None = None,
+                            cluster: str | None = None,
+                            run: str | None = None):
         """Write one journal entry for *event*, under the current `BuildJournal` session. See `BuildJournal.write`."""
         return BuildJournal.write(self, event, note=note, inline_note=inline_note,
                                  message=message, inline_message=inline_message,
@@ -6315,8 +6600,12 @@ class Datablock:
         loaded = object.__getattribute__(self.var, name)
         return loaded.term if isinstance(loaded, Datablock.VAR.LazyLoader) else loaded
 
-    def _typed_specdict_(self, *, legacy: 'bool | None' = None, omit=(),
-                         redirect_vars=None, nested=None) -> dict:
+    def _typed_specdict_(self,
+                         *,
+                         legacy: 'bool | None' = None,
+                         omit=(),
+                         redirect_vars=None,
+                         nested=None) -> dict:
         """The spec as real Python values -- ints as ints, blocks as sub-dicts.
 
         Built from `self.var`, NOT by parsing the rendered signature. The
@@ -7113,6 +7402,106 @@ class Datablock:
             final_paths[topic] = curr_path
         return final_paths
 
+    def _consolidation_pairs_(self, sources: dict, topicpath: tuple = ()) -> list:
+        """`(topic, where its data is, its own path)` for each leaf of *sources*, a redirection's `{topic: path}`.
+
+        A group's entry is a dict of its own, walked to its leaves; a topic this
+        datablock does not have is left out, as nothing of its reads it.
+        """
+        pairs = []
+        for name, src in sources.items():
+            tp = (*topicpath, name)
+            if not topicpath and name not in self.topics():
+                continue
+            if isinstance(src, dict):
+                pairs.extend(self._consolidation_pairs_(src, tp))
+            elif isinstance(src, str):
+                pairs.append(('/'.join(tp), src, self.__path__(*tp)))
+        return pairs
+
+    def _consolidate_path_(self, src: str, dest: str, *, link: bool) -> str:
+        """Put the file or directory *src* at *dest*: 'link' if hard-linked, file by file, else 'copy'.
+
+        Linked only on a local filesystem and within one device, where a link
+        is the same bytes under a second name; anywhere else it is copied.
+        """
+        fs = self.fs
+        s, d = fs._strip_protocol(src), fs._strip_protocol(dest)
+        if link and self.is_local_fs and self._same_device_(s, d):
+            if os.path.isdir(s):
+                for root, _, files in os.walk(s):
+                    out = os.path.join(d, os.path.relpath(root, s))
+                    os.makedirs(out, exist_ok=True)
+                    for name in files:
+                        os.link(os.path.join(root, name), os.path.join(out, name))
+            else:
+                os.makedirs(os.path.dirname(d), exist_ok=True)
+                os.link(s, d)
+            return 'link'
+        fs.makedirs(os.path.dirname(d), exist_ok=True)
+        fs.copy(s, d, recursive=fs.isdir(s))
+        return 'copy'
+
+    def _redirect_back_(self, src: str, dest: str) -> tuple:
+        """Redirect the datablock *src* belongs to, its topic there, to *dest*: `(its anchorkeypath, None)`, or
+        `(None, why not)`.
+
+        That datablock is found by its journal (`BuildJournal.owner_entry`), not
+        its class, which may be renamed or gone; its redirection is written as
+        `UNSAFE_redirect` writes one -- the hidden `.redirection` topic and a
+        journal entry recording the paths (`BuildJournal.write_as`) -- with its
+        other redirected topics kept.
+        """
+        entry = BuildJournal.owner_entry(src, datalake=self.datalake, storage_options=self.storage_options)
+        if entry is None:
+            return None, "no journal entry of a datablock holding it, to redirect back"
+        akp = BuildJournalEntry.column(entry, 'anchorkeypath')
+        rel = os.path.relpath(src, akp).split(os.sep)
+        if len(rel) > 2:
+            return None, f"a nested topic of {akp} ({'/'.join(rel)}), which is not redirected back"
+        red_yaml = os.path.join(akp, '.redirection', 'paths.yaml')
+        paths = (read_yaml(red_yaml, storage_options=self.storage_options) or {}) if self.fs.exists(red_yaml) else {}
+        paths = {**paths, rel[0]: dest}
+        self.fs.makedirs(os.path.dirname(red_yaml), exist_ok=True)
+        write_yaml(paths, red_yaml, storage_options=self.storage_options)
+        BuildJournal.write_as(entry, 'UNSAFE_redirect',
+                              redirection={'paths': paths},
+                              columns={'consolidation': yaml.safe_dump({'consolidated_into': self.anchorkeypath,
+                                                                        'topic': rel[0],
+                                                                        'from': src,
+                                                                        'to': dest}, sort_keys=False)},
+                              storage_options=self.storage_options)
+        return akp, None
+
+    def _journal_consolidation_(self, report: dict, *, event: str):
+        """Journal *report*, an `UNSAFE_consolidate_redirection` outcome, as *event*, in its `consolidation` column."""
+        self.write_journal_entry(event=event, columns={'consolidation': yaml.safe_dump(report, sort_keys=False)})
+
+    def _remove_emptied_dir_(self, dirpath: str):
+        """Remove *dirpath* if it is an empty directory: a file topic's, its file taken."""
+        try:
+            if self.fs.isdir(dirpath) and not self.fs.ls(dirpath, detail=False):
+                self.fs.rmdir(dirpath)
+        except OSError as e:
+            self.log.detailed(f"could not remove the emptied {dirpath}: {e}")
+
+    @staticmethod
+    def _same_device_(src: str, dest: str) -> bool:
+        """Whether local *src* and *dest* -- or the nearest of its parents that exists -- are on one device."""
+        d = dest
+        while not os.path.exists(d):
+            parent = os.path.dirname(d)
+            if parent == d:
+                return False
+            d = parent
+        return os.stat(src).st_dev == os.stat(d).st_dev
+
+    @staticmethod
+    def _paths_overlap_(a: str, b: str) -> bool:
+        """Whether *a* and *b* are one path, or one is under the other."""
+        a, b = a.rstrip('/'), b.rstrip('/')
+        return a == b or a.startswith(b + '/') or b.startswith(a + '/')
+
     def _journal_hashdirpath_(self):
         """The directory holding THIS block's journal entries, and no others."""
         return BuildJournal.dirpath(self, 'journal')
@@ -7373,6 +7762,11 @@ class Datablock:
             _src_path = os.path.join(*topic, _topic_filename_(self._topicnode_(*topic)))
         if dst_path is not None:
             src_path = os.path.join(anchorkeypath, _src_path)
+            # Not there: nothing is written. A download may open its local file before it reads the remote one
+            # (SFTP's does), and the empty file it leaves would read as the topic, valid.
+            src_fs, _ = self._url_to_fs_(src_path)
+            if not src_fs.exists(src_path):
+                raise FileNotFoundError(src_path)
             self.log.detailed(f"Copying file {src_path} to {dst_path}")
             self._UNSAFE_copy_fs_(src_path=src_path, dst_path=dst_path, recursive=False)
 
@@ -7447,8 +7841,14 @@ class Datablock:
         else:
             self._UNSAFE_copy_fs_(src_path=src_path, dst_path=dst_path, recursive=True, show_progress=show_progress)
 
-    def _UNSAFE_ship_topic_(self, topic, target, *, overwrite: bool = False,
-                            relocate: dict | None = None, show_progress: bool = False, pack: bool = False):
+    def _UNSAFE_ship_topic_(self,
+                            topic,
+                            target,
+                            *,
+                            overwrite: bool = False,
+                            relocate: dict | None = None,
+                            show_progress: bool = False,
+                            pack: bool = False):
         """Copy one topic OUT to *target*. Returns `{topic: target}` as shipped.
 
         The outbound counterpart of `_UNSAFE_copy_topic_`, and the same
@@ -7567,8 +7967,14 @@ class Datablock:
             out = {name: out}
         return out
 
-    def _UNSAFE_copy_topic_(self, topic, anchorkeypath, *, topicpaths=None, always_copy_whole_dirpath: bool = False,
-                            show_progress: bool = False, **kwargs):
+    def _UNSAFE_copy_topic_(self,
+                            topic,
+                            anchorkeypath,
+                            *,
+                            topicpaths=None,
+                            always_copy_whole_dirpath: bool = False,
+                            show_progress: bool = False,
+                            **kwargs):
         """Copy one topic's data from anchorkeypath into this Datablock.
 
         Dispatches to `_UNSAFE_copy_topic_dir_` or
@@ -8699,7 +9105,14 @@ class Datablock:
                 sp_j = memo.get(('hash_journal', sp.key))
                 if sp_j is None:
                     sp_j = self._specialization_journal_(memo.get('journal'), sp)
-                if self.UNSAFE_redirect(specialization=sp, topics=list(offered.keys()), journal=sp_j, OVERRIDE=True, merge=True):
+                try:
+                    redirected = self.UNSAFE_redirect(specialization=sp, topics=list(offered.keys()), journal=sp_j,
+                                                      OVERRIDE=True, merge=True)
+                except db.LockHeld as e:
+                    # Another process builds or reads it: adopting is opportunistic, and is left to the next look.
+                    self.log.verbose(f"SPECIALIZATION: {self.anchorkeypath} not redirected through {sp!r}: {e}")
+                    break
+                if redirected:
                     installed.append(sp)
                     needed -= set(offered.keys())
                     if not needed:
@@ -8734,9 +9147,89 @@ class Datablock:
         anchor = anchor or self.anchor
         return os.path.join(anchor, self.key) if self.key else anchor
 
-    def _lock_(self, mode: str):
+    def _lock_(self, mode: str, *, wait: bool = True):
         """A *mode* lock on this datablock in `DBX_DB`'s database, logged at VERBOSE; a no-op without it. See `dbx.db`."""
-        return db.lock(self.anchorkeypath, mode, log=self.log)
+        return db.lock(self.anchorkeypath, mode, wait=wait, log=self.log)
+
+    def _input_locks_(self):
+        """Shared locks on what a build of this datablock reads, `_inputs_`, in the order of their keys.
+
+        A no-op without `DBX_DB`, which walks nothing.
+        """
+        if not db.enabled():
+            return contextlib.nullcontext()
+        return db.lock_many([(dblk.anchorkeypath, 'shared') for dblk in self._inputs_()], log=self.log)
+
+    def _inputs_(self) -> list:
+        """What a build of this datablock reads: every Datablock in its VAR, in theirs, and so on, each once.
+
+        Not a subtree that `TREE_SKIP_BUILDING` or `TREE_SKIP_VALIDATION` exempts, at any level: a
+        warm-start source, read once as a build starts and perhaps training under a lock of its own
+        meanwhile, or a partition's map, whose build builds the partition.
+        """
+        seen, out = {self.anchorkeypath}, []
+
+        def visit(dblk):
+            skips = dblk._tree_skips_('TREE_SKIP_BUILDING') | dblk._tree_skips_('TREE_SKIP_VALIDATION')
+            for s, child in dblk._iter_var_blocks_():
+                if s in skips or child.anchorkeypath in seen:
+                    continue
+                seen.add(child.anchorkeypath)
+                out.append(child)
+                visit(child)
+
+        visit(self)
+        return out
+
+    def _writer_locks_(self,
+                       *,
+                       reads=(),
+                       cluster=None,
+                       wait: bool = False):
+        """An exclusive lock on this datablock, and shared ones on the paths a writer reads, *reads* -- keyed as
+        *cluster*'s pods key them, when given -- in the order of their keys; a no-op without `DBX_DB`."""
+        if not db.enabled():
+            return contextlib.nullcontext()
+        locks = [(self.anchorkeypath, 'exclusive')]
+        locks += [(cluster.path(p), 'shared', cluster.lock_key(p)) if cluster is not None else (p, 'shared')
+                  for p in reads]
+        return db.lock_many(locks, wait=wait, log=self.log)
+
+    def _ship_locks_(self,
+                     targets: dict,
+                     *,
+                     cluster=None,
+                     wait: bool = False):
+        """`UNSAFE_ship`'s locks: this datablock shared, and where each of *targets* lands exclusive, keyed as
+        *cluster*'s pods key it when given (`_ship_root_`), in the order of their keys; a no-op without `DBX_DB`."""
+        if not db.enabled():
+            return contextlib.nullcontext()
+        locks = [(self.anchorkeypath, 'shared')]
+        for topic, target in targets.items():
+            root = self._ship_root_(topic, target)
+            locks.append((cluster.path(root), 'exclusive', cluster.lock_key(root)) if cluster is not None
+                         else (root, 'exclusive'))
+        return db.lock_many(locks, wait=wait, log=self.log)
+
+    def _ship_root_(self, topic, target) -> str:
+        """Where *target* puts this datablock's directory, when topic *topic* lands at its own place in it; else *target*.
+
+        A ship onto this datablock's copy on another lake -- each topic where the datablock keeps it there,
+        `{anchorkeypath}/{topic}` or the topic's file inside it -- writes the directory that a build or a read of
+        it there locks, `{anchorkeypath}`; `ship_tag_targets` lays a tagged datablock out the same way.
+        """
+        t = self._normtopic_((topic,))
+        target = str(target).rstrip('/')
+        for local in (True, False):
+            home = self._anchorkeypath_(local=local).rstrip('/')
+            for where in (self.path, self.dirpath):
+                try:
+                    rel = os.path.relpath(str(where(*t, local=local)), home)
+                except Exception:
+                    continue
+                if rel != '.' and not rel.startswith('..') and target.endswith(f"/{rel}"):
+                    return target[:-len(rel) - 1]
+        return target
 
     def _anchorkeypath_(self, anchor=None, *, local: bool = False):
         anchorkey = self._anchorkey_(anchor)
@@ -8940,13 +9433,11 @@ class DatablockValidationChecker:
 class DatablockSignatureMatcher:
     """Lightweight callable that checks if a block at index `idx` matches signature, tag, and/or path pattern clauses."""
 
-    def __init__(
-        self,
-        idx: int,
-        signature_clauses: list[tuple] | None = None,
-        tag_clauses: list[tuple] | None = None,
-        path_clauses: list[tuple] | None = None,
-    ):
+    def __init__(self,
+                 idx: int,
+                 signature_clauses: list[tuple] | None = None,
+                 tag_clauses: list[tuple] | None = None,
+                 path_clauses: list[tuple] | None = None):
         self.idx = idx
         self.signature_clauses = signature_clauses
         self.tag_clauses = tag_clauses
@@ -8993,8 +9484,14 @@ class InvalidBlocksError(RuntimeError):
                                       "adopted: build it without its specializations"),
     }
 
-    def __init__(self, stack, invalid, *, state: str | None = None, reader: str | None = None,
-                 validation: str = 'valid', reasons: dict | None = None):
+    def __init__(self,
+                 stack,
+                 invalid,
+                 *,
+                 state: str | None = None,
+                 reader: str | None = None,
+                 validation: str = 'valid',
+                 reasons: dict | None = None):
         self.stack = stack
         self.invalid = list(invalid)
         reasons = reasons or {}
@@ -9251,8 +9748,11 @@ class Datastack(Datablock):
             return entries
         return {**entries, 'BLOCK': block if isinstance(block, str) else block.fqcn}
 
-    def specialize(self, journal=None, parallelization: str | None = None,
-                   n_workers: int | None = None, **kwargs):
+    def specialize(self,
+                   journal=None,
+                   parallelization: str | None = None,
+                   n_workers: int | None = None,
+                   **kwargs):
         """Install block and stack specializations without building any unspecialized topics."""
         # The blocks' journal is read by the adoption, and only if a block needs it.
         self.specialize_blocks(journal=journal, parallelization=parallelization,
@@ -9261,8 +9761,12 @@ class Datastack(Datablock):
         super().specialize(journal=stack_journal)
         return self
 
-    def specialize_blocks(self, parallelization: str | None = None, n_workers: int | None = None,
-                          journal=None, validation: str | None = None, **kwargs) -> pd.Series | None:
+    def specialize_blocks(self,
+                          parallelization: str | None = None,
+                          n_workers: int | None = None,
+                          journal=None,
+                          validation: str | None = None,
+                          **kwargs) -> pd.Series | None:
         """Install the specialization each block that is not valid resolves -- building nothing (parallelized).
 
         The block half of `specialize`, whatever the stack's own state:
@@ -9567,8 +10071,11 @@ class Datastack(Datablock):
             return series[series]
         return series
 
-    def _check_blocks_(self, validation: str | None = None, parallelization: str | None = None,
-                       n_workers: int | None = None, **kwargs):
+    def _check_blocks_(self,
+                       validation: str | None = None,
+                       parallelization: str | None = None,
+                       n_workers: int | None = None,
+                       **kwargs):
         """`(valid, paths)`: whether each block is valid, and each block's path -- None when the manifest vouched."""
         n = self.n_blocks
         if n == 0:
@@ -9619,8 +10126,12 @@ class Datastack(Datablock):
     # The name `blocks_redirected` had first.
     redirected_blocks = blocks_redirected
 
-    def get_block_redirections(self, parallelization: str | None = None, n_workers: int | None = None,
-                               journal=None, redirected_only: bool = False, **kwargs) -> pd.Series:
+    def get_block_redirections(self,
+                               parallelization: str | None = None,
+                               n_workers: int | None = None,
+                               journal=None,
+                               redirected_only: bool = False,
+                               **kwargs) -> pd.Series:
         """Each block's `Redirection`, or None, as a Series indexed by block (parallelized).
 
         Resolving one reads the journal its entries are in, unlike
@@ -9651,8 +10162,12 @@ class Datastack(Datablock):
             return series[series.notna()]
         return series
 
-    def find_block_specializations(self, parallelization: str | None = None, n_workers: int | None = None,
-                                   journal=None, found_only: bool = False, **kwargs) -> pd.Series:
+    def find_block_specializations(self,
+                                   parallelization: str | None = None,
+                                   n_workers: int | None = None,
+                                   journal=None,
+                                   found_only: bool = False,
+                                   **kwargs) -> pd.Series:
         """The `Specialization` each block would install, or None, by block -- found, not installed (parallelized).
 
         Each block is formed with specializations off, so nothing is redirected
@@ -9686,9 +10201,12 @@ class Datastack(Datablock):
             return series[series.notna()]
         return series
 
-    def _install_block_specializations_(self, parallelization: str | None = None,
-                                        n_workers: int | None = None, journal=None,
-                                        validation: str | None = None, **kwargs):
+    def _install_block_specializations_(self,
+                                        parallelization: str | None = None,
+                                        n_workers: int | None = None,
+                                        journal=None,
+                                        validation: str | None = None,
+                                        **kwargs):
         """Install, block by block, the specialization each resolves -- only when BLOCK declares any.
 
         Returns the installed `Specialization`s by block index, or None when
@@ -9723,9 +10241,12 @@ class Datastack(Datablock):
                 f"path each pair -- the same hash, nothing in their identity telling them apart -- and would "
                 f"be built and read as one: give each block what tells it apart, its index say, in its spec")
 
-    def _adopt_block_specializations_(self, parallelization: str | None = None,
-                                      n_workers: int | None = None, journal=None,
-                                      validation: str | None = None, **kwargs):
+    def _adopt_block_specializations_(self,
+                                      parallelization: str | None = None,
+                                      n_workers: int | None = None,
+                                      journal=None,
+                                      validation: str | None = None,
+                                      **kwargs):
         """The blocks that are not valid adopt what their specializations resolve to: `(specializations, invalid, failed, paths)`.
 
         Which blocks need one is asked of the blocks themselves, by
@@ -9812,15 +10333,13 @@ class Datastack(Datablock):
         self._forget_blocks_manifest_()
         return False
 
-    def validate_blocks(
-        self,
-        parallelization: str | None = None,
-        n_workers: int | None = None,
-        work_stealing: bool | None = None,
-        false_only: bool = False,
-        true_only: bool = False,
-        **kwargs,
-    ) -> pd.Series:
+    def validate_blocks(self,
+                        parallelization: str | None = None,
+                        n_workers: int | None = None,
+                        work_stealing: bool | None = None,
+                        false_only: bool = False,
+                        true_only: bool = False,
+                        **kwargs) -> pd.Series:
         """Return a pandas Series of booleans, one per block, indicating validation result (parallelized)."""
         if false_only and true_only:
             raise ValueError("false_only and true_only are mutually exclusive")
@@ -9844,17 +10363,15 @@ class Datastack(Datablock):
             return series[series]
         return series
 
-    def find_blocks(
-        self,
-        signature=None,
-        *patterns,
-        tag=None,
-        path=None,
-        parallelization: str | None = None,
-        n_workers: int | None = None,
-        work_stealing: bool | None = None,
-        **kwargs,
-    ) -> list[int]:
+    def find_blocks(self,
+                    signature=None,
+                    *patterns,
+                    tag=None,
+                    path=None,
+                    parallelization: str | None = None,
+                    n_workers: int | None = None,
+                    work_stealing: bool | None = None,
+                    **kwargs) -> list[int]:
         """Return a list of indices of all blocks matching signature, tag, and/or path pattern(s) (parallelized)."""
         executor_kw_names = {
             'executor_cls', 'worker_done_timeout_sec', 'result_idle_timeout_sec',
@@ -9973,9 +10490,12 @@ class Datastack(Datablock):
         self.write_journal_entry(event="UNSAFE_clear_blocks:end")
         return self
 
-    def UNSAFE_clear_block_redirections(self, *, OVERRIDE: bool = False,
+    def UNSAFE_clear_block_redirections(self,
+                                        *,
+                                        OVERRIDE: bool = False,
                                         parallelization: str | None = None,
-                                        n_workers: int | None = None, **kwargs) -> pd.Series:
+                                        n_workers: int | None = None,
+                                        **kwargs) -> pd.Series:
         """Every block's `UNSAFE_clear_redirection`, parallelized; which ones had one, by block.
 
         Asks once, here, rather than once per block. No data is touched.
@@ -10820,5 +11340,4 @@ def _fscopy_item_callable_(src_item, dst_item, storage_options):
                     shutil.copyfileobj(lf, rf)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
-
 

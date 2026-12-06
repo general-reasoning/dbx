@@ -16,7 +16,6 @@ from hyp.store import Store
 from test_hyp_engine import EchoSummarizer, quiet
 
 
-
 def write_run(lake, anchor, key, i, spec, signature=None, inline=False, **columns):
     """One pipeline journal entry, laid out as dbx's PipeJournal writes it: *inline*, its spec, signature and cite in it, as since 2026-11-03; else in side files.
 

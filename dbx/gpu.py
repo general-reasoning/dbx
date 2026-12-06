@@ -24,12 +24,18 @@ import os
 import sys
 
 
-
 __all__ = ['run']
 
 
-def run(fn, calls: list[dict], *, log_dir: str, n_gpus: float = 1, n_cpus: float = 4,
-        env: dict | None = None, working_dir: str | None = None, address: str | None = 'auto') -> list:
+def run(fn,
+        calls: list[dict],
+        *,
+        log_dir: str,
+        n_gpus: float = 1,
+        n_cpus: float = 4,
+        env: dict | None = None,
+        working_dir: str | None = None,
+        address: str | None = 'auto') -> list:
     """Call *fn* once per kwargs in *calls*, each as a Ray task with *n_gpus* and *n_cpus*; their results, in order."""
     from .databits import Ray
     # The connection's working_dir, the job's; the interpreter and env, each task's own.

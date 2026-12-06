@@ -83,8 +83,6 @@ def test_a_plain_tables_slices_are_its_tablets(tmp_path):
     assert slices == {s: table.tablet(0).slice_schema(s) for s in slices}
 
 
-
-
 def test_rebuilding_a_valid_tables_tablets_is_journaled_on_the_table(tmp_path):
     """build_blocks leaves entries of the table's own, with its slices -- beside its build's, not over them."""
     table = DummySampleTable(datalake=str(tmp_path), spec=dict(samples_per_tablet=5), tag='samples').build()

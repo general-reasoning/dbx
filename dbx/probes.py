@@ -113,7 +113,9 @@ def _pair_array_(collator: Datacollator, data: dict, pair: tuple[str, str], *, a
     return Datacollator._as_array_(value)
 
 
-def signal_matrix(collator: Datacollator, data: dict, *,
+def signal_matrix(collator: Datacollator,
+                  data: dict,
+                  *,
                   reduction: str | None = None,
                   normalization: str | None = None,
                   allow_none: bool = False):
@@ -465,15 +467,13 @@ class FeatureAffineLogisticProbe(Datablock):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(
-        self,
-        *args,
-        parallelization: str | None = None,
-        n_workers: int = 1,
-        work_stealing: bool = False,
-        works_stealing: bool = False,
-        **kwargs,
-    ):
+    def __init__(self,
+                 *args,
+                 parallelization: str | None = None,
+                 n_workers: int = 1,
+                 work_stealing: bool = False,
+                 works_stealing: bool = False,
+                 **kwargs):
         ws = work_stealing or works_stealing
         super().__init__(
             *args,
@@ -859,15 +859,13 @@ class FeatureStatsProbe(Datablock):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(
-        self,
-        *args,
-        parallelization: str | None = None,
-        n_workers: int = 1,
-        work_stealing: bool = False,
-        works_stealing: bool = False,
-        **kwargs,
-    ):
+    def __init__(self,
+                 *args,
+                 parallelization: str | None = None,
+                 n_workers: int = 1,
+                 work_stealing: bool = False,
+                 works_stealing: bool = False,
+                 **kwargs):
         ws = work_stealing or works_stealing
         super().__init__(
             *args,

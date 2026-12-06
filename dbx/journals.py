@@ -200,21 +200,19 @@ class Datalog:
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(
-        self,
-        name: Optional[str] = None,
-        *,
-        warning: bool = None,
-        info: bool = None,
-        verbose: bool = None,
-        debug: bool = None,
-        selected: bool = None,
-        detailed: bool = None,
-        tree: bool = None,
-        selection: 'str | Sequence[str] | None' = None,
-        datetime: bool = True,
-        stack_depth: int = 2,
-    ):
+    def __init__(self,
+                 name: Optional[str] = None,
+                 *,
+                 warning: bool = None,
+                 info: bool = None,
+                 verbose: bool = None,
+                 debug: bool = None,
+                 selected: bool = None,
+                 detailed: bool = None,
+                 tree: bool = None,
+                 selection: 'str | Sequence[str] | None' = None,
+                 datetime: bool = True,
+                 stack_depth: int = 2):
         self.name = name
         self.datetime = datetime
         self.stack_depth = stack_depth
@@ -496,11 +494,19 @@ class Datalog:
         return msg
 
 
-def write_exec_journal(s: str, datalake: str | None = None, storage_options: dict | None = None, *,
-                       comment: str | None = None, session: str | None = None,
-                       buildjournal_entries=None, output_captures=None, dt: str | None = None,
-                       end_dt: str | None = None, success: bool | None = None,
-                       exception: str | None = None, traceback: str | None = None) -> dict:
+def write_exec_journal(s: str,
+                       datalake: str | None = None,
+                       storage_options: dict | None = None,
+                       *,
+                       comment: str | None = None,
+                       session: str | None = None,
+                       buildjournal_entries=None,
+                       output_captures=None,
+                       dt: str | None = None,
+                       end_dt: str | None = None,
+                       success: bool | None = None,
+                       exception: str | None = None,
+                       traceback: str | None = None) -> dict:
     """Record an exec expression string in the <datalake>/.journal/exec/ journal.
 
     `exec` holds *s* VERBATIM -- the string as it was typed, comment and all,
@@ -764,7 +770,10 @@ class ExecJournalEntry(pd.Series):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, series: pd.Series, *, storage_options: dict | None = None,
+    def __init__(self,
+                 series: pd.Series,
+                 *,
+                 storage_options: dict | None = None,
                  datalake: str | None = None):
         super().__init__(series)
         self.storage_options = storage_options or {}
@@ -772,8 +781,14 @@ class ExecJournalEntry(pd.Series):
 
     # 2. Declared API ------------------------------------------------------
 
-    def dataentries(self, anchor=None, *, datalake=None, storage_options=None, log=None,
-                    n_workers: int | None = None, unnormalized: bool = False,
+    def dataentries(self,
+                    anchor=None,
+                    *,
+                    datalake=None,
+                    storage_options=None,
+                    log=None,
+                    n_workers: int | None = None,
+                    unnormalized: bool = False,
                     **filter_kwargs) -> list:
         """The `BuildJournalEntry` of every build journal entry this command wrote, in the order written.
 
@@ -784,9 +799,18 @@ class ExecJournalEntry(pd.Series):
                                  **filter_kwargs)
         return [frame.get(i, dropna=True) for i in range(len(frame))]
 
-    def buildjournal(self, anchor=None, loc=None, *, iloc=None, datalake=None, storage_options=None,
-                    log=None, n_workers: int | None = None, index: 'str | None' = ...,
-                    unnormalized: bool = False, **filter_kwargs):
+    def buildjournal(self,
+                     anchor=None,
+                     loc=None,
+                     *,
+                     iloc=None,
+                     datalake=None,
+                     storage_options=None,
+                     log=None,
+                     n_workers: int | None = None,
+                     index: 'str | None' = ...,
+                     unnormalized: bool = False,
+                     **filter_kwargs):
         """The build journal entries this command wrote, as one `BuildJournalFrame`.
 
         Takes what `buildjournal` takes, and means the same by it, over
@@ -839,7 +863,10 @@ class ExecJournalEntry(pd.Series):
         print(f'dbx.pprint "{_shell_double_quoted_(self["exec"])}"', flush=True)
         return exec(self['exec'], **kwargs)
 
-    def output(self, idx: int | None = None, *, basename: str | None = None,
+    def output(self,
+               idx: int | None = None,
+               *,
+               basename: str | None = None,
                storage_options: dict | None = None) -> None:
         """Print one of this command's captured outputs to stdout: `output_captures[idx]`, or the one *basename* names.
 
@@ -986,7 +1013,10 @@ class ExecJournalFrame(pd.DataFrame):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, df: pd.DataFrame | None = None, *, storage_options: dict | None = None,
+    def __init__(self,
+                 df: pd.DataFrame | None = None,
+                 *,
+                 storage_options: dict | None = None,
                  datalake: str | None = None):
         super().__init__(pd.DataFrame() if df is None else df)
         self.storage_options = storage_options or {}
@@ -1009,8 +1039,12 @@ class ExecJournalFrame(pd.DataFrame):
 
     # 2. Declared API ------------------------------------------------------
 
-    def show(self, *, width: int | None = None, max_colwidth: int | None = None,
-             max_rows: int | None = None, full: bool = False) -> None:
+    def show(self,
+             *,
+             width: int | None = None,
+             max_colwidth: int | None = None,
+             max_rows: int | None = None,
+             full: bool = False) -> None:
         """Print this frame: compactly, as its repr does, or *full* -- every column, every value as it is.
 
         *width* (default: the terminal's) is how wide a line may be before
@@ -1039,8 +1073,14 @@ class ExecJournalFrame(pd.DataFrame):
             row = row.dropna()
         return ExecJournalEntry(row, storage_options=self.storage_options, datalake=self.datalake)
 
-    def dataentries(self, anchor=None, *, datalake=None, storage_options=None, log=None,
-                    n_workers: int | None = None, unnormalized: bool = False,
+    def dataentries(self,
+                    anchor=None,
+                    *,
+                    datalake=None,
+                    storage_options=None,
+                    log=None,
+                    n_workers: int | None = None,
+                    unnormalized: bool = False,
                     **filter_kwargs) -> list:
         """The build journal entries every command here wrote: row by row, each in the order written.
 
@@ -1051,9 +1091,18 @@ class ExecJournalFrame(pd.DataFrame):
                                  **filter_kwargs)
         return [frame.get(i, dropna=True) for i in range(len(frame))]
 
-    def buildjournal(self, anchor=None, loc=None, *, iloc=None, datalake=None, storage_options=None,
-                    log=None, n_workers: int | None = None, index: 'str | None' = ...,
-                    unnormalized: bool = False, **filter_kwargs):
+    def buildjournal(self,
+                     anchor=None,
+                     loc=None,
+                     *,
+                     iloc=None,
+                     datalake=None,
+                     storage_options=None,
+                     log=None,
+                     n_workers: int | None = None,
+                     index: 'str | None' = ...,
+                     unnormalized: bool = False,
+                     **filter_kwargs):
         """What `dataentries` reads, as one `BuildJournalFrame`. Takes what `ExecJournalEntry.buildjournal` takes."""
         lake = datalake or self.datalake
         return _written_buildjournal_(
@@ -1166,8 +1215,18 @@ def _derived_frame_(cls, defaults, args, kwargs):
     return obj
 
 
-def _written_buildjournal_(refs, anchor, loc, iloc, *, storage_options, log, n_workers, index,
-                          unnormalized, filters, read_from=None):
+def _written_buildjournal_(refs,
+                           anchor,
+                           loc,
+                           iloc,
+                           *,
+                           storage_options,
+                           log,
+                           n_workers,
+                           index,
+                           unnormalized,
+                           filters,
+                           read_from=None):
     """The build journal entries *refs* name (`BuildJournal.read_refs`), narrowed and indexed as `buildjournal` would be.
 
     *read_from* is the datalake *refs* were read from, as `read_refs` takes it.
@@ -1231,18 +1290,16 @@ def _exec_journal_columns_(df: pd.DataFrame) -> pd.DataFrame:
     return df[known + other + [c for c in _EXEC_JOURNAL_TAIL_ if c in df.columns]]
 
 
-def read_exec_journal(
-    datalake: str | None = None,
-    loc: int | None = None,
-    *,
-    iloc: int | None = None,
-    filter: dict | None = None,
-    storage_options: dict | None = None,
-    log: Datalog | None = None,
-    n_workers: int = 8,
-    index: str | None = None,
-    **filter_kwargs,
-):
+def read_exec_journal(datalake: str | None = None,
+                      loc: int | None = None,
+                      *,
+                      iloc: int | None = None,
+                      filter: dict | None = None,
+                      storage_options: dict | None = None,
+                      log: Datalog | None = None,
+                      n_workers: int = 8,
+                      index: str | None = None,
+                      **filter_kwargs):
     """Read recorded dbx.exec() entries from the <datalake>/.journal/exec/ journal.
 
     Returns an `ExecJournalFrame`, or the one `ExecJournalEntry` at *loc* or *iloc*.
@@ -1328,8 +1385,15 @@ class ExecJournal:
         return os.path.join(datalake or default_datalake() or './dbx', '.journal', 'exec')
 
     @classmethod
-    def UNSAFE_compact(cls, *, datalake=None, storage_options=None, parallelization='multithreading',
-                       n_workers=None, dry_run: bool = False, OVERRIDE: bool = False, log=None) -> dict:
+    def UNSAFE_compact(cls,
+                       *,
+                       datalake=None,
+                       storage_options=None,
+                       parallelization='multithreading',
+                       n_workers=None,
+                       dry_run: bool = False,
+                       OVERRIDE: bool = False,
+                       log=None) -> dict:
         """Rewrite the exec journal as one parquet file, to read it in one go. No entry is dropped.
 
         Every entry file -- the compacted one among them -- is read on a
@@ -1386,8 +1450,15 @@ class _ReadParquetCallable:
             return f"{type(e).__name__}: {e}"
 
 
-def execjournal(loc=None, *, iloc=None, datalake=None, storage_options=None, log=None,
-                n_workers=8, index: 'str | None' = ..., **filter_kwargs):
+def execjournal(loc=None,
+                *,
+                iloc=None,
+                datalake=None,
+                storage_options=None,
+                log=None,
+                n_workers=8,
+                index: 'str | None' = ...,
+                **filter_kwargs):
     """Read the exec journal: every `dbx.exec` command, newest first, then filtered.
 
     An `ExecJournalFrame`, or the `ExecJournalEntry` at *loc* / *iloc*. *index*
@@ -1660,8 +1731,33 @@ def journal(cls_anchor_or_df=None, loc=None, **kwargs):
     return buildjournal(cls_anchor_or_df, loc, **kwargs)
 
 
-def constructed(anchor=None, *, event=..., datalake=None, storage_options=None,
-                n_workers=8, **filters) -> 'BuildJournalFrame':
+def UNSAFE_consolidate_redirections(anchors=None, **kwargs) -> 'pd.DataFrame | None':
+    """`BuildJournal.UNSAFE_consolidate_redirections`: every redirected datablock under *anchors* -- every anchor of
+    the datalake by default -- made to own its data (`Datablock.UNSAFE_consolidate_redirection`). A dry run by
+    default; *kwargs* are that method's."""
+    return BuildJournal.UNSAFE_consolidate_redirections(anchors, **kwargs)
+
+
+def consolidation_reports(anchors=None, **kwargs) -> 'pd.DataFrame':
+    """`BuildJournal.consolidation_reports`: what consolidating redirections did under *anchors* -- every anchor of
+    the datalake by default -- newest first; *kwargs* are that method's."""
+    return BuildJournal.consolidation_reports(anchors, **kwargs)
+
+
+def session_entries(session: str, **kwargs) -> list:
+    """`BuildJournal.session_entries`: references to the entries written under *session* -- a `dbx.exec` or
+    `dbx.pprint` command's, from every process it started -- in the order written, for `read_refs`; *kwargs* are
+    that method's."""
+    return BuildJournal.session_entries(session, **kwargs)
+
+
+def constructed(anchor=None,
+                *,
+                event=...,
+                datalake=None,
+                storage_options=None,
+                n_workers=8,
+                **filters) -> 'BuildJournalFrame':
     """The build journal entries of what was CONSTRUCTED: built, redirected, copied in, or noted.
 
     *anchor* -- a Datablock class, an anchor string or a block -- reads that
@@ -2534,7 +2630,10 @@ class BuildJournalEntry(pd.Series):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, series: pd.Series, *, storage_options: dict = None,
+    def __init__(self,
+                 series: pd.Series,
+                 *,
+                 storage_options: dict = None,
                  logger: Datalog = Datalog(name="BuildJournalEntry")):
         super().__init__(series)
         self.storage_options = storage_options or {}
@@ -2788,10 +2887,17 @@ class BuildJournalFrame(pd.DataFrame):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, df: pd.DataFrame|None, *, storage_options: dict = None,
-                 parse_datetimes: bool = True, logger: Datalog = Datalog(),
-                 index: str | None = None, unnormalized: bool = False,
-                 read_anchor: str | None = None, read_datalake: str | None = None, by_hash: bool = False,
+    def __init__(self,
+                 df: pd.DataFrame|None,
+                 *,
+                 storage_options: dict = None,
+                 parse_datetimes: bool = True,
+                 logger: Datalog = Datalog(),
+                 index: str | None = None,
+                 unnormalized: bool = False,
+                 read_anchor: str | None = None,
+                 read_datalake: str | None = None,
+                 by_hash: bool = False,
                  **filter_kwargs):
         """*df* read into a journal frame: normalized, filtered by *filter_kwargs*, indexed by *index*.
 
@@ -3157,7 +3263,10 @@ class BuildJournal:
                 os.environ[SESSION_ENV] = saved
 
     @classmethod
-    def session_entries(cls, session: str, *, datalake: str | None = None,
+    def session_entries(cls,
+                        session: str,
+                        *,
+                        datalake: str | None = None,
                         storage_options: dict | None = None) -> list:
         """The entry references indexed under *session*, in the order written; empty where there is no index.
 
@@ -3189,7 +3298,13 @@ class BuildJournal:
         return [entry for _, entry in sorted(rows) if entry]
 
     @classmethod
-    def list(cls, anchor, *, datalake=None, storage_options=None, log=None, n_workers=None,
+    def list(cls,
+             anchor,
+             *,
+             datalake=None,
+             storage_options=None,
+             log=None,
+             n_workers=None,
              progress=None) -> 'list[str]':
         """Every entry file of *anchor*'s journal under *datalake*, sorted: what `read` reads.
 
@@ -3208,9 +3323,20 @@ class BuildJournal:
                                                         log=log, progress=progress)]
 
     @classmethod
-    def read(cls, anchor, loc: int = None, *, iloc: int = None, datalake=None, storage_options=None,
-             log=None, n_workers=None, index=None, unnormalized: bool = False, desc=None,
-             progress=None, **filter_kwargs):
+    def read(cls,
+             anchor,
+             loc: int = None,
+             *,
+             iloc: int = None,
+             datalake=None,
+             storage_options=None,
+             log=None,
+             n_workers=None,
+             index=None,
+             unnormalized: bool = False,
+             desc=None,
+             progress=None,
+             **filter_kwargs):
         """Read *anchor*'s journal under *datalake*: every entry, newest first, then filtered.
 
         The files `list` lists. *progress*: whether to show the read -- an INFO
@@ -3268,9 +3394,17 @@ class BuildJournal:
         return result
 
     @classmethod
-    def read_hash(cls, anchor, hash: str, *, tag: str | None = None, version=None,
-                  keyby: str | None = 'tag_version_shorthash', datalake=None,
-                  storage_options=None, log=None, n_workers=None) -> 'BuildJournalFrame | None':
+    def read_hash(cls,
+                  anchor,
+                  hash: str,
+                  *,
+                  tag: str | None = None,
+                  version=None,
+                  keyby: str | None = 'tag_version_shorthash',
+                  datalake=None,
+                  storage_options=None,
+                  log=None,
+                  n_workers=None) -> 'BuildJournalFrame | None':
         """The entries *anchor*'s journal holds for one block hash -- read from where that block's are filed.
 
         `read` reads every entry under *anchor* -- a walk of every block's
@@ -3338,7 +3472,14 @@ class BuildJournal:
         return BuildJournalFrame(df, storage_options=storage_options, hash=hash)
 
     @classmethod
-    def diff(cls, hashes, mode: str = 'signature', *, anchor, datalake=None, storage_options=None, log=None,
+    def diff(cls,
+             hashes,
+             mode: str = 'signature',
+             *,
+             anchor,
+             datalake=None,
+             storage_options=None,
+             log=None,
              n_workers=None) -> pd.DataFrame:
         """`BuildJournalFrame.diff` of *anchor*'s whole journal: how the datablocks *hashes* differ in *mode*."""
         frame = cls.read(anchor, datalake=datalake, storage_options=storage_options, log=log,
@@ -3346,8 +3487,15 @@ class BuildJournal:
         return frame.diff(list(hashes), mode=mode)
 
     @classmethod
-    def read_frame(cls, paths, *, storage_options=None, log=None, n_workers=None,
-                   index: str | None = None, unnormalized: bool = False, progress=None,
+    def read_frame(cls,
+                   paths,
+                   *,
+                   storage_options=None,
+                   log=None,
+                   n_workers=None,
+                   index: str | None = None,
+                   unnormalized: bool = False,
+                   progress=None,
                    **filter_kwargs) -> 'BuildJournalFrame':
         """The entries at *paths* -- journal entry files, as `written_entries` lists them.
 
@@ -3407,8 +3555,15 @@ class BuildJournal:
         return json.dumps(ref, sort_keys=True, default=str)
 
     @classmethod
-    def read_refs(cls, refs, *, storage_options=None, log=None, n_workers=None, index: str | None = None,
-                  unnormalized: bool = False, read_from: str | None = None,
+    def read_refs(cls,
+                  refs,
+                  *,
+                  storage_options=None,
+                  log=None,
+                  n_workers=None,
+                  index: str | None = None,
+                  unnormalized: bool = False,
+                  read_from: str | None = None,
                   **filter_kwargs) -> 'BuildJournalFrame':
         """The entries *refs* name, in the order given, as one `BuildJournalFrame`: as `read_frame` reads files.
 
@@ -3488,10 +3643,20 @@ class BuildJournal:
                                 unnormalized=unnormalized, **filter_kwargs)
 
     @classmethod
-    def write(cls, block, event: str, *, note: str = None, inline_note: bool = False,
-              message: str = None, inline_message: bool = False, journal_prefix: str = '',
-              redirection: 'str | dict | None' = None, columns: dict | None = None,
-              cluster: str | None = None, run: str | None = None, id: str | None = None):
+    def write(cls,
+              block,
+              event: str,
+              *,
+              note: str = None,
+              inline_note: bool = False,
+              message: str = None,
+              inline_message: bool = False,
+              journal_prefix: str = '',
+              redirection: 'str | dict | None' = None,
+              columns: dict | None = None,
+              cluster: str | None = None,
+              run: str | None = None,
+              id: str | None = None):
         """Write one journal entry for *event*, under `current`'s session, and return its `id`.
 
         `id` is a fresh uuid per call, and it is the only field that
@@ -3694,6 +3859,250 @@ class BuildJournal:
         """The directory holding *block*'s artefact *x* -- for `'journal'`, this block's entries and no others."""
         return os.path.join(cls._lake_(block)[2], ".journal", block.fqcn, x, block.hash)
 
+    @classmethod
+    def write_as(cls,
+                 entry: 'BuildJournalEntry',
+                 event: str,
+                 *,
+                 redirection: 'str | dict | None' = None,
+                 columns: dict | None = None,
+                 storage_options=None) -> str:
+        """Write an entry for *event* for the datablock *entry* records, as `write` would, from the entry alone.
+
+        For a datablock with no live instance to write through -- its class
+        renamed or gone, or rendering since changed its hash -- as
+        `Datablock.UNSAFE_consolidate_redirection` redirects back to where its
+        data went. What the entry records of the datablock -- identity, paths,
+        spec, quote and the rest -- is copied; the moment (`datetime`, `id`,
+        `session`, `event`) and the process (`env`, `host`, `python`) are
+        this write's. *redirection* and *columns* as `write`'s. Filed where the
+        datablock's own entries are, under its `anchorkeypath`; returns its `id`.
+        """
+        if storage_options is None:
+            storage_options = default_storage_options()
+        akp = BuildJournalEntry.column(entry, 'anchorkeypath')
+        anchor = BuildJournalEntry.column(entry, 'anchor')
+        hash = BuildJournalEntry.column(entry, 'hash')
+        fs, _ = fsspec.url_to_fs(akp, **storage_options)
+        journals = os.path.join(akp, '.journal')
+        fqcns = [os.path.basename(p.rstrip('/')) for p in fs.ls(journals, detail=False)] if fs.exists(journals) else []
+        fqcn = fqcns[0] if len(fqcns) == 1 else anchor
+        dj = cls.current()
+        entry_id = str(uuid.uuid4())
+        dt = datetime.datetime.now().isoformat().replace(' ', '-').replace(':', '-')
+        row = {k: BuildJournalEntry.column(entry, k) for k in cls._DATABLOCK_COLUMNS_}
+        row.update({'datetime': dt,
+                    'session': dj.session,
+                    'id': entry_id,
+                    'cluster': _env_.DBX_CLUSTER,
+                    'run': _env_.DBX_RUN,
+                    'event': event,
+                    'redirection': redirection if (redirection is None or isinstance(redirection, str))
+                    else str(redirection),
+                    'env': _yaml_text_(recorded_env()),
+                    'gitrepo': databits.DBX_GIT_REPO,
+                    'wrkrepo': databits.DBX_USE_WORK_REPO,
+                    'python': sys.executable,
+                    'host': socket.gethostname()})
+        if columns:
+            clash = sorted(set(columns) & set(row))
+            if clash:
+                raise ValueError(f"{cls.__name__}.write_as: columns {clash} are the entry's own")
+            row.update(columns)
+        journal_dir = os.path.join(journals, fqcn, 'journal', hash)
+        fs.makedirs(journal_dir, exist_ok=True)
+        path = os.path.join(journal_dir, f'{fqcn}-journal-{hash}-{dt}-{entry_id}.parquet')
+        with fs.open(path, 'wb') as f:
+            pd.DataFrame.from_records([row]).to_parquet(f)
+        return entry_id
+
+    @classmethod
+    def owner_entry(cls, path: str, *, datalake=None, storage_options=None) -> 'BuildJournalEntry | None':
+        """The newest journal entry of the datablock whose directory holds *path*, or None.
+
+        Found by its journal, never its class: the nearest directory above *path*
+        with a `.journal` of entries for itself is that datablock's
+        `anchorkeypath`; a datablock whose entries were compacted
+        (`UNSAFE_compact`) is found in its anchor's journal, the first directory
+        of *path* under *datalake*.
+        """
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        fs, root = fsspec.url_to_fs(datalake, **storage_options)
+        root = fs._strip_protocol(root).rstrip('/')
+        path = fs._strip_protocol(path).rstrip('/')
+        if not path.startswith(root + '/'):
+            return None
+        d = os.path.dirname(path)
+        while d.startswith(root + '/'):
+            files = fs.glob(os.path.join(d, '.journal', '*', 'journal', '*', '*.parquet'))
+            frames = [df for df in cls._read_files_(fs, files, n_workers=8, log=Datalog()) if df is not None]
+            entry = (cls._newest_at_(cls._normalize_columns_(pd.concat(frames, ignore_index=True)), d)
+                     if frames else None)
+            if entry is not None:
+                return entry
+            d = os.path.dirname(d)
+        anchor = os.path.relpath(path, root).split(os.sep)[0]
+        try:
+            journal = cls.read(anchor, datalake=datalake, storage_options=storage_options)
+        except FileNotFoundError:
+            return None
+        if journal is None or len(journal) == 0 or 'anchorkeypath' not in journal.columns:
+            return None
+        akps = journal['anchorkeypath'].astype(str).map(lambda a: fs._strip_protocol(a).rstrip('/'))
+        holding = akps[akps.map(lambda a: path.startswith(a + '/'))]
+        if holding.empty:
+            return None
+        return cls._newest_at_(journal, max(holding, key=len))
+
+    @classmethod
+    def redirection_references(cls, anchors=None, *, datalake=None, storage_options=None) -> dict:
+        """Every redirected datablock under *anchors* -- every anchor of *datalake* by default -- and where it reads:
+        `{anchorkeypath: {topic: path}}`, a group's topics as `group/topic`.
+
+        A datablock is redirected while its hidden `.redirection` topic is there
+        (`Datablock.redirected`), and reads what its `paths.yaml` names: it is
+        what is listed, a few directory levels under each anchor, rather than
+        every journal read. What these name is what removing data must spare
+        (`UNSAFE_consolidate_redirection`'s *clear*).
+        """
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        fs, root = fsspec.url_to_fs(datalake, **storage_options)
+        if anchors is None:
+            anchors = cls._anchors_(datalake, storage_options)
+        anchors = [anchors] if isinstance(anchors, str) else list(anchors)
+        with ThreadPoolExecutor(max_workers=_threads_(fs, max(1, min(16, len(anchors))))) as ex:
+            found = list(ex.map(lambda anchor: cls._redirected_dirs_(fs, os.path.join(root, anchor)), anchors))
+        references = {}
+        for akp in (akp for dirs in found for akp in dirs):
+            paths = read_yaml(fs_full_path(fs, os.path.join(akp, '.redirection', 'paths.yaml')),
+                              storage_options=storage_options) or {}
+            references[fs_full_path(fs, akp)] = dict(cls._flat_paths_(paths))
+        return references
+
+    @classmethod
+    def UNSAFE_consolidate_redirections(cls,
+                                        anchors=None,
+                                        *,
+                                        clear: bool = False,
+                                        redirect_back: bool = False,
+                                        link: bool = True,
+                                        overwrite: bool = False,
+                                        dry_run: bool = True,
+                                        datalake=None,
+                                        storage_options=None,
+                                        OVERRIDE: bool = False) -> pd.DataFrame:
+        """`Datablock.UNSAFE_consolidate_redirection` for every redirected datablock under *anchors*, every anchor by
+        default: one row per datablock, its report.
+
+        Each is found by its hidden `.redirection` topic (`redirection_references`)
+        and constructed from its newest journal entry's quote, here, at this
+        revision; one that does not construct, or comes back as another datablock
+        -- its class renamed or gone, its rendering changed -- is skipped, and
+        says so, as is one whose redirected data is not there, or that another
+        process holds a lock on (`dbx.db`). With *clear*, what
+        every other redirection in the whole lake reads is spared -- not only
+        those under *anchors* -- and a datablock consolidated stops counting as a
+        reader, so data two datablocks read goes with the second of them.
+
+        A dry run by default: says what would be done, and journals nothing.
+        Otherwise every outcome is journaled on its datablock -- one not
+        constructed, through its entry (`write_as`) -- and
+        `consolidation_reports` reads them back. *clear*, *redirect_back*,
+        *link* and *overwrite* are `UNSAFE_consolidate_redirection`'s.
+        """
+        from . import db  # Circular: dbx.db imports dbx.journals.
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        references = cls.redirection_references(datalake=datalake, storage_options=storage_options)
+        if anchors is None:
+            candidates = sorted(references)
+        else:
+            anchors = [anchors] if isinstance(anchors, str) else list(anchors)
+            candidates = sorted(cls.redirection_references(anchors, datalake=datalake,
+                                                           storage_options=storage_options))
+        if not dry_run and not UNSAFE_allowed(
+                f"{cls.__name__}.UNSAFE_consolidate_redirections of {len(candidates)} datablock(s) under {datalake}",
+                OVERRIDE=OVERRIDE):
+            return None
+        rows = []
+        for akp in candidates:
+            entry = cls.owner_entry(os.path.join(akp, '.redirection'), datalake=datalake,
+                                    storage_options=storage_options)
+            dblk, why = cls._consolidating_datablock_(entry, akp)
+            if dblk is None:
+                report = {'anchor': BuildJournalEntry.column(entry, 'anchor') if entry is not None else None,
+                          'hash': BuildJournalEntry.column(entry, 'hash') if entry is not None else None,
+                          'anchorkeypath': akp,
+                          'status': 'skipped',
+                          'why': why}
+                if entry is not None and not dry_run:
+                    cls.write_as(entry, 'UNSAFE_consolidate_redirection:SKIPPED',
+                                 columns={'consolidation': yaml.safe_dump(report, sort_keys=False)},
+                                 storage_options=storage_options)
+                rows.append(report)
+                continue
+            try:
+                report = dblk.UNSAFE_consolidate_redirection(clear=clear, redirect_back=redirect_back, link=link,
+                                                             overwrite=overwrite, references=references,
+                                                             dry_run=dry_run, OVERRIDE=True)
+            except db.LockHeld as e:
+                # Another process builds or reads it: left as it is, for a later pass.
+                report = {'anchor': dblk.anchor, 'hash': dblk.hash, 'anchorkeypath': akp, 'status': 'skipped',
+                          'why': str(e)}
+            if report['status'] == 'consolidated':
+                references.pop(akp, None)
+            rows.append(report)
+        return pd.DataFrame(rows)
+
+    @classmethod
+    def consolidation_reports(cls,
+                              anchors=None,
+                              *,
+                              datalake=None,
+                              storage_options=None,
+                              n_workers=None) -> pd.DataFrame:
+        """What consolidating redirections did under *anchors* -- every anchor of *datalake* by default -- newest first:
+        one row per journaled outcome, its report's fields as columns.
+
+        `UNSAFE_consolidate_redirection` journals each consolidation, or why it
+        was skipped (`event` `UNSAFE_consolidate_redirection`, `...:SKIPPED`),
+        and each datablock it redirected back (`UNSAFE_redirect`, with
+        `consolidated_into`): every entry with a `consolidation` report.
+        """
+        datalake = datalake or default_datalake()
+        if storage_options is None:
+            storage_options = default_storage_options()
+        if anchors is None:
+            anchors = cls._anchors_(datalake, storage_options)
+        anchors = [anchors] if isinstance(anchors, str) else list(anchors)
+        rows = []
+        for anchor in anchors:
+            try:
+                journal = cls.read(anchor, datalake=datalake, storage_options=storage_options, n_workers=n_workers)
+            except FileNotFoundError:
+                continue
+            if journal is None or 'consolidation' not in journal.columns:
+                continue
+            for _, entry in journal[journal['consolidation'].notna()].iterrows():
+                rows.append({'datetime': entry.get('datetime'),
+                             'anchor': entry.get('anchor'),
+                             'hash': entry.get('hash'),
+                             'anchorkeypath': entry.get('anchorkeypath'),
+                             'event': entry.get('event'),
+                             'session': entry.get('session'),
+                             **(yaml.safe_load(entry['consolidation']) or {})})
+        columns = ['datetime', 'anchor', 'hash', 'anchorkeypath', 'event', 'session', 'status', 'why', 'topics',
+                   'cleared', 'kept', 'redirected_back', 'consolidated_into', 'topic', 'from', 'to']
+        frame = pd.DataFrame(rows)
+        frame = frame.reindex(columns=[c for c in columns if c in frame.columns]
+                              + [c for c in frame.columns if c not in columns])
+        return frame.sort_values('datetime', ascending=False, ignore_index=True) if len(frame) else frame
+
     # 3. Accessors ---------------------------------------------------------
 
     @property
@@ -3707,6 +4116,80 @@ class BuildJournal:
         return self._session
 
     # 4. Helpers -----------------------------------------------------------
+
+    # What an entry records of its datablock (`_block_record_`'s columns, and the repo it came from): what
+    # `write_as` copies from an entry to the next one it writes.
+    _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'hash', 'keyby', 'key',
+                           'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'topics', 'paths', 'slices', 'spec',
+                           'ops', 'quote', 'cite', 'signature', 'type', 'repr')
+    # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
+    # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
+    _MAX_KEY_DEPTH_ = 5
+
+    @staticmethod
+    def _flat_paths_(paths: dict, prefix: str = ''):
+        """`(topic, path)` for each leaf of *paths*, a redirection's `{topic: path}`; a group's as `group/topic`."""
+        for name, path in (paths or {}).items():
+            topic = f"{prefix}{name}"
+            if isinstance(path, dict):
+                yield from BuildJournal._flat_paths_(path, f"{topic}/")
+            elif isinstance(path, str):
+                yield topic, path
+
+    @classmethod
+    def _redirected_dirs_(cls, fs, anchordirpath: str) -> list:
+        """The directories of the redirected datablocks under *anchordirpath*: those with `.redirection/paths.yaml`.
+
+        Walked level by level, and not below a datablock's own directory -- one
+        with a `.journal` or a `.redirection` -- so a datablock's topics, a
+        thousand videos say, are never listed; nor below `_MAX_KEY_DEPTH_`.
+        The anchor's own directory is walked whatever it holds: its `.journal`
+        is the compacted journal (`UNSAFE_compact`), not a datablock's.
+        """
+        redirected, level = [], [anchordirpath]
+        for depth in range(cls._MAX_KEY_DEPTH_):
+            below = []
+            for d in level:
+                try:
+                    entries = fs.ls(d, detail=True)
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                names = {os.path.basename(e['name'].rstrip('/')): e for e in entries}
+                if '.redirection' in names and fs.exists(os.path.join(d, '.redirection', 'paths.yaml')):
+                    redirected.append(d)
+                if depth and ('.journal' in names or '.redirection' in names):
+                    continue
+                below.extend(e['name'] for name, e in names.items()
+                             if e['type'] == 'directory' and not name.startswith('.'))
+            level = below
+        return redirected
+
+    @staticmethod
+    def _newest_at_(frame: pd.DataFrame, akp: str) -> 'BuildJournalEntry | None':
+        """The newest of *frame*'s entries whose `anchorkeypath` is *akp* -- the protocol aside -- or None."""
+        if 'anchorkeypath' not in frame.columns:
+            return None
+        bare = lambda a: str(a).split('://', 1)[-1].rstrip('/')
+        rows = frame[frame['anchorkeypath'].map(bare) == bare(akp)]
+        if rows.empty:
+            return None
+        row = rows.sort_values('datetime', ascending=False).iloc[0]
+        return BuildJournalEntry(row.dropna())
+
+    @staticmethod
+    def _consolidating_datablock_(entry: 'BuildJournalEntry | None', akp: str) -> tuple:
+        """The datablock at *akp*, constructed from its newest *entry* here: `(it, None)`, or `(None, why not)`."""
+        if entry is None:
+            return None, "no journal entry of it to construct it from"
+        try:
+            dblk = entry.instantiate()
+        except Exception as e:
+            return None, f"does not construct at this revision: {type(e).__name__}: {e}"
+        bare = lambda a: str(a).split('://', 1)[-1].rstrip('/')
+        if bare(dblk.anchorkeypath) != bare(akp):
+            return None, (f"constructs at this revision as another datablock, {dblk.anchorkeypath}: its class or "
+                          f"its rendering changed")
+        return dblk, None
 
     @staticmethod
     def _block_record_(block) -> dict:
@@ -3854,8 +4337,16 @@ class BuildJournal:
         return frames[key]
 
     @classmethod
-    def UNSAFE_compact(cls, anchors=None, *, datalake=None, storage_options=None, parallelization='multithreading',
-                       n_workers=None, dry_run: bool = False, OVERRIDE: bool = False, **kwargs) -> pd.DataFrame:
+    def UNSAFE_compact(cls,
+                       anchors=None,
+                       *,
+                       datalake=None,
+                       storage_options=None,
+                       parallelization='multithreading',
+                       n_workers=None,
+                       dry_run: bool = False,
+                       OVERRIDE: bool = False,
+                       **kwargs) -> pd.DataFrame:
         """Rewrite each of *anchors*' journals as one parquet file, to read it in one go. No entry is dropped.
 
         Every entry file under an anchor -- as `read` lists them, the anchor's
@@ -4332,8 +4823,16 @@ class PipeJournal(BuildJournal):
         return super().write(block, event, columns={'entrypath': entrypath}, **kwargs)
 
     @classmethod
-    def collect(cls, *, construct_only: bool = False, extra_construction_events=(), datalake=None,
-                storage_options=None, log=None, n_workers=None, progress=None, **filters) -> 'PipeJournalFrame':
+    def collect(cls,
+                *,
+                construct_only: bool = False,
+                extra_construction_events=(),
+                datalake=None,
+                storage_options=None,
+                log=None,
+                n_workers=None,
+                progress=None,
+                **filters) -> 'PipeJournalFrame':
         """Every pipeline in the journal, one row each, with every entrypath it was created to: a `PipeJournalFrame`.
 
         Only its `create` entries count -- not the `job:*` entries of its runs (`dbx.clusters`).
@@ -4394,8 +4893,16 @@ class PipeJournal(BuildJournal):
         return PipeJournalFrame(out, storage_options=storage_options, unnormalized=True)
 
     @classmethod
-    def UNSAFE_compact(cls, anchors=None, *, unjournaled: bool = False, spare=(), datalake=None, storage_options=None,
-                       parallelization='multithreading', n_workers=None, dry_run: bool = False,
+    def UNSAFE_compact(cls,
+                       anchors=None,
+                       *,
+                       unjournaled: bool = False,
+                       spare=(),
+                       datalake=None,
+                       storage_options=None,
+                       parallelization='multithreading',
+                       n_workers=None,
+                       dry_run: bool = False,
                        OVERRIDE: bool = False) -> pd.DataFrame:
         """Each pipeline class's journal as one parquet file, without the entries `collect` would read only to drop.
 
@@ -4433,7 +4940,14 @@ class PipeJournal(BuildJournal):
         return anchors(os.path.join(datalake, cls.ANCHOR), storage_options=storage_options)
 
     @classmethod
-    def _compact_anchor_(cls, anchor, datalake, storage_options, dry_run, *, unjournaled=False, spare=(),
+    def _compact_anchor_(cls,
+                         anchor,
+                         datalake,
+                         storage_options,
+                         dry_run,
+                         *,
+                         unjournaled=False,
+                         spare=(),
                          log=None) -> dict:
         """Compact one pipeline class's journal -- see `UNSAFE_compact` -- and say what was done."""
 
@@ -4633,8 +5147,15 @@ class PipeJournalEntry(BuildJournalEntry):
 
     # 2. Declared API ------------------------------------------------------
 
-    def dataentries(self, anchor=None, *, datalake=None, storage_options=None, log=None,
-                    n_workers: int | None = None, unnormalized: bool = False, **filter_kwargs) -> list:
+    def dataentries(self,
+                    anchor=None,
+                    *,
+                    datalake=None,
+                    storage_options=None,
+                    log=None,
+                    n_workers: int | None = None,
+                    unnormalized: bool = False,
+                    **filter_kwargs) -> list:
         """The `BuildJournalEntry` of every build journal entry of this pipeline's entrypoints, newest first.
 
         Narrowed as `buildjournal` narrows them.
@@ -4643,9 +5164,18 @@ class PipeJournalEntry(BuildJournalEntry):
                                  n_workers=n_workers, index=None, unnormalized=unnormalized, **filter_kwargs)
         return [frame.get(i, dropna=True) for i in range(len(frame))]
 
-    def buildjournal(self, anchor=None, loc=None, *, iloc=None, datalake=None, storage_options=None,
-                    log=None, n_workers: int | None = None, index: 'str | None' = ...,
-                    unnormalized: bool = False, **filter_kwargs):
+    def buildjournal(self,
+                     anchor=None,
+                     loc=None,
+                     *,
+                     iloc=None,
+                     datalake=None,
+                     storage_options=None,
+                     log=None,
+                     n_workers: int | None = None,
+                     index: 'str | None' = ...,
+                     unnormalized: bool = False,
+                     **filter_kwargs):
         """The build journal entries of this pipeline's entrypoints, as one `BuildJournalFrame`, newest first.
 
         Takes what `buildjournal` takes, and means the same by it, over the
@@ -4704,16 +5234,32 @@ class PipeJournalFrame(BuildJournalFrame):
         """The pipeline at LABEL *entry*, as a `PipeJournalEntry`. As `BuildJournalFrame.get`."""
         return PipeJournalEntry(super().get(entry, dropna=dropna), storage_options=self.storage_options)
 
-    def dataentries(self, anchor=None, *, datalake=None, storage_options=None, log=None,
-                    n_workers: int | None = None, unnormalized: bool = False, **filter_kwargs) -> list:
+    def dataentries(self,
+                    anchor=None,
+                    *,
+                    datalake=None,
+                    storage_options=None,
+                    log=None,
+                    n_workers: int | None = None,
+                    unnormalized: bool = False,
+                    **filter_kwargs) -> list:
         """The build journal entries of every pipeline's entrypoints here, newest first. As `PipeJournalEntry.dataentries`."""
         frame = self.buildjournal(anchor, datalake=datalake, storage_options=storage_options, log=log,
                                  n_workers=n_workers, index=None, unnormalized=unnormalized, **filter_kwargs)
         return [frame.get(i, dropna=True) for i in range(len(frame))]
 
-    def buildjournal(self, anchor=None, loc=None, *, iloc=None, datalake=None, storage_options=None,
-                    log=None, n_workers: int | None = None, index: 'str | None' = ...,
-                    unnormalized: bool = False, **filter_kwargs):
+    def buildjournal(self,
+                     anchor=None,
+                     loc=None,
+                     *,
+                     iloc=None,
+                     datalake=None,
+                     storage_options=None,
+                     log=None,
+                     n_workers: int | None = None,
+                     index: 'str | None' = ...,
+                     unnormalized: bool = False,
+                     **filter_kwargs):
         """What `dataentries` reads, as one `BuildJournalFrame`. Takes what `PipeJournalEntry.buildjournal` takes."""
         places = [p for _, row in self.iterrows() for p in PipeJournalEntry._places_(row, datalake)]
         return _entrypoint_buildjournal_(
@@ -4730,8 +5276,17 @@ class PipeJournalFrame(BuildJournalFrame):
         return _constructed_(self.buildjournal(index=None), anchor, filters)
 
 
-def _entrypoint_buildjournal_(places, anchor, loc, iloc, *, storage_options, log, n_workers, index,
-                              unnormalized, filters):
+def _entrypoint_buildjournal_(places,
+                              anchor,
+                              loc,
+                              iloc,
+                              *,
+                              storage_options,
+                              log,
+                              n_workers,
+                              index,
+                              unnormalized,
+                              filters):
     """The build journal entries of the blocks *places* name -- `(entrypath, datalake)` -- newest first, narrowed and indexed as `buildjournal` would be.
 
     *anchor* is matched exactly, as in `_written_buildjournal_`. An entry
@@ -4769,8 +5324,17 @@ def _entrypoint_buildjournal_(places, anchor, loc, iloc, *, storage_options, log
     return frame
 
 
-def pipejournal(loc=None, *, iloc=None, construct_only: bool = False, extra_construction_events=(), datalake=None,
-                storage_options=None, log=None, n_workers=8, progress=None, **filter_kwargs):
+def pipejournal(loc=None,
+                *,
+                iloc=None,
+                construct_only: bool = False,
+                extra_construction_events=(),
+                datalake=None,
+                storage_options=None,
+                log=None,
+                n_workers=8,
+                progress=None,
+                **filter_kwargs):
     """Read the pipeline journal: every `Pipeline` created, one row each, newest first, then filtered.
 
     `PipeJournal.collect`: a `PipeJournalFrame` with an `entrypaths` column,

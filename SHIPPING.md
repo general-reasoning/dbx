@@ -33,6 +33,16 @@ The targets are journalled (`UNSAFE_ship:BEGIN` / `:END`). That is what makes a 
 file traceable: a yaml checked into another repo is otherwise anonymous, and nothing
 else says which datablock's VAR produced it.
 
+## Locks
+
+With `DBX_DB` set (`dbx.db`), a ship holds a shared lock on the datablock and an exclusive
+lock on each place it ships to, for as long as it ships. A target where the datablock keeps
+the topic locks the datablock's directory there, as a build or a read of it there would.
+`cluster=` names the cluster whose storage the targets are on, so that each is locked as
+the cluster's pods lock it (`KubeCluster.lock_key`, CLUSTERS.md). When another process
+holds a conflicting lock -- a run there reading the datablock -- the ship raises
+`dbx.db.LockHeld`, naming it, unless `wait=True`.
+
 ## `UNSAFE_ship_redirect(...)`
 
 Ships, then `UNSAFE_redirect`s the shipped topics at where they landed. After it the

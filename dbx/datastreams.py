@@ -477,10 +477,16 @@ class ZipBase:
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, *datasets, names, nested=True,
-                 columns=None, shared=None,
-                 validate_shared=False, skip_none=True,
-                 zip_validator=None, structures=None):
+    def __init__(self,
+                 *datasets,
+                 names,
+                 nested=True,
+                 columns=None,
+                 shared=None,
+                 validate_shared=False,
+                 skip_none=True,
+                 zip_validator=None,
+                 structures=None):
         what = self.__class__.__name__
         if not datasets:
             raise ValueError(f"{what} needs at least one dataset")
@@ -869,7 +875,10 @@ class ChunkShuffleSampler(Sampler):
 
     # 1. Protocol and hooks ------------------------------------------------
 
-    def __init__(self, n: int, chunk_size: int = None, seed: int = 0,
+    def __init__(self,
+                 n: int,
+                 chunk_size: int = None,
+                 seed: int = 0,
                  fixed_epoch: bool = False):
         if n < 0:
             raise ValueError(f"n must be non-negative, got {n}")
@@ -1310,8 +1319,14 @@ def abfs_to_mds_azure(path: str) -> str:
 #  Opening a datastream over an MDS index directory
 # ═══════════════════════════════════════════════════════════════════════
 
-def open_datastream(index_dir, *, local=None, cache_dir=None, cache=None,
-                    cache_limit=None, shuffle=False, allow_unsafe_types=True,
+def open_datastream(index_dir,
+                    *,
+                    local=None,
+                    cache_dir=None,
+                    cache=None,
+                    cache_limit=None,
+                    shuffle=False,
+                    allow_unsafe_types=True,
                     **kwargs):
     """Open a `streaming.StreamingDataset` over an MDS index directory.
 

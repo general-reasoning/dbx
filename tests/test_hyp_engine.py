@@ -109,7 +109,6 @@ def test_store_over_an_fsspec_url():
     fsspec.filesystem("memory").rm("/hyp-store-test", recursive=True)
 
 
-
 def test_points_the_source_no_longer_gives_are_kept_but_not_shown(tmp_path):
     """A filter narrowed, a file gone: its embedding stays, so widening again embeds nothing; what is shown is laid out by itself."""
     from hyp.engine import Engine

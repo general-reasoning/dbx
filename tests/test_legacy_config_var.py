@@ -208,9 +208,6 @@ def test_validate_vars_is_not_part_of_identity(url):
     assert checked.key == unchecked.key
 
 
-
-
-
 def test_TREE_SKIP_VALIDATION_replaces_it(url):
     class Skipping(ParentBlock):
         TREE_SKIP_VALIDATION = ('child',)

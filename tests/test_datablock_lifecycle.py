@@ -14,9 +14,28 @@ Also tests:
 """
 import os
 import pytest
+import fsspec
+from fsspec.implementations.memory import MemoryFileSystem
 from dataclasses import dataclass
 
 from dbx.datablocks import Datablock
+
+
+class _EmptyFirstFileSystem_(MemoryFileSystem):
+    """An in-memory filesystem whose download opens the local file before it reads the remote one, as paramiko's
+    `SFTPClient.get` does: a remote file that is not there leaves an empty local one, then raises."""
+    protocol = ('emptyfirst',)
+
+    @classmethod
+    def _strip_protocol(cls, path):
+        return MemoryFileSystem._strip_protocol(path.removeprefix('emptyfirst://'))
+
+    def get_file(self, rpath, lpath, **kwargs):
+        with open(lpath, 'wb') as f:
+            f.write(self.cat_file(rpath))
+
+
+fsspec.register_implementation('emptyfirst', _EmptyFirstFileSystem_, clobber=True)
 
 
 # ---------------------------------------------------------------------------
@@ -59,8 +78,6 @@ class MultiTopicBlock(Datablock):
             path = self.path(topic, ensure_dirpath=True)
             with open(path, 'w') as f:
                 f.write(f"{topic}:{self.var.n}")
-
-
 
 
 class DirTopicBlock(Datablock):
@@ -128,7 +145,6 @@ class MixedTopicBlock(Datablock):
         return all(self.validtopic(t) for t in self.TOPICS)
 
 
-
 class CountingBlock(Datablock):
     """Tracks how many times __build__ is called (to verify skip-if-valid)."""
     TOPICS = {'counter': 'counter.txt'}
@@ -181,8 +197,6 @@ class TestInitialState:
     def test_multi_topic_starts_invalid(self, tmp_path):
         block = _make_block(MultiTopicBlock, tmp_path)
         assert block.valid() is False
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -471,6 +485,57 @@ class TestUNSAFECopyFrom:
         assert dst.valid() is True
         # The extra file should NOT have been copied
         assert not os.path.exists(os.path.join(dst.dirpath('output'), "extra.txt"))
+
+    # -- a partial build: a topic missing at the source --------------------------------------
+
+    @staticmethod
+    def _copy_events_(block):
+        j = block.buildjournal()
+        rows = j[j['event'].str.startswith('UNSAFE_copy_from')].sort_values('datetime')
+        return list(zip(rows['event'], rows['note']))
+
+    def test_a_partial_copy_is_journaled_partial_naming_what_it_skipped(self, tmp_path):
+        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src.build()
+        os.remove(src.path('beta'))                                  # stopped before its last topic
+        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True, validate=False)
+        assert os.path.isfile(dst.path('alpha')) and not dst.valid()
+        events = self._copy_events_(dst)
+        assert [e for e, _ in events] == ['UNSAFE_copy_from:BEGIN', 'UNSAFE_copy_from:PARTIAL']
+        assert events[-1][1] == f"{src.anchorkeypath}; skipped, not at the source: beta"
+
+    def test_a_topic_missing_at_a_remote_source_leaves_no_empty_file(self, tmp_path):
+        """A file topic absent at the source is skipped with nothing written in its place, even from a filesystem whose
+        download opens the local file before it reads the remote one, as SFTP's (paramiko's `get`) does: an empty file
+        left there would make the topic, and the partial copy, read as valid."""
+        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src.build()
+        os.remove(src.path('beta'))                                  # stopped before its last topic
+        remote = fsspec.filesystem('emptyfirst')
+        remote.put(src.anchorkeypath, f"/{tmp_path.name}/src", recursive=True)
+        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        dst.UNSAFE_copy_from(f"emptyfirst:///{tmp_path.name}/src", OVERRIDE=True, validate=False)
+        assert os.path.isfile(dst.path('alpha'))
+        assert not os.path.exists(dst.path('beta')) and not dst.valid()
+        assert [e for e, _ in self._copy_events_(dst)] == ['UNSAFE_copy_from:BEGIN', 'UNSAFE_copy_from:PARTIAL']
+
+    def test_a_partial_copy_fails_when_validated(self, tmp_path):
+        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src.build()
+        os.remove(src.path('beta'))
+        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        with pytest.raises(FileNotFoundError):
+            dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
+        assert [e for e, _ in self._copy_events_(dst)] == ['UNSAFE_copy_from:BEGIN', 'UNSAFE_copy_from:ERROR']
+
+    def test_a_whole_copy_unvalidated_is_still_journaled_end(self, tmp_path):
+        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src.build()
+        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True, validate=False)
+        assert dst.valid()
+        assert self._copy_events_(dst)[-1] == ('UNSAFE_copy_from:END', src.anchorkeypath)
 
     # -- always_copy_whole_dirpath=True: copies entire directories --------------------------
 

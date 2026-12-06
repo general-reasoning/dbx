@@ -80,11 +80,16 @@ from . import anyscale
 from . import clusters as _clusters_
 from .clusters import Run, Runner
 from . import databits
+from . import db
 from .databits import _env_
 from .databits import dbx_repos, dbx_revisions
 
 
 __all__ = ['KubeCluster', 'KubeRun', 'KubeRunner', 'cluster', 'clusters', 'jobs', 'queues']
+
+# A cluster's `storage_options` may name an ssh ProxyCommand (`proxy_command`), which each SFTP connection runs for
+# a socket of its own (`dbx.sftp`); registered by name, so paramiko is imported only when an SFTP URL is opened.
+fsspec.register_implementation('sftp', 'dbx.sftp.ProxySFTPFileSystem', clobber=True)
 
 
 @dataclasses.dataclass
@@ -95,9 +100,16 @@ class KubeCluster(_clusters_.Cluster):
     mounted read-only. *storage* maps a path prefix here to the URL of the same files on the
     cluster's own filesystem -- empty when the cluster mounts what this process sees -- and
     *storage_options* are what fsspec needs to reach those URLs: a dict, or `'module:function'`
-    returning one, for options that are not data (an SSH socket, an auth strategy) and so cannot be
-    journaled as the cluster's record. *options* are `job` options always given on this cluster
+    returning one, for options that are not data (an auth strategy) and so cannot be journaled as the
+    cluster's record. An SFTP proxy goes as `proxy_command`, a string, which each connection runs for
+    its own socket (`dbx.sftp`); a `sock` would be one stream, good for one connection only. *options* are `job` options always given on this cluster
     (`anyscale`, `venv`, `ray`, ...).
+
+    *mount_sources* maps a path in the Job to the network filesystem its pods see mounted there, as
+    their `/proc/mounts` says (`server:/export`): what a pod there keys its datablock locks by
+    (`dbx.db`), and so what a process here locks the cluster's copy of a path by (`lock_key`) --
+    a ship onto its storage, say. Needed only where the cluster's storage is not this process's
+    (*storage*).
 
     What runs here: `submit` (a shell command, as a Job; a pipeline's call is `Pipeline.runner`),
     `job` (its manifest), `sync` (a tree onto the cluster's storage); what is here: `jobs`, `queues`.
@@ -115,6 +127,7 @@ class KubeCluster(_clusters_.Cluster):
     image: str | None = None
     storage: dict = dataclasses.field(default_factory=dict)
     storage_options: 'dict | str' = dataclasses.field(default_factory=dict)
+    mount_sources: dict = dataclasses.field(default_factory=dict)
     user: str | None = None                     # prefixes Job names; $USER by default
     options: dict = dataclasses.field(default_factory=dict)
     # 1. Protocol ---------------------------------------------------------------------------- #
@@ -261,6 +274,31 @@ class KubeCluster(_clusters_.Cluster):
             if not rel.startswith('..'):
                 return f"{remote.rstrip('/')}/{rel}" if rel != '.' else remote
         raise ValueError(f"{path} is under none of cluster {self.name!r}'s storage: {sorted(self.storage)}")
+
+    def path(self, url: str) -> str:
+        """The path a pod sees *url* at, the inverse of `url`: *url* under `storage` mapped back; a path is itself."""
+        if '://' not in url:
+            return url
+        for local, remote in self.storage.items():
+            remote = remote.rstrip('/')
+            if url == remote or url.startswith(f"{remote}/"):
+                return f"{local.rstrip('/')}{url[len(remote):]}"
+        raise ValueError(f"{url} is under none of cluster {self.name!r}'s storage: {sorted(self.storage.values())}")
+
+    def lock_key(self, path: str) -> str:
+        """The key a pod here locks *path* by (`dbx.db.storage_key`): *path* as a pod sees it, or its `url`.
+
+        By `mount_sources` where one is under it. Otherwise, on a cluster that mounts what this process
+        sees (no `storage`), the key this process computes. Otherwise there is no telling, and it raises.
+        """
+        path = self.path(path)
+        with contextlib.suppress(ValueError):
+            return db.storage_key(path, mounts=self.mount_sources)
+        if not self.storage:
+            return db.storage_key(path)
+        raise ValueError(f"cluster {self.name!r}: {path} is under none of its mount_sources "
+                         f"{sorted(self.mount_sources)}, and its storage is not this process's: add the "
+                         f"network filesystem its pods see mounted there, as their /proc/mounts says")
 
     def fsspec_options(self) -> dict:
         """The fsspec storage options for the cluster's `url`s: `storage_options`, called first when a `'module:function'`."""
@@ -409,7 +447,10 @@ def clusters() -> dict:
 # Watching: jobs and queues, over clusters
 # --------------------------------------------------------------------------------------------- #
 
-def jobs(clusters_: list | None = None, *, user: str | None = None, mine_only: bool = False,
+def jobs(clusters_: list | None = None,
+         *,
+         user: str | None = None,
+         mine_only: bool = False,
          status: str = 'running') -> pd.DataFrame:
     """`KubeCluster.jobs` of each of *clusters_* (Clusters, or their names; default every `dbx.clusters` one), as one table, newest first.
 
@@ -436,7 +477,10 @@ def jobs_main(argv: list | None = None) -> None:
         print(df.to_string(index=False))
 
 
-def queues(clusters_: list | None = None, *, resource: str = 'nvidia.com/gpu', queues: str | None = None,
+def queues(clusters_: list | None = None,
+           *,
+           resource: str = 'nvidia.com/gpu',
+           queues: str | None = None,
            all: bool = False) -> pd.DataFrame:
     """`KubeCluster.queues` of each of *clusters_* (Clusters, or their names; default every `dbx.clusters` one), as one table.
 
@@ -493,12 +537,31 @@ _BYTES_ = {'k': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12, 'P': 1e15, 'Ki': 2 ** 10, 'M
            'Ti': 2 ** 40, 'Pi': 2 ** 50}
 
 
-def _manifest_(command: str, c: KubeCluster, *, name: str = 'dbx', n_gpus: int = 0, n_cpus: int | None = None,
-               mem_gib: int | None = None, disk_gib: int = 100, image: str | None = None, venv: str | None = None,
-               cwd: str | None = None, revision=None, pin_source=None, env: dict | None = None, setup: list | None = None,
-               anyscale: bool = False, ray: bool = False, ray_bin: str = 'ray', run_as: tuple | None = None,
-               priority: str | None = None, deadline_hours: float = 24, ttl_days: float = 7,
-               workdirs: dict | None = None, pack: bool = False, packs: list | None = None) -> dict:
+def _manifest_(command: str,
+               c: KubeCluster,
+               *,
+               name: str = 'dbx',
+               n_gpus: int = 0,
+               n_cpus: int | None = None,
+               mem_gib: int | None = None,
+               disk_gib: int = 100,
+               image: str | None = None,
+               venv: str | None = None,
+               cwd: str | None = None,
+               revision=None,
+               pin_source=None,
+               env: dict | None = None,
+               setup: list | None = None,
+               anyscale: bool = False,
+               ray: bool = False,
+               ray_bin: str = 'ray',
+               run_as: tuple | None = None,
+               priority: str | None = None,
+               deadline_hours: float = 24,
+               ttl_days: float = 7,
+               workdirs: dict | None = None,
+               pack: bool = False,
+               packs: list | None = None) -> dict:
     """`job`'s manifest, from all its options.
 
     *n_cpus* and *mem_gib* default to the cluster's per-GPU share times *n_gpus*; lower them when the

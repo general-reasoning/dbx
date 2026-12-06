@@ -820,7 +820,6 @@ def test_typing_reaches_a_session_that_replaced_another_its_title_then_its_box(a
     assert not typing.on, "nothing typed into: off"
 
 
-
 def test_a_title_is_selected_by_drag_shift_and_double_click_and_the_selection_replaced(app, monkeypatch):
     from hyp import app as app_mod
 
@@ -1414,7 +1413,6 @@ def test_reopened_what_was_said_elsewhere_since_its_save_comes_in_without_a_hand
     assert "From a terminal, later" in open(url).read()
 
 
-
 def test_a_conversation_begun_under_the_default_login_is_carried_over_to_hyps_own(tmp_path, monkeypatch):
     default, own = tmp_path / "default", tmp_path / "own"
     (default / "projects" / "here").mkdir(parents=True)
@@ -1426,7 +1424,6 @@ def test_a_conversation_begun_under_the_default_login_is_carried_over_to_hyps_ow
     assert "CLAUDE_CONFIG_DIR=" + str(own) in claude.login_hint()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(default))
     assert not claude.carry_over("abc") and claude.login_hint() == "run `claude auth login` in a terminal"
-
 
 
 def test_an_api_billing_login_is_said_to_need_a_claude_ai_one(cli, tree, monkeypatch):
@@ -1450,7 +1447,6 @@ def test_a_handoff_that_never_connects_is_given_up_saying_what_the_screen_said(c
     assert "did not connect in 1 s" in h.problem and "saying nothing of Remote Control" in h.problem and not h.alive()
 
 
-
 def test_claude_login_logs_in_hyps_own_claude_code_with_a_claude_ai_account(cli, tmp_path, monkeypatch, capsys):
     from hyp import app as app_mod
 
@@ -1470,7 +1466,6 @@ def test_claude_login_logs_in_hyps_own_claude_code_with_a_claude_ai_account(cli,
     assert done.value.code == 2, "nothing to log in: no --docs, no --claude-config-dir"
 
 
-
 def test_remote_controls_consent_where_asked_is_accepted_as_what_was_asked_for(cli, tree, monkeypatch):
     monkeypatch.setenv("FAKE_CONSENT", "1")
     s = claude.Session(str(tree))
@@ -1480,8 +1475,6 @@ def test_remote_controls_consent_where_asked_is_accepted_as_what_was_asked_for(c
     assert _until_(lambda: h.url is not None), h.problem
     assert {"consent": True} in cli.runs() and h.problem is None
     h.stop()
-
-
 
 
 def test_a_conversation_handed_off_before_goes_as_a_fresh_copy_so_the_phone_has_all_of_it(app, saved, tmp_path):
@@ -1518,7 +1511,6 @@ def test_a_conversation_never_handed_off_goes_as_it_is(tmp_path, monkeypatch):
     assert claude.fresh_copy("abc") is None and (tmp_path / "projects" / "here" / "abc.jsonl").exists()
 
 
-
 def test_a_handoffs_qr_code_is_drawn_as_its_url_comes_not_at_the_next_event(app):
     app.open_claude()
     window = app.center
@@ -1530,7 +1522,6 @@ def test_a_handoffs_qr_code_is_drawn_as_its_url_comes_not_at_the_next_event(app)
     assert window.animating(), "come, and not yet shown: drawn again, with no event to ask for it"
     app.draw(0)
     assert not window.animating(), "shown: nothing more to draw"
-
 
 
 def test_a_conversation_run_under_another_organization_goes_as_a_copy_under_this_one(cli, tmp_path, monkeypatch):
@@ -1547,7 +1538,6 @@ def test_a_conversation_run_under_another_organization_goes_as_a_copy_under_this
     assert [r["uuid"] for r in out] == ["u1", "a1", "r1"], "every record kept: none of them the claude.ai session's"
     assert out[1]["attachment"]["organizationUuid"] == "org-now" and all(r["sessionId"] == copy for r in out)
     assert claude.fresh_copy(copy) is None, "under this organization already, never handed off: as it is"
-
 
 
 def _chain_(rows):
@@ -1588,7 +1578,6 @@ def test_a_conversation_already_broken_is_mended_in_its_copy(cli, tmp_path, monk
     assert copy is not None, "broken: copied, to mend it"
     out = [json.loads(line) for line in (home / f"{copy}.jsonl").read_text().splitlines()]
     assert _chain_(out) == ["u1", "a1", "u2", "a2"]
-
 
 
 def test_every_session_goes_on_remote_as_hyp_starts_but_one_open_here(app, saved, tmp_path, monkeypatch):

@@ -1,10 +1,26 @@
 """dbx.db -- datablock locks, held in a Postgres database that `DBX_DB` names.
 
-A datablock's `build()` takes an exclusive lock on it, and its `read()`, `ls()` and `paths()` a shared
-one, released when the call returns. Two processes building the same datablock -- two Jobs whose
-trees share a subtree -- take turns: the second waits for the first, then finds the datablock valid
-and skips it, rather than building into the same directory at the same time. With `DBX_DB` unset,
-every lock is a no-op.
+What is locked, and when:
+
+- A datablock's `build()`, when it builds, takes an exclusive lock on the datablock, and a shared
+  lock on each of its inputs -- every Datablock in its VAR, in theirs, and so on -- for the whole
+  build. The inputs are taken first, in the order of their keys, and released last. A subtree that
+  `TREE_SKIP_BUILDING` or `TREE_SKIP_VALIDATION` exempts is not an input: a warm-start source is
+  read once as a build starts, and may itself be training under its own lock for days.
+- Its `read()`, `ls()` and `paths()` take a shared lock, released when the call returns.
+- A writer outside a build -- `UNSAFE_clear`, `UNSAFE_copy_from`, `UNSAFE_redirect`,
+  `UNSAFE_clear_redirection`, `UNSAFE_consolidate_redirection`, a still's `UNSAFE_done` -- takes an
+  exclusive lock on the datablock it writes, and a copy a shared one on its source.
+  `UNSAFE_ship` takes a shared lock on the datablock and an exclusive one on each place it ships
+  to. These fail fast by default: when another process holds the datablock, they raise `LockHeld`,
+  naming the holder, rather than wait, perhaps for hours, behind a training. `wait=True` waits.
+
+So two processes building the same datablock -- two Jobs whose trees share a subtree -- take
+turns: the second waits for the first, then finds the datablock valid and skips it, rather than
+building into the same directory at the same time. And nothing clears, copies over or ships over
+a datablock while a build reads it. Every lock is reentrant within a thread, in either mode: a
+writer that a build calls is granted the lock the build holds. With `DBX_DB` unset, every lock is
+a no-op, and nothing is walked or keyed.
 
     dbx.db init ~/.dbx-db --host dbx-db.kueue-team-x.svc.cluster.local   # once: DBX_DB, a new password
     source ~/.dbx-db                                  # in every shell that locks, and before up
@@ -19,10 +35,16 @@ process dies and the server notices its connection is gone (TCP keepalives, a mi
 table, `dbx_locks`, says which datablock each one is, and who holds or waits for it; `locks`
 reads it against the server's own lock table, so a row whose holder is gone is never shown.
 
-A lock is keyed by the storage the datablock is on and its path there: the source of the network
-filesystem mounted at that path (`/proc/mounts`), or the host, for a local one, or the URL, for
-an object store. Two clusters mounting different shares at the same path do not contend; a
-workspace and the Jobs that mount its share do.
+A lock is keyed by the storage the datablock is on and its path there (`storage_key`): the source
+of the network filesystem mounted at that path (`/proc/mounts`), or the host, for a local one, or
+the URL, for an object store. Two clusters mounting different shares at the same path do not
+contend; a workspace and the Jobs that mount its share do. A process that writes another
+cluster's storage through a URL -- a ship from the workspace onto Lambda's share, over SFTP --
+would key it by that URL, which no pod there computes. So it keys it as the cluster's pods do:
+`KubeCluster.lock_key` maps the path a pod sees to the network filesystem the pods see mounted
+there, which the cluster declares in `KubeCluster.mount_sources`, and `UNSAFE_ship(cluster=...)`
+and `UNSAFE_copy_from(cluster=...)` lock by it. Locks taken on two clusters contend only when
+both reach the same server.
 
 The server is local to the machine that runs `up`: its data directory is on local disk (`/tmp`),
 so a reboot of that machine clears every lock, and `up` starts a fresh server. `up` takes the
@@ -30,10 +52,10 @@ role, password, port and database from `DBX_DB`; `--expose` makes the URL's host
 each cluster -- through the pod network where this machine is a pod of that cluster (`pod`), or
 through the cluster's Tailscale egress proxy (`tailnet`).
 
-A process that holds an exclusive lock on a datablock and waits on another process that reads it
--- a Ray worker reading the datablock its driver is building -- waits forever: neither the server
-nor dbx can see that wait. The work a build hands to workers reads and writes plain paths, as
-dbx's skills ask, and takes no lock.
+A process that holds a lock on a datablock and waits on another process that takes a conflicting
+one -- a Ray worker reading the datablock its driver is building, or building one its driver
+reads -- waits forever: neither the server nor dbx can see that wait. The work a build hands to
+workers reads and writes plain paths, as dbx's skills ask, and takes no lock.
 """
 import argparse
 import atexit
@@ -55,7 +77,8 @@ from .journals import SESSION_ENV, log_section
 from .databits import _env_
 
 
-__all__ = ['lock', 'locks', 'unlock', 'init', 'up', 'down', 'status', 'main']
+__all__ = ['LockHeld', 'lock', 'lock_many', 'enabled', 'storage_key', 'locks', 'unlock', 'init', 'up', 'down', 'status',
+           'main']
 
 # What a datablock can be locked as.
 MODES = ('shared', 'exclusive')
@@ -67,21 +90,34 @@ TABLE = 'dbx_locks'
 # Locks
 # --------------------------------------------------------------------------------------------- #
 
+class LockHeld(RuntimeError):
+    """A lock not taken because another process holds a conflicting one, and its taker would not wait."""
+
+
 @contextlib.contextmanager
-def lock(path: str, mode: str = 'shared', *, log=None):
+def lock(path: str,
+         mode: str = 'shared',
+         *,
+         key: str | None = None,
+         wait: bool = True,
+         log=None):
     """Hold a *mode* lock on the datablock at *path* for the body; a no-op when `DBX_DB` is unset.
 
-    Waits while another process holds a conflicting one, saying who at VERBOSE first. The time it
-    is held is a `log_section` of *log*, `LOCK <mode>: <path>`, at VERBOSE. Reentrant within a
-    thread: a lock this thread holds is granted again, in either mode.
+    *key* is what the lock is taken under: `storage_key(path)` by default, the key every process on
+    the same storage computes. Give it to lock a path as another machine sees it -- a cluster's pod
+    (`KubeCluster.lock_key`). While another process holds a conflicting lock, *wait* waits, saying
+    who at VERBOSE first; *wait* False raises `LockHeld`, naming who. The time it is held is a
+    `log_section` of *log*, `LOCK <mode>: <path>`, at VERBOSE. Reentrant within a thread: a lock
+    this thread holds is granted again, in either mode, even when *wait* is False.
     """
     if mode not in MODES:
         raise ValueError(f"lock(mode={mode!r}): mode is one of {MODES}")
-    if not _env_.DBX_DB:
+    if not enabled():
         yield
         return
     conn = _connection_()
-    key = _storage_key_(path)
+    given = key is not None
+    key = key if given else storage_key(path)
     lock_id = _lock_id_(key)
     suffix = '_shared' if mode == 'shared' else ''
     # One round trip to take an uncontended lock, and one to release it: a cluster may be far away.
@@ -93,15 +129,21 @@ def lock(path: str, mode: str = 'shared', *, log=None):
          _env_.DBX_CLUSTER, _env_.DBX_RUN, _env_.DBX_SESSION, lock_id)).fetchone()
     try:
         if state == 'waiting':
+            holders = _holders_text_(conn, lock_id)
+            if not wait:
+                where = f"{path} (as {key})" if given else path
+                raise LockHeld(f"LOCK {mode}: {where}: {holders}. Not waiting: retry once it is released, "
+                               f"or pass wait=True to wait for it. Who holds what: dbx.db locks")
             if log is not None:
-                log.verbose(f"LOCK {mode}: {path}: waiting -- {_holders_text_(conn, lock_id)}")
+                log.verbose(f"LOCK {mode}: {path}: waiting -- {holders}")
             conn.execute(f"SELECT pg_advisory_lock{suffix}(%s)", (lock_id,))
             state = 'held'
             conn.execute(f"UPDATE {TABLE} SET state = 'held', since = now() WHERE id = %s", (row,))
             # What the holder wrote, another host may not see yet: an NFS client trusts its cached
             # lookups -- "not there" included -- for up to a minute. Reading the directories
             # refreshes them (READDIRPLUS), so a build waited for is found valid, not built again.
-            if '://' not in path:
+            # Not a path locked under another machine's key: here it is other storage, or nothing.
+            if '://' not in path and not given:
                 with contextlib.suppress(OSError):
                     for _ in os.walk(path):
                         pass
@@ -116,6 +158,74 @@ def lock(path: str, mode: str = 'shared', *, log=None):
                                  f"SELECT pg_advisory_unlock{suffix}(%s)", (row, lock_id))
                 else:
                     conn.execute(f"DELETE FROM {TABLE} WHERE id = %s", (row,))
+
+
+@contextlib.contextmanager
+def lock_many(locks: list,
+              *,
+              wait: bool = True,
+              log=None):
+    """Hold every lock of *locks* for the body: each `(path, mode)` or `(path, mode, key)`, as `lock` takes it.
+
+    They are taken in the order of their keys and released in the reverse order, so two processes
+    taking overlapping sets never each hold what the other waits for. A key named twice is locked
+    once, exclusive if either asks for that. *wait* and *log* are `lock`'s. A no-op when `DBX_DB`
+    is unset.
+    """
+    if not enabled():
+        yield
+        return
+    by_key = {}
+    for path, mode, *given in locks:
+        given = given[0] if given else None
+        key = given if given is not None else storage_key(path)
+        if key in by_key and by_key[key][1] == 'exclusive':
+            mode = 'exclusive'
+        by_key[key] = (path, mode, given)
+    with contextlib.ExitStack() as stack:
+        for key in sorted(by_key):
+            path, mode, given = by_key[key]
+            stack.enter_context(lock(path, mode, key=given, wait=wait, log=log))
+        yield
+
+
+def enabled() -> bool:
+    """Whether locks are taken: `DBX_DB` is set. Without it, every lock is a no-op."""
+    return bool(_env_.DBX_DB)
+
+
+def storage_key(path: str, *, mounts: dict | None = None) -> str:
+    """What names *path*'s storage everywhere: the key a lock on it is taken under.
+
+    The network filesystem's source and the path on it, `host:path` for a local filesystem, or the
+    URL itself for an object store. The filesystems are this machine's, from `/proc/mounts`, and
+    *path* is resolved here first. *mounts*, `{mountpoint: source}`, are another machine's network
+    filesystems instead -- a cluster's pods' (`KubeCluster.mount_sources`): *path* is then as that
+    machine sees it, taken as it is, since no symlink here says where one there leads, and must be
+    under one of them.
+    """
+    if '://' in path and not path.startswith('file://'):
+        return path
+    path = path.removeprefix('file://')
+    if mounts is not None:
+        path = os.path.normpath(path)
+        mountpoint = _mountpoint_(path, mounts)
+        if mountpoint is None:
+            raise ValueError(f"storage_key: {path} is under none of the mounts {sorted(mounts)}")
+        return f"{mounts[mountpoint].rstrip('/')}{path[len(mountpoint.rstrip('/')):]}"
+    path = os.path.realpath(path)
+    best = ('', '', '')
+    with contextlib.suppress(OSError), open('/proc/mounts') as f:
+        for line in f:
+            source, mountpoint, fstype = line.split()[:3]
+            mountpoint = mountpoint.replace('\\040', ' ')
+            inside = path == mountpoint or path.startswith(mountpoint.rstrip('/') + '/')
+            if inside and len(mountpoint) > len(best[1]):
+                best = (source, mountpoint, fstype)
+    source, mountpoint, fstype = best
+    if fstype in _NETWORK_FSTYPES_ or fstype.startswith('fuse'):
+        return f"{source}{path[len(mountpoint.rstrip('/')):]}"
+    return f"{socket.gethostname()}:{path}"
 
 
 def locks(url: str | None = None) -> pd.DataFrame:
@@ -159,7 +269,12 @@ def unlock(*targets: str, all: bool = False, url: str | None = None) -> pd.DataF
 # The server
 # --------------------------------------------------------------------------------------------- #
 
-def init(file: str, *, host: str, port: int = 5432, user: str = 'dbx', database: str = 'dbx',
+def init(file: str,
+         *,
+         host: str,
+         port: int = 5432,
+         user: str = 'dbx',
+         database: str = 'dbx',
          force: bool = False) -> str:
     """Write *file*: `export DBX_DB=postgresql://<user>:<password>@<host>:<port>/<database>`, a new password, mode 600.
 
@@ -384,27 +499,10 @@ def _holders_text_(conn, lock_id: int) -> str:
                                   for mode, host, pid, run in rows)
 
 
-def _storage_key_(path: str) -> str:
-    """What names *path*'s storage everywhere.
-
-    The network filesystem's source and the path on it, `host:path` for a local filesystem, or the
-    URL itself for an object store.
-    """
-    if '://' in path and not path.startswith('file://'):
-        return path
-    path = os.path.realpath(path.removeprefix('file://'))
-    best = ('', '', '')
-    with contextlib.suppress(OSError), open('/proc/mounts') as f:
-        for line in f:
-            source, mountpoint, fstype = line.split()[:3]
-            mountpoint = mountpoint.replace('\\040', ' ')
-            inside = path == mountpoint or path.startswith(mountpoint.rstrip('/') + '/')
-            if inside and len(mountpoint) > len(best[1]):
-                best = (source, mountpoint, fstype)
-    source, mountpoint, fstype = best
-    if fstype in _NETWORK_FSTYPES_ or fstype.startswith('fuse'):
-        return f"{source}{path[len(mountpoint.rstrip('/')):]}"
-    return f"{socket.gethostname()}:{path}"
+def _mountpoint_(path: str, mounts) -> str | None:
+    """The longest of *mounts* that *path* is at or under, or None."""
+    inside = [m for m in mounts if path == m.rstrip('/') or path.startswith(m.rstrip('/') + '/')]
+    return max(inside, key=len, default=None)
 
 
 def _lock_id_(key: str) -> int:

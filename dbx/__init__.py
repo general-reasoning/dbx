@@ -53,7 +53,8 @@ Modules NOT imported here
 -------------------------
 `import dbx` must work without torch, so two modules are imported by name
 instead -- `from dbx.datastreams import ...`, `from dbx.stills import
-...`:
+...` -- and with them `dbx.still_base`, which needs no torch but is the base of
+`dbx.stills` (STILL.md):
 
 datastreams
     Shard-backed dataset/loader plumbing: `ZipStreamingDataset`,
@@ -65,6 +66,11 @@ stills
     `LightningBuilder`, `ModelBuilder`, `DatasetBuilder`,
     `CheckpointBuilder`, `Weights`. Needs
     lightning.
+still_base
+    A training run's bookkeeping, whatever trains it: `BaseStill` (its
+    checkpoints, logs, completion, resume and remote sync), `BackendStill`
+    (the training run by a backend through `__train__`), `CheckpointBuilder`.
+    No torch.
 """
 
 __version__ = "0.0.1"

@@ -295,8 +295,14 @@ class _Database_(Datablock):
         """Deprecated alias for slice_schema."""
         return self.slice_schema(slice)
 
-    def data(self, *slice_columns, nested=True, concat: bool = False,
-             columns=None, sample_fraction: float | None = None, sample_seed: int = 0, **kwargs):
+    def data(self,
+             *slice_columns,
+             nested=True,
+             concat: bool = False,
+             columns=None,
+             sample_fraction: float | None = None,
+             sample_seed: int = 0,
+             **kwargs):
         """Every row of the named slices -- or, with *sample_fraction*, a sample of them -- keyed exactly as `dataset()` keys one row.
 
         The mirror of `dataset()`: same `*slice_columns` spec, same
@@ -378,19 +384,17 @@ class _Database_(Datablock):
         kwargs.setdefault('cache_limit', cache_limit)
         return open_datastream(self.path(*slice.split('/')), **kwargs)
 
-    def dataset(
-        self,
-        *slice_columns,
-        mode='map',
-        nested=True,
-        columns=None,
-        shared=None,
-        validate_shared=None,
-        skip_none=True,
-        zip_validator=None,
-        cache_limit=None,
-        **kwargs,
-    ):
+    def dataset(self,
+                *slice_columns,
+                mode='map',
+                nested=True,
+                columns=None,
+                shared=None,
+                validate_shared=None,
+                skip_none=True,
+                zip_validator=None,
+                cache_limit=None,
+                **kwargs):
         """The named slices (with optional per-slice column filtering), zipped into one `Dataset`.
 
         Parameters
@@ -525,14 +529,12 @@ class _Database_(Datablock):
             )
         return max(sizes)
 
-    def chunk_shuffle_sampler(
-        self,
-        slice: str,
-        *,
-        chunk_size: int | None = None,
-        seed: int = 0,
-        fixed_epoch: bool = False,
-    ) -> ChunkShuffleSampler:
+    def chunk_shuffle_sampler(self,
+                              slice: str,
+                              *,
+                              chunk_size: int | None = None,
+                              seed: int = 0,
+                              fixed_epoch: bool = False) -> ChunkShuffleSampler:
         """Return a `ChunkShuffleSampler` over the rows of the specified slice's datastream.
 
         Shuffles dataset rows by chunk-shuffling (permuting index chunks) and then
@@ -1024,8 +1026,14 @@ class Datatablet(_Database_):
     # 2. Declared API ------------------------------------------------------
 
     @contextlib.contextmanager
-    def slice_writers(self, slices=None, *, only=None, stage: bool = None, cache=None,
-                      flush_every: int = None, **writer_kwargs):
+    def slice_writers(self,
+                      slices=None,
+                      *,
+                      only=None,
+                      stage: bool = None,
+                      cache=None,
+                      flush_every: int = None,
+                      **writer_kwargs):
         """One `MDSWriter` per slice, as `{slice: writer}`.
 
         Parameters
@@ -1354,8 +1362,13 @@ class Datatable(_Database_, Datastack):
         entries = super()._type_entries_(specialization, with_block=with_block)
         return {('TAB' if k == 'BLOCK' else k): v for k, v in entries.items()}
 
-    def __init__(self, *args, cache=None, cache_limit=None, filter_built_tablets: bool = False,
-                 use_tablet_specializations: 'bool | str | None' = None, **kwargs):
+    def __init__(self,
+                 *args,
+                 cache=None,
+                 cache_limit=None,
+                 filter_built_tablets: bool = False,
+                 use_tablet_specializations: 'bool | str | None' = None,
+                 **kwargs):
         # A table's blocks are its tablets, so use_tablet_specializations IS
         # use_block_specializations -- either may be given, both if they agree.
         block = kwargs.get('use_block_specializations')
@@ -1573,39 +1586,52 @@ class Datatable(_Database_, Datastack):
     # The name `tablets_redirected` had first.
     redirected_tablets = tablets_redirected
 
-    def get_tablet_redirections(self, parallelization: str | None = None, n_workers: int | None = None,
-                             journal=None, redirected_only: bool = False, **kwargs) -> pd.Series:
+    def get_tablet_redirections(self,
+                                parallelization: str | None = None,
+                                n_workers: int | None = None,
+                                journal=None,
+                                redirected_only: bool = False,
+                                **kwargs) -> pd.Series:
         """Each tablet's `Redirection`, or None: `Datastack.get_block_redirections`, by tablet."""
         return self.get_block_redirections(parallelization=parallelization, n_workers=n_workers,
                                            journal=journal, redirected_only=redirected_only, **kwargs)
 
-    def find_tablet_specializations(self, parallelization: str | None = None, n_workers: int | None = None,
-                                 journal=None, found_only: bool = False, **kwargs) -> pd.Series:
+    def find_tablet_specializations(self,
+                                    parallelization: str | None = None,
+                                    n_workers: int | None = None,
+                                    journal=None,
+                                    found_only: bool = False,
+                                    **kwargs) -> pd.Series:
         """`Datastack.find_block_specializations`, by tablet."""
         return self.find_block_specializations(parallelization=parallelization, n_workers=n_workers,
                                                journal=journal, found_only=found_only, **kwargs)
 
-    def specialize_tablets(self, parallelization: str | None = None, n_workers: int | None = None,
-                        journal=None, **kwargs) -> pd.Series | None:
+    def specialize_tablets(self,
+                           parallelization: str | None = None,
+                           n_workers: int | None = None,
+                           journal=None,
+                           **kwargs) -> pd.Series | None:
         """`Datastack.specialize_blocks`, by tablet."""
         return self.specialize_blocks(parallelization=parallelization, n_workers=n_workers,
                                       journal=journal, **kwargs)
 
-    def UNSAFE_clear_tablet_redirections(self, *, OVERRIDE: bool = False, parallelization: str | None = None,
-                                      n_workers: int | None = None, **kwargs) -> pd.Series:
+    def UNSAFE_clear_tablet_redirections(self,
+                                         *,
+                                         OVERRIDE: bool = False,
+                                         parallelization: str | None = None,
+                                         n_workers: int | None = None,
+                                         **kwargs) -> pd.Series:
         """`Datastack.UNSAFE_clear_block_redirections`, by tablet."""
         return self.UNSAFE_clear_block_redirections(OVERRIDE=OVERRIDE, parallelization=parallelization,
                                                     n_workers=n_workers, **kwargs)
 
-    def validate_tablets(
-        self,
-        parallelization: str | None = None,
-        n_workers: int | None = None,
-        work_stealing: bool | None = None,
-        false_only: bool = False,
-        true_only: bool = False,
-        **kwargs,
-    ) -> pd.Series:
+    def validate_tablets(self,
+                         parallelization: str | None = None,
+                         n_workers: int | None = None,
+                         work_stealing: bool | None = None,
+                         false_only: bool = False,
+                         true_only: bool = False,
+                         **kwargs) -> pd.Series:
         """Return a pandas Series of booleans, one per tablet, indicating validation result (parallelized)."""
         return self.validate_blocks(
             parallelization=parallelization,
@@ -2062,9 +2088,17 @@ class Layered:
 
     # 2. Declared API ------------------------------------------------------
 
-    def dataset(self, *slices, upstream: list | None = None, mode='map',
-                nested=True, columns=None, shared=None, validate_shared=None,
-                skip_none=True, zip_validator=None, **kwargs):
+    def dataset(self,
+                *slices,
+                upstream: list | None = None,
+                mode='map',
+                nested=True,
+                columns=None,
+                shared=None,
+                validate_shared=None,
+                skip_none=True,
+                zip_validator=None,
+                **kwargs):
         """The requested slices -- this block's and the upstream block's -- zipped.
 
         Keyed exactly as `_Database_.dataset()`, so a row is
@@ -2102,8 +2136,12 @@ class Layered:
             structures=[owner._dict_columns_(s_name) for owner, s_name, _ in routed],
         )
 
-    def data(self, *slices, upstream: list | None = None, nested=True,
-             concat=True, **kwargs):
+    def data(self,
+             *slices,
+             upstream: list | None = None,
+             nested=True,
+             concat=True,
+             **kwargs):
         """The requested slices read whole, keyed as `dataset()` keys one row.
 
         A table reads its own slice through `Datatable._read_slice_`,

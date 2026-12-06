@@ -193,6 +193,27 @@ class TestIdentity:
         assert Weights.LEGACY_NORM is False
 
     @pytest.mark.pinned
+    def test_the_base_still_moved_no_hash(self, tmp_path):
+        """Splitting the run's bookkeeping out into `BaseStill` (2026-12-04) moved no `Still`'s hash.
+
+        Every trained still is addressed by these hashes; a change that moves
+        them strands every checkpoint written under the old ones. The values
+        were computed before the split, from the same specs.
+        """
+        assert make_still(tmp_path).hash == '01d776b16bed25a97b422e909006371fade02c4a2cfd4da92d6b6299791e5dd4'
+        assert make_still(tmp_path, learning_rate=0.3, width=4).hash == \
+            '7d11be4fd81129a4d4d13a5dc1ba647b5ef7fff881c0e718ce7f651a4371c198'
+        assert make_still(tmp_path, from_scratch=True).hash == \
+            '1bfb63ba69389dd5aa68225a1818264bf8ae9ab01fbc06b053a5a12a44ed48f9'
+        warm = CheckpointPath(datalake=str(tmp_path), spec=dict(ckpt_path='/x/step=0000010.ckpt'))
+        assert make_still(tmp_path, ckpt_builder=warm).hash == \
+            '84720d122451da8889fa5ca18c3ec22f4039447544d1e6b93a98a50c4aa4cb26'
+        assert Weights(datalake=str(tmp_path), spec=dict(ckpt='/x/w.pt')).hash == \
+            '506248ce50f5bc8b9c2174fbdc49ebd85da281830a3a28f94f0cfa358b33dae3'
+        assert CheckpointPath(datalake=str(tmp_path), spec=dict(ckpt_path='/x/a.ckpt')).hash == \
+            'e125f5839909930e7b66431b24f1b0e1519bda49e6191be33c194cfe12882f7e'
+
+    @pytest.mark.pinned
     def test_datalightning_declares_no_topics(self):
         """`TOPICS = []` and no TOPICS render differently into the identity.
 
@@ -559,7 +580,9 @@ class TestLoadWeightsOnly:
         with pytest.raises(ValueError, match='nothing loaded'):
             still._load_weights_only_(still.lightning_module, path, why='test')
 
-    def test_the_checkpoint_does_not_choose_the_device(self, still, tmp_path,
+    def test_the_checkpoint_does_not_choose_the_device(self,
+                                                       still,
+                                                       tmp_path,
                                                        monkeypatch):
         """Staged on the host, whatever device saved it.
 

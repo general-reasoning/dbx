@@ -1002,6 +1002,13 @@ class TestSessionIndex:
         row = dbx.execjournal(iloc=0)
         assert ids(BuildJournal.session_entries(row['session'], datalake=str(tmp_path))) == written_order(b)
 
+    def test_dbx_reads_a_session_through_the_build_journal(self, tmp_path):
+        dbx.exec("b = Built(datalake=root, spec={'x': 1}); b.build(); b", Built=Built, root=str(tmp_path))
+        session = dbx.execjournal(iloc=0)['session']
+        assert dbx.session_entries(session, datalake=str(tmp_path)) == BuildJournal.session_entries(
+            session, datalake=str(tmp_path))
+        assert dbx.session_entries(session, datalake=str(tmp_path))
+
     def test_a_session_outside_a_command_is_indexed_under_its_blocks_datalake(self, tmp_path):
         """Built without `dbx.exec`, a block is found by its session as one built with it is: the process's default, or a `with`'s."""
         default = block(tmp_path)

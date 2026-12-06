@@ -910,7 +910,9 @@ class PartitionDatamapTable(Datatable):
         """The tag a mapped tablet of tablet *idx* was filed under until 2026-10-17, in its partition's words."""
         return self.var.partition.tag_of(self.var.part, idx)
 
-    def pullback(self, datatable: Datatable | None = None, collator: Datacollator | None = None,
+    def pullback(self,
+                 datatable: Datatable | None = None,
+                 collator: Datacollator | None = None,
                  **kwargs) -> MappedDatatable:
         """*datatable* -- this map's own table, by default -- pulled back along this map: a `MappedDatatable`.
 
@@ -1504,7 +1506,9 @@ class MappedFeaturetable(Layered, MappedDatatable):
         upstream: Datatable = None
 
 
-def _mapped_table_(datamap: PartitionDatamapTable, collator: Datacollator | None = None, datatable: Datatable | None = None,
+def _mapped_table_(datamap: PartitionDatamapTable,
+                   collator: Datacollator | None = None,
+                   datatable: Datatable | None = None,
                    **kwargs) -> MappedDatatable:
     """*datatable* -- *datamap*'s own, for None -- pulled back along it, layer by layer, from the bottom up.
 

@@ -544,7 +544,8 @@ class TestASpecializedTable:
         assert table.valid_topic('report')
         assert table.read('report') == "report over 2 tablets\n"
 
-    def test_the_split_does_not_ensure_a_redirected_directory(self, tmp_path,
+    def test_the_split_does_not_ensure_a_redirected_directory(self,
+                                                              tmp_path,
                                                               built_table):
         """The second failure, which was loud but total.
 
@@ -604,7 +605,8 @@ class TestOwedTopics:
         block.build()
         assert block.owedtopics() == []
 
-    def test_a_specialized_block_owes_what_it_did_not_redirect(self, tmp_path,
+    def test_a_specialized_block_owes_what_it_did_not_redirect(self,
+                                                               tmp_path,
                                                                built):
         block = adopted(v2(tmp_path))
         assert block.redirected_topics() == ['spectra']
@@ -645,7 +647,8 @@ class TestASpecializationAcrossAVersionBump:
         assert 'version=2' in block.typestr()
         assert 'version=None' in block.typestr(specialization=self.SP)
 
-    def test_it_resolves_and_builds_only_what_it_did_not_cover(self, tmp_path,
+    def test_it_resolves_and_builds_only_what_it_did_not_cover(self,
+                                                               tmp_path,
                                                                built):
         block = adopted(v3(tmp_path))
         assert block.specialization == self.SP
@@ -757,8 +760,9 @@ class TestOneJournalReadForAWholeTable:
         assert tablets[-1].redirected_topics() == ['rows']
         assert tablets[-1].ownedtopics() == ['extra']
 
-    def test_a_table_whose_tablets_declare_none_reads_no_journal(self, tmp_path,
-                                                              monkeypatch):
+    def test_a_table_whose_tablets_declare_none_reads_no_journal(self,
+                                                                 tmp_path,
+                                                                 monkeypatch):
         """The gate: a journal nobody has a use for must not be read."""
         assert not RowTablet.SPECIALIZATIONS
         seen = self._counting(monkeypatch)
@@ -787,7 +791,8 @@ class TestOneJournalReadForAWholeTable:
         pickle.loads(pickle.dumps(tablet))
         assert seen == []
 
-    def test_a_handed_journal_resolves_the_same_specialization(self, tmp_path,
+    def test_a_handed_journal_resolves_the_same_specialization(self,
+                                                               tmp_path,
                                                                monkeypatch):
         """The shortcut has to reach the same answer as the long way round."""
         v1table(tmp_path, spec={'n': 2}).build()          # narrow, first
@@ -807,8 +812,9 @@ class TestOneJournalReadForAWholeTable:
         assert handed.redirected_topics() == alone.redirected_topics()
         assert handed.path('rows') == alone.path('rows')
 
-    def test_the_reentrant_call_is_answered_rather_than_looping(self, tmp_path,
-                                                               monkeypatch):
+    def test_the_reentrant_call_is_answered_rather_than_looping(self,
+                                                                tmp_path,
+                                                                monkeypatch):
         """Reading the child journal constructs child 0, which is itself a
         child construction. It gets None and resolves the old way, once."""
         v1table(tmp_path, spec={'n': 2}).build()          # narrow, first
@@ -1212,6 +1218,4 @@ def test_specialization_reconstructs_legacy_list_topics():
     new = ModernListBlock()
     assert old.hash == new.get_hash(ModernListBlock.SPECIALIZATIONS[0])
     assert old.hash in new.specialization_hashes()
-
-
 

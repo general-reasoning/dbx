@@ -187,7 +187,6 @@ def test_a_legacy_spelling_warns_and_a_canonical_one_does_not():
                       'i': {'j': DATASLICE(x='int')}, 'k': SYNTHETIC}
 
 
-
 def _tab_paths_era_topics():
     from dbx.datablocks import DATADIR, DATAFILE
     return {'tabs': DATADIR, 'tab_paths': DATADIR, 'done': DATAFILE('done')}

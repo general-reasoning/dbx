@@ -302,7 +302,6 @@ def test_a_table_holds_a_key_to_its_tablets_declaration(tmp_path):
     assert table.data(('annotations', 'annotations', 'recurrence'))['annotations']['annotations'] == [0, 1, 2] * 2
 
 
-
 # ---------------------------------------------------------------------------
 # Nested to any depth, and a key that is a path through it
 # ---------------------------------------------------------------------------
@@ -371,7 +370,6 @@ class TestNested:
     def test_a_probe_names_a_path_column(self):
         from dbx.probes import _pair_key_
         assert _pair_key_(('annotations', 'annotations', ('site', 'code'))) == 'annotations.annotations.site.code'
-
 
 
 class TestListsSideBySideTuplesDeeper:

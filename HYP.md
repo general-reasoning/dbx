@@ -20,7 +20,7 @@ brew install ollama          # once: the local model server hyp embeds with; hyp
 
 hyp --journal                                   # every pipeline in DBX_DATALAKE
 hyp --journal --filter 'tag=^myproj\.'          #   only those whose tag starts with myproj.
-hyp --journal --pipelines-valid-entrypoints-only    #   only those whose entry datablock has its data
+hyp --journal --pipelines-with-created-entrypoints-only   #   only those whose entry datablock did anything
 hyp --journal myproj.models.Classifier          # every datablock of a Datablock class (its full class name)
 hyp --journal myproj.models.Classifier --filter 'event=build:end'
 
@@ -140,14 +140,14 @@ Pipelines only. The **all pipelines** menu, or a flag at the start:
 | Menu | Flag | Keeps a pipeline whose entry datablock's own journal has |
 |---|---|---|
 | all pipelines | | -- (every pipeline created) |
-| constructed entrypoints | `--pipelines-constructed-entrypoints-only` | any sign of work: built, redirected, copied in, updated, touched, noted, or an `--ece` event |
-| valid entrypoints | `--pipelines-valid-entrypoints-only` | its data: a finished build, a redirect to data, or a copy |
+| pipelines with created entrypoints | `--pipelines-with-created-entrypoints-only` | any entry at all: a build begun, failed or finished, a note, a clear, a ship |
+| pipelines with constructed entrypoints | `--pipelines-with-constructed-entrypoints-only` | built, redirected, copied in, updated, touched, noted, or an `--ece` event |
 
 It is checked after `--filter`, so only the pipelines the filter keeps have
 their entry datablocks' journals read. Each pipeline kept lists only those
-entry datablocks. A note or a touch makes a datablock *constructed* without
-data, which is why *valid* is stricter. *Valid* is judged from the journal,
-not by `dblk.valid()`, which would mean instantiating every entry datablock.
+entry datablocks. A pipeline without a created entrypoint never did anything
+with what it created. Neither says whether a datablock has its data now: that
+is `dblk.valid()`, which would mean instantiating every entry datablock.
 Neither can see a datablock that reaches an earlier build only by
 **specialization**: specialization writes nothing to the datablock's own
 journal, so knowing needs the class itself, instantiated with its project.
@@ -378,8 +378,8 @@ documents, a change of subject.
 ```
 --journal [ANCHOR]                         the pipelines, or ANCHOR's datablocks
 --filter 'key=pattern, ...'                filter the journal (regex, matched anywhere in the column)
---pipelines-constructed-entrypoints-only   only pipelines with a constructed entry datablock
---pipelines-valid-entrypoints-only         only pipelines with a valid entry datablock
+--pipelines-with-created-entrypoints-only       only pipelines with an entry datablock that left a journal entry
+--pipelines-with-constructed-entrypoints-only   only pipelines with a constructed entry datablock
 --ece EVENT ...                            also count these events as constructed (`ckpt`)
 --remote-python PATH                       the python on the datalake's host that read runs in
                                            (default $HYP_REMOTE_PYTHON, else the one the entry recorded)

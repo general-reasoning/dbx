@@ -393,8 +393,8 @@ def test_collect_construct_only_counts_a_copied_or_updated_entrypoint(lake, even
     assert list(PipeJournal.collect(construct_only=True)['hash']) == [p.hash]
 
 
-def test_collect_valid_only_keeps_entrypoints_with_their_data(lake):
-    """Built, redirected or copied in: not merely noted, touched or updated, nor an extra event, nor a failed build."""
+def test_collect_created_only_keeps_entrypoints_with_any_entry(lake):
+    """Any entry at all in the entrypoint's own journal: built or not, failed, noted, or any other event; not none."""
     ps = {e: Flat(spec={'n': 10 + i}) for i, e in enumerate(
         ['build', 'UNSAFE_redirect', 'UNSAFE_copy_from:END', 'note', 'touch', 'update', 'ckpt=last', 'failed', 'none'])}
     for p in ps.values():
@@ -404,12 +404,13 @@ def test_collect_valid_only_keeps_entrypoints_with_their_data(lake):
         ps[e].entrypoint.write_journal_entry(event=e)
     ps['note'].entrypoint.note('checked by hand')
     ps['failed'].entrypoint.write_journal_entry(event='build:end', columns={'exception': 'RuntimeError: no'})
-    built = {ps[e].hash for e in ('build', 'UNSAFE_redirect', 'UNSAFE_copy_from:END')}
-    assert set(PipeJournal.collect(valid_only=True)['hash']) == built
-    assert set(PipeJournal.collect(valid_only=True, extra_construction_events=['ckpt'])['hash']) == built
-    assert set(dbx.pipejournal(valid_only=True)['hash']) == built
-    constructed = built | {ps[e].hash for e in ('note', 'touch', 'update', 'failed')}
+    created = {p.hash for e, p in ps.items() if e != 'none'}
+    assert set(PipeJournal.collect(created_only=True)['hash']) == created
+    assert set(PipeJournal.collect(created_only=True, extra_construction_events=['ckpt'])['hash']) == created
+    assert set(dbx.pipejournal(created_only=True)['hash']) == created
+    constructed = created - {ps['ckpt=last'].hash}
     assert set(PipeJournal.collect(construct_only=True)['hash']) == constructed
+    assert set(PipeJournal.collect(construct_only=True, created_only=True)['hash']) == constructed, "construct_only decides"
 
 
 def test_a_command_finds_the_pipeline_entries_it_wrote(lake, monkeypatch):

@@ -32,7 +32,7 @@ dbx.pprint "dbx.execjournal.UNSAFE_compact(dry_run=True)"                  # com
 
 # Pipelines: one row each, newest first
 dbx.pprint "dbx.pipejournal()"
-dbx.pprint "dbx.pipejournal(valid_only=True)"                 # those whose entry datablocks have their data
+dbx.pprint "dbx.pipejournal(created_only=True)"               # those whose entry datablocks left an entry
 dbx.pprint "dbx.pipejournal(anchor='Train', iloc=0)['entrypaths']"
 dbx.pprint "dbx.pipejournal.UNSAFE_compact(dry_run=True)"     # compact: each pipeline class's files into one
 
@@ -50,20 +50,35 @@ dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"        
   reads far faster over `ssh://` or `gs://`. `dry_run=True` checks it and
   changes nothing; without it, it asks first. See
   [Storage](#storage-compacting).
-- **A datalake on another host** is an `ssh://` URL: the host as `ssh` names
-  it -- a `Host` in `~/.ssh/config`, user, key and `ProxyJump` and all -- and
-  the datalake's path there, the directory holding `.journal`:
+- **A datalake on another host** is an `ssh://` URL: the host as an ssh
+  config names it -- its `HostName`, `User`, `IdentityFile`, `ProxyJump` --
+  and the datalake's path there, the directory holding `.journal`. The ssh
+  config is `~/.ssh/config`, unless `DBX_STORAGE_OPTIONS` names another, as
+  `config=<file>`; then only that file is read:
 
-  ```bash
-  export DBX_DATALAKE=ssh://host/path/to/datalake
-  unset DBX_STORAGE_OPTIONS
-  dbx.pprint "dbx.pipejournal(valid_only=True)"
-  DBX_DATALAKE=ssh://host/path/to/datalake dbx.pprint "dbx.execjournal()"   # for one command only
+  ```ssh-config
+  # ~/.dbx/lake.ssh.config -- the datalake's host, kept out of ~/.ssh/config
+  Host lakehost
+      HostName 10.0.0.12
+      User me
+      IdentityFile ~/.ssh/id_ed25519
+      ProxyJump bastion.example.com
   ```
 
-  The command's own exec-journal row is written there too. On the datalake's
-  own host, give the plain path, `/path/to/datalake`; the URL would have it
-  ssh into itself. More in [CLUSTERS.md](CLUSTERS.md#a-datalake-on-another-host-over-ssh).
+  ```bash
+  export DBX_DATALAKE=ssh://lakehost/data/lake
+  export DBX_STORAGE_OPTIONS="config=$HOME/.dbx/lake.ssh.config"
+  dbx.pprint "dbx.pipejournal(created_only=True)"
+  ```
+
+  `DBX_STORAGE_OPTIONS` goes with whatever `DBX_DATALAKE` names, so one left
+  from another datalake -- an Anyscale workspace's `config=...`, say --
+  replaces `~/.ssh/config` for this one too: unset it for a host defined
+  there. Both variables can be given for one command alone,
+  `DBX_DATALAKE=... DBX_STORAGE_OPTIONS=... dbx.pprint "..."`. The command's
+  own exec-journal row is written to that datalake too. On the datalake's own
+  host, give the plain path, `/data/lake`; the URL would have it ssh into
+  itself. More in [CLUSTERS.md](CLUSTERS.md#a-datalake-on-another-host-over-ssh).
 - **Queries are commands too.** Each `dbx.pprint` above is itself recorded in
   the exec journal, once it ends, so `dbx.execjournal(iloc=0)` is the command
   before it. Filter by `comment=` to find one command.
@@ -125,21 +140,29 @@ revisions. The rows are numbered 0..N-1, newest first; `loc=` and `iloc=` are
 positions.
 
 ```python
-dbx.pipejournal(loc=None, *, iloc=None, construct_only=False, valid_only=False,
+dbx.pipejournal(loc=None, *, iloc=None, construct_only=False, created_only=False,
                 extra_construction_events=(), datalake=None, **filters)
 ```
 
-A pipeline is *created* as soon as anything asks for its tree, built or not.
-Two options keep only the entrypaths whose entry datablock got further, read
-from each one's own journal, and drop a pipeline left with none:
+A pipeline is recorded as soon as anything asks for its tree, built or not:
+its `create` names its entry datablock, which writes nothing to its own journal
+until something is done with it. Two options keep only the entrypaths whose
+entry datablock got further, read from each one's own journal, and drop a
+pipeline left with none:
 
-| | an entrypath is kept when its datablock's journal has | |
+| | an entrypath is kept when its datablock's journal has | its entry datablock is |
 |---|---|---|
+| `created_only=True` | any entry at all: a build begun, failed or finished, a note, a clear, a ship... | created |
 | `construct_only=True` | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | constructed |
-| `valid_only=True` | a `build:end` that recorded no exception, `UNSAFE_redirect` or `UNSAFE_copy_from:END` | has its data |
 
-`extra_construction_events` adds events that count for `construct_only`: `'ckpt'`
-takes a still that has checkpointed without finishing its build.
+A pipeline dropped by `created_only` never did anything with what it created.
+Constructed is stricter, but it is still not *valid*: whether a datablock has
+its data now -- not cleared since, nor its build failed -- is answered only by
+the datablock itself, `dblk.valid()`, which needs it instantiated, and is not
+asked here. `extra_construction_events` adds events that count for
+`construct_only`: `'ckpt'` takes a still that has checkpointed without finishing
+its build. `created_only` counts every event already. Given both,
+`construct_only` decides.
 
 **Reading a pipeline's `entrypoint`, `entry` or `entrypath` writes an entry**,
 since each creates the tree: the entry's `datetime` moves to the read, and the
@@ -322,7 +345,9 @@ read it saves every reader afterwards. It runs faster on the datalake's own
 host, with `DBX_DATALAKE` the plain path, but works from any machine:
 
 ```bash
-DBX_DATALAKE=ssh://host/path/to/datalake dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"
+export DBX_DATALAKE=ssh://lakehost/data/lake
+export DBX_STORAGE_OPTIONS="config=$HOME/.dbx/lake.ssh.config"     # as in the Quickstart
+dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"
 ```
 
 ## Appendix: the exec journal

@@ -177,7 +177,9 @@ def test_pipelines_by_their_entrypoints(tmp_path, monkeypatch):
     write_run(tmp_path, "TrainPipeline", "aaaa", 1, "lr: 0.2\n")
     write_run(tmp_path, "EvalPipeline", "bbbb", 2, "split: test\n")
     write_run(tmp_path, "TestPipeline", "cccc", 3, "split: val\n")
-    # Of Train's two entrypoints, only v1 was built; Eval's, v2, only started; Test's, v3, only noted.
+    write_run(tmp_path, "IdlePipeline", "dddd", 7, "split: none\n")
+    # Of Train's two entrypoints, only v1 was built; Eval's, v2, only started; Test's, v3, only noted;
+    # Idle's, v7, has no journal at all.
     write_build(tmp_path, "pkg.Model/v1", 4, "build:end")
     write_build(tmp_path, "pkg.Model/v2", 5, "build:start")
     write_build(tmp_path, "pkg.Model/v3", 6, "note")
@@ -186,20 +188,22 @@ def test_pipelines_by_their_entrypoints(tmp_path, monkeypatch):
         return {e.extra["anchor"]: e.extra["row"]["entrypaths"] for e in dbxpipelines.pipelines(quiet, **kw)}
 
     v1, v2, v3 = (str([f"{tmp_path}/pkg.Model/v{i}"]) for i in (1, 2, 3))
-    assert set(shown()) == set(shown(entrypoints="all")) == {"pkg.TrainPipeline", "pkg.EvalPipeline", "pkg.TestPipeline"}
+    assert set(shown()) == set(shown(entrypoints="all")) == {
+        "pkg.TrainPipeline", "pkg.EvalPipeline", "pkg.TestPipeline", "pkg.IdlePipeline"}
     assert shown(entrypoints="constructed") == {"pkg.TrainPipeline": v1, "pkg.TestPipeline": v3}
-    assert shown(entrypoints="valid") == {"pkg.TrainPipeline": v1}, "a note is no build"
-    assert shown(entrypoints="constructed", extra_events=("build:start",)) == {
-        "pkg.TrainPipeline": v1, "pkg.EvalPipeline": v2, "pkg.TestPipeline": v3}
-    assert shown(entrypoints="valid", extra_events=("build:start",)) == {"pkg.TrainPipeline": v1}, "extra events construct, never build"
-    with pytest.raises(ValueError):
-        shown(entrypoints="built")
+    created = {"pkg.TrainPipeline": v1, "pkg.EvalPipeline": v2, "pkg.TestPipeline": v3}
+    assert shown(entrypoints="created") == created, "any entry: a build only started, too"
+    assert shown(entrypoints="constructed", extra_events=("build:start",)) == created
+    assert shown(entrypoints="created", extra_events=("ckpt",)) == created, "every entry counts already"
+    for gone in ("valid", "built"):
+        with pytest.raises(ValueError):
+            shown(entrypoints=gone)
     # Filtered first: Train and Test are not checked at all.
     checked = []
     real = dbxpipelines._dbx_().PipeJournal._constructed_entrypaths_
     monkeypatch.setattr(dbxpipelines._dbx_().PipeJournal, "_constructed_entrypaths_",
                         lambda every, **kw: checked.append(set(every)) or real(every, **kw))
-    assert shown(entrypoints="valid", filters={"tag": "eval"}) == {}
+    assert shown(entrypoints="constructed", filters={"tag": "eval"}) == {}
     assert checked == [{f"{tmp_path}/pkg.Model/v2"}]
 
 
@@ -928,13 +932,15 @@ def test_journal_without_an_anchor_is_the_pipelines_and_with_one_its_blocks(monk
     assert chosen == [("HypDbxJournal", "pipelines"), ("HypDbxJournal", "pipelines"), ("HypDbxJournal", "pkg.Model")]
     # An anchor's journal first, the pipelines picked later: what they are read with is given at the start.
     for argv in (["--journal", "pkg.Model", "--ece", "ckpt"],
-                 ["--journal", "pkg.Model", "--pipelines-constructed-entrypoints-only"],
-                 ["--journal", "--pipelines-valid-entrypoints-only"]):
+                 ["--journal", "pkg.Model", "--pipelines-with-constructed-entrypoints-only"],
+                 ["--journal", "--pipelines-with-created-entrypoints-only"]):
         with pytest.raises(RuntimeError, match="chosen"):
             app_mod.main(argv)
     for argv in (["--pipejournal"],
-                 ["--pipelines-valid-entrypoints-only"],
-                 ["--journal", "--pipelines-valid-entrypoints-only", "--pipelines-constructed-entrypoints-only"]):
+                 ["--pipelines-with-created-entrypoints-only"],
+                 ["--journal", "--pipelines-valid-entrypoints-only"],
+                 ["--journal", "--pipelines-constructed-entrypoints-only"],
+                 ["--journal", "--pipelines-with-created-entrypoints-only", "--pipelines-with-constructed-entrypoints-only"]):
         with pytest.raises(SystemExit):
             app_mod.main(argv)
     with pytest.raises(RuntimeError, match="chosen"):
@@ -1131,11 +1137,11 @@ def test_the_pipelines_menu_picks_them_by_their_entrypoints(switching, monkeypat
     monkeypatch.setattr(dbxpipelines, "journal_source", lambda *a: sources.append(a))
     menu = app.entrypoints_menu
     assert menu.label == "all pipelines" and menu.visible()
-    assert [v for _, v in menu.current()] == ["all", "constructed", "valid"]
-    menu.select("valid")
-    assert app.entrypoints == "valid" and menu.label == "pipelines: valid entrypoints"
-    assert len(jobs) == 1 and sources[-1][3] == "valid", "the pipelines shown: read again"
-    menu.select("valid")
+    assert [v for _, v in menu.current()] == ["all", "created", "constructed"]
+    menu.select("created")
+    assert app.entrypoints == "created" and menu.label == "pipelines with created entrypoints"
+    assert len(jobs) == 1 and sources[-1][3] == "created", "the pipelines shown: read again"
+    menu.select("created")
     assert len(jobs) == 1, "the same: nothing to read"
     app.anchors = ["pkg.Model"]
     app.journal_menu.select("pkg.Model")
@@ -1146,8 +1152,8 @@ def test_the_pipelines_menu_picks_them_by_their_entrypoints(switching, monkeypat
 
 
 @pytest.mark.parametrize("flags, entrypoints", [({}, "all"),
-                                                ({"pipelines_constructed_entrypoints_only": True}, "constructed"),
-                                                ({"pipelines_valid_entrypoints_only": True}, "valid")])
+                                                ({"pipelines_with_constructed_entrypoints_only": True}, "constructed"),
+                                                ({"pipelines_with_created_entrypoints_only": True}, "created")])
 def test_the_cli_flags_set_the_menu(monkeypatch, flags, entrypoints):
     import os
 

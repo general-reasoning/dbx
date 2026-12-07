@@ -443,16 +443,17 @@ def _entries_(df, progress, msg, n_workers):
 # Which pipelines `--journal` shows, by their entry datablocks: `ENTRYPOINTS[0]` all of them, else
 # those with one constructed -- built, redirected, copied in, updated, touched or noted, or with an
 # --ece event -- or valid: with its data, built without an exception, redirected or copied in.
-ENTRYPOINTS = ("all", "constructed", "valid")
+ENTRYPOINTS = ("all", "created", "constructed")
 
 
 def pipelines(progress=print, n_workers=16, filters=None, entrypoints="all", extra_events=()):
     """Every pipeline in dbx's datalake, from `dbx.pipejournal()`, newest first.
 
-    *entrypoints*, `'constructed'` or `'valid'` (`ENTRYPOINTS`), keeps the
+    *entrypoints*, `'created'` or `'constructed'` (`ENTRYPOINTS`), keeps the
     pipelines with an entry datablock that was, each with only those
-    entrypaths, as `dbx.pipejournal(construct_only=True)` or
-    `(valid_only=True)` keeps them; *extra_events* count as constructed.
+    entrypaths, as `dbx.pipejournal(created_only=True)` or
+    `(construct_only=True)` keeps them; *extra_events* count as constructed.
+    Created is any entry at all in the entry datablock's own journal.
     Checked after *filters*, so only the pipelines they keep have their entry
     datablocks' journals read, and before the specs and renderings are, and
     embedded.
@@ -475,23 +476,23 @@ def pipelines(progress=print, n_workers=16, filters=None, entrypoints="all", ext
     if entrypoints not in ENTRYPOINTS:
         raise ValueError(f"entrypoints={entrypoints!r}: one of {ENTRYPOINTS}")
     if entrypoints != "all" and len(df):
-        df = _constructed_(pd.DataFrame(df).reset_index(drop=True), progress, n_workers, extra_events, valid=entrypoints == "valid")
+        df = _constructed_(pd.DataFrame(df).reset_index(drop=True), progress, n_workers, extra_events, created=entrypoints == "created")
     return _entries_(df, progress, f"reading the specs and renderings of {len(df):,} pipelines", n_workers)
 
 
-def _constructed_(df, progress, n_workers, extra_events=(), valid=False):
-    """The rows of *df* -- pipelines, with their `entrypaths` -- that have a constructed one -- *valid*, a valid one -- each with only those."""
+def _constructed_(df, progress, n_workers, extra_events=(), created=False):
+    """The rows of *df* -- pipelines, with their `entrypaths` -- that have a constructed one -- *created*, a created one -- each with only those."""
     dbx = _dbx_()
     entrypaths = [list(ps) if isinstance(ps, (list, tuple, np.ndarray)) else [] for ps in df["entrypaths"]]
     every = {p for ps in entrypaths for p in ps}
-    progress(f"which of {len(every):,} entry datablocks of {len(df):,} pipelines were {'valid' if valid else 'constructed'}")
+    progress(f"which of {len(every):,} entry datablocks of {len(df):,} pipelines were {'created' if created else 'constructed'}")
     kept_paths = dbx.PipeJournal._constructed_entrypaths_(every,
                                                     datalake=datalake(),
                                                     storage_options=dbx.default_storage_options(),
                                                     n_workers=n_workers,
                                                     log=dbx.journals.Datalog(),
-                                                    extra_events=() if valid else extra_events,
-                                                    valid=valid)
+                                                    extra_events=extra_events,
+                                                    created=created)
     kept = [[p for p in ps if p in kept_paths] for ps in entrypaths]
     out = df.assign(entrypaths=pd.Series(kept, index=df.index, dtype=object))
     return out[[bool(ps) for ps in kept]].reset_index(drop=True)
@@ -557,10 +558,10 @@ def journal_source(anchor=None, filters=None, n_workers=16, entrypoints="all", e
 
 
 def entrypoints_of(args):
-    """`ENTRYPOINTS`' choice of the command line: --pipelines-valid-entrypoints-only, --pipelines-constructed-entrypoints-only, or neither."""
-    if getattr(args, "pipelines_valid_entrypoints_only", False):
-        return "valid"
-    if getattr(args, "pipelines_constructed_entrypoints_only", False):
+    """`ENTRYPOINTS`' choice of the command line: --pipelines-with-created-entrypoints-only, --pipelines-with-constructed-entrypoints-only, or neither."""
+    if getattr(args, "pipelines_with_created_entrypoints_only", False):
+        return "created"
+    if getattr(args, "pipelines_with_constructed_entrypoints_only", False):
         return "constructed"
     return "all"
 
@@ -1313,7 +1314,7 @@ class HypDbxJournal(Hyp):
         self.anchor = anchor_of(getattr(args, "journal", None))
         self.filters = parse_filters(getattr(args, "filter", None))
         # Which pipelines, by their entry datablocks (ENTRYPOINTS): the pipelines menu, and
-        # --pipelines-constructed-entrypoints-only or --pipelines-valid-entrypoints-only.
+        # --pipelines-with-created-entrypoints-only or --pipelines-with-constructed-entrypoints-only.
         self.entrypoints = entrypoints_of(args)
         super().__init__(engine, worker, args)
         self.anchors = None  # every anchor of the datalake, for the journal menu; None until read
@@ -1379,8 +1380,8 @@ class HypDbxJournal(Hyp):
         self.switch(anchor, self.filters if anchor == self.anchor else {})
 
     ENTRYPOINTS_SAID = {"all": "all pipelines",
-                        "constructed": "pipelines: constructed entrypoints",
-                        "valid": "pipelines: valid entrypoints"}
+                        "created": "pipelines with created entrypoints",
+                        "constructed": "pipelines with constructed entrypoints"}
 
     def _entrypoints_label_(self):
         return self.ENTRYPOINTS_SAID[self.entrypoints]

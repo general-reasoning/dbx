@@ -4828,10 +4828,10 @@ class PipeJournal(BuildJournal):
     # redirected, copied in, updated, touched, or noted -- matched exactly here too.
     ENTRYPOINT_EVENTS = ('build:end', 'UNSAFE_redirect', 'UNSAFE_copy_from:END', 'update', 'touch', 'note')
 
-    # The events that make it count under `collect(valid_only=True)`: the entrypoint has its data --
-    # built, redirected to data, or copied in -- as `Datablock.SPECIALIZATION_EVENTS` has it. A
-    # 'build:end' that records an `exception` is a failed build, and does not count.
-    VALID_EVENTS = ('build:end', 'UNSAFE_redirect', 'UNSAFE_copy_from:END')
+    # Under `collect(created_only=True)` any entry at all in an entrypoint's own journal counts: a
+    # datablock the pipeline created and did something with -- built, or only started to, noted,
+    # cleared, shipped. Whether it has its data is not told by its journal: only the datablock itself,
+    # constructed, can say.
 
     # 2. Declared API ------------------------------------------------------
 
@@ -4844,7 +4844,7 @@ class PipeJournal(BuildJournal):
     def collect(cls,
                 *,
                 construct_only: bool = False,
-                valid_only: bool = False,
+                created_only: bool = False,
                 extra_construction_events=(),
                 datalake=None,
                 storage_options=None,
@@ -4872,11 +4872,14 @@ class PipeJournal(BuildJournal):
         or `:` and the rest, as dbx names events -- `ckpt` matches every
         `ckpt=<tag>` a `Still` writes as it checkpoints.
 
-        *valid_only* is stricter: it keeps only the entrypaths that have their
-        data -- a `VALID_EVENTS` entry: built without an exception, redirected
-        to data, or copied in -- and takes no extra events. A datablock that
-        reaches an earlier build only by specialization records nothing in its
-        own journal, and is not among them.
+        *created_only* is looser: it keeps the entrypaths whose own journals
+        hold any entry at all -- a datablock that was not only named by the
+        pipeline's `create` but did something: built, or only started to, was
+        noted, cleared, shipped -- and drops a pipeline left with none. Every
+        entry counts, so *extra_construction_events* add nothing to it. With
+        both, *construct_only* decides. A datablock that reaches an earlier
+        build only by specialization records nothing in its own journal, and
+        is not among either.
 
         *datalake* defaults to `DBX_DATALAKE`.
         Rows are numbered 0..N-1, newest first. *progress* is taken as
@@ -4905,11 +4908,11 @@ class PipeJournal(BuildJournal):
         for _, group in df.groupby(keys, sort=False, dropna=False):
             rows.append(group.iloc[0])
             entrypaths.append(list(dict.fromkeys(group['entrypath'].dropna())))
-        if construct_only or valid_only:
+        if construct_only or created_only:
             built = cls._constructed_entrypaths_({p for ps in entrypaths for p in ps}, datalake=datalake,
                                                  storage_options=storage_options, n_workers=n_workers, log=log,
-                                                 extra_events=() if valid_only else extra_construction_events,
-                                                 valid=valid_only)
+                                                 extra_events=extra_construction_events,
+                                                 created=not construct_only)
             entrypaths = [[p for p in ps if p in built] for ps in entrypaths]
             rows, entrypaths = (zip(*[(r, ps) for r, ps in zip(rows, entrypaths) if ps])
                                 if any(entrypaths) else ([], []))
@@ -5118,11 +5121,10 @@ class PipeJournal(BuildJournal):
                                  n_workers,
                                  log,
                                  extra_events=(),
-                                 valid=False) -> set:
+                                 created=False) -> set:
         """The *entrypaths* whose own journal holds an `ENTRYPOINT_EVENTS` entry, or one `_is_event_` of *extra_events*.
 
-        *valid*: a `VALID_EVENTS` entry instead, a 'build:end' that records an
-        `exception` not counting.
+        *created*: any entry at all instead, *extra_events* adding nothing.
 
         An entrypath is recorded as the host that wrote it named it: without a
         protocol when the datalake is that host's own disk. Read from anywhere
@@ -5134,17 +5136,15 @@ class PipeJournal(BuildJournal):
         compacted, compacted_lock = {}, threading.Lock()
 
         def counts(df):
+            if created:
+                return len(df) > 0
             events = df['event']
-            if valid:
-                failed = (events == 'build:end') & ~df['exception'].map(_no_value_) if 'exception' in df.columns else False
-                return (events.isin(cls.VALID_EVENTS) & ~failed).any()
             return events.isin(cls.ENTRYPOINT_EVENTS).any() or (extra and events.astype(str).str.fullmatch(extra).any())
 
         def read_events(f):
-            # 'exception' where the file has it: a failed build is told by it.
             names = pq.ParquetFile(f).schema_arrow.names
             f.seek(0)
-            return pd.read_parquet(f, columns=[c for c in ('anchorkeypath', 'event', 'exception') if c in names],
+            return pd.read_parquet(f, columns=[c for c in ('anchorkeypath', 'event') if c in names],
                                    use_threads=False)
 
         def compacted_events(fs, root):
@@ -5384,7 +5384,7 @@ def pipejournal(loc=None,
                 *,
                 iloc=None,
                 construct_only: bool = False,
-                valid_only: bool = False,
+                created_only: bool = False,
                 extra_construction_events=(),
                 datalake=None,
                 storage_options=None,
@@ -5397,9 +5397,8 @@ def pipejournal(loc=None,
     `PipeJournal.collect`: a `PipeJournalFrame` with an `entrypaths` column,
     every entrypath the pipeline was created to -- with *construct_only*,
     only those built, redirected or noted, or with an event of
-    *extra_construction_events* (`'ckpt'`, say); with *valid_only*, only those
-    that have their data, built without an exception, redirected or copied
-    in -- or the `PipeJournalEntry` at *loc* /
+    *extra_construction_events* (`'ckpt'`, say); with *created_only*, only
+    those whose own journals hold any entry at all -- or the `PipeJournalEntry` at *loc* /
     *iloc*, both positions here, as the rows are numbered. Either goes on to
     the build journal entries of its entrypoints, `buildjournal`:
 
@@ -5411,7 +5410,7 @@ def pipejournal(loc=None,
     if loc is not None and iloc is not None:
         raise ValueError("Specify at most one of 'loc' and 'iloc', not both.")
     frame = PipeJournal.collect(construct_only=construct_only,
-                                valid_only=valid_only,
+                                created_only=created_only,
                                 extra_construction_events=extra_construction_events,
                                 datalake=datalake,
                                 storage_options=storage_options, log=log, n_workers=n_workers, progress=progress,

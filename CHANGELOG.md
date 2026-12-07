@@ -15,15 +15,17 @@ All notable changes to this project will be documented in this file.
   `anchor`, `key`, `env`, the old `kwargs` and `dfn` -- `env()`, and `quote()` / `cite()`. The README's Datablock
   basics moved there, updated from `TOPICFILES` to `TOPICS` markers; DATASTACKS.md's "VAR vs Runtime Parameters"
   points there.
-- **`dbx.pipejournal(valid_only=True)`: the pipelines whose entry datablocks have their data.** Stricter than
-  `construct_only`: an entrypoint counts only for a `PipeJournal.VALID_EVENTS` entry in its own journal -- a
-  `build:end` recording no `exception`, `UNSAFE_redirect`, `UNSAFE_copy_from:END` -- not for a note, touch or update,
-  nor an extra construction event. Also `PipeJournal.collect(valid_only=True)`.
-- **hyp: pipelines by their entry datablocks.** `hyp --journal --pipelines-constructed-entrypoints-only` and
-  `--pipelines-valid-entrypoints-only`, and the **all pipelines** menu in the top bar, show only the pipelines with a
-  constructed, or valid, entry datablock -- checked after `--filter` and before anything is embedded. `--filter` now
-  filters the pipelines too, and `--ece` is taken with any `--journal`. HYP.md is rewritten: a quickstart, and the
-  pipelines and datablocks journals contrasted.
+- **`dbx.pipejournal(created_only=True)`: the pipelines whose entry datablocks left a journal entry.** Looser than
+  `construct_only`: an entrypoint counts for any entry at all in its own journal -- a build begun, failed or finished,
+  a note, a clear, a ship -- so a pipeline dropped by it never did anything with what it created. Also
+  `PipeJournal.collect(created_only=True)`. It replaces `valid_only` and `PipeJournal.VALID_EVENTS`: whether a
+  datablock has its data is `dblk.valid()`, which a journal cannot answer.
+- **hyp: pipelines by their entry datablocks.** `hyp --journal --pipelines-with-created-entrypoints-only` and
+  `--pipelines-with-constructed-entrypoints-only`, and the **all pipelines** menu in the top bar, show only the
+  pipelines with a created, or constructed, entry datablock -- checked after `--filter` and before anything is
+  embedded. They replace `--pipelines-valid-entrypoints-only` and `--pipelines-constructed-entrypoints-only`.
+  `--filter` now filters the pipelines too, and `--ece` is taken with any `--journal`. HYP.md is rewritten: a
+  quickstart, and the pipelines and datablocks journals contrasted.
 - **A build holds shared locks on its inputs; writers lock what they write; a ship locks a cluster's copy as its pods
   do (`dbx.db`).** With `DBX_DB` set, `build()` holds a shared lock on every Datablock in its VAR subtree -- not what
   `TREE_SKIP_*` exempts -- for the whole build, taken first in the order of their keys. `UNSAFE_clear`,

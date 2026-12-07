@@ -152,7 +152,9 @@ def sc_representation(name, **ops) -> SCRepresentationPipeline:
     different content: e.g. a checkpoint's `checkpoint_sha256` as a VAR,
     checked in `__build__`.
   - Give a datablock a `VERSION` and bump it when the code that writes its output
-    changes what it writes.
+    changes what it writes, and with every structural change to its VAR -- a
+    field added, removed, renamed or retyped -- together with the specialization
+    that adopts the old builds: see the skill versioning-datablocks.
 - **Tags: one qualified tag per preset, never the bare preset `name`.**
   Several projects write to one journal, and a bare
   `'nuscenes_08-14-2026_stage3_val'` says neither which project nor which

@@ -70,7 +70,8 @@ causes:
 
 A code change that moves a hash with neither is a bug. Bump the VERSION in the
 same commit. If the old builds stay valid, declare the specialization that
-reaches them (`version=` the old VERSION).
+reaches them (`version=` the old VERSION). A structural spec change carries a
+bump too: see the skill versioning-datablocks.
 
 To find the commit that moved a hash, bound the search with the journal, not by
 guessing. The build's journal entry records its `revision`

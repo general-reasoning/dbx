@@ -1306,3 +1306,33 @@ def test_the_compacted_journal_cache_reads_each_file_once_across_threads(tmp_pat
     for t in threads:
         t.join()
     assert len(reads) == 1 and len(got) == 6 and all(len(g) == 1 for g in got)
+
+
+def test_a_topics_diff_shows_each_topics_declaration_where_they_differ(tmp_path):
+    from dbx.datablocks import DATADIR, DATAFILE
+
+    def make(topics):
+        class Declared(dbx.Datablock):
+            TOPICS = topics
+
+        Declared.__module__, Declared.__qualname__ = __name__, "Declared"
+        return Declared(datalake=str(tmp_path), spec={"n": 1})
+
+    one = make({"rows": DATAFILE("rows.csv", doc="a row per frame"),
+                "sr": DATADIR({"{split}": DATAFILE("{scene}.npz")}, over={"split": "train or val"}),
+                "same": DATAFILE("same.json")})
+    two = make({"rows": DATAFILE("rows.parquet", doc="a row per frame"),
+                "sr": DATADIR({"{split}": DATAFILE("{scene}.npz")}, over={"split": "train, val or test"}),
+                "same": DATAFILE("same.json"),
+                "extra": DATAFILE("extra.txt")})
+    assert one.hash != two.hash
+    one.note("one")
+    two.note("two")
+    frame = dbx.BuildJournal.read(one.anchor, datalake=str(tmp_path), index=None)
+    assert "topics" in dbx.BuildJournalFrame.DIFF_MODES
+    diff = frame.diff([one.hash, two.hash], mode="topics")
+    assert list(diff.index) == ["tag", "VERSION", "TOPICS", "rows", "sr", "extra"], "the headers, then each differing topic"
+    assert repr(diff.loc["rows", one.hash]) == "DATAFILE('rows.csv', doc='a row per frame')", "its declaration, unquoted"
+    assert "rows.parquet" in diff.loc["rows", two.hash]
+    assert "train or val" in diff.loc["sr", one.hash] and "train, val or test" in diff.loc["sr", two.hash], "over= included"
+    assert diff.loc["extra", one.hash] == dbx.BuildJournalFrame.DIFF_NA

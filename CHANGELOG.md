@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A `topics` diff mode**: `BuildJournalFrame.diff(hashes, mode='topics')`, and `BuildJournal.diff`, compare each
+  topic's declaration as recorded -- marker, file, columns or schema, children, `over=`, `doc=` -- a row per topic
+  that differs; the `TOPICS` header row names them only. hyp's diff windows offer it.
 - **A partial copy is adopted for what it copied.** An `UNSAFE_copy_from:PARTIAL` entry now names the topics it
   brought whole, `copied`, and a specialization naming only those -- its `redirect_topics`, or its topics -- adopts
   them from it (`Datablock.PARTIAL_SPECIALIZATION_EVENTS`). A specialization naming any topic the copy did not bring
@@ -92,6 +95,10 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+
+- **hyp `--journal` shows the pipelines with a constructed entry datablock by default**, as
+  `--pipelines-with-constructed-entrypoints-only` did: built, redirected, copied in. **`--pipelines-all`** shows every
+  pipeline created, as hyp did by default before.
 
 - **`entry_path` is now `journal_entry_path`**: the journal file a row was read from, added on read, never
   stored. Its old name read as the entrypoint's path. A frame that still has `entry_path` is read under the new
@@ -200,6 +207,9 @@ All notable changes to this project will be documented in this file.
   `subsignature` or `norm` column.
 
 ### Fixed
+
+- hyp: **diff entry datablocks** could not compare them -- `time data "2026-12-07 10:19:36.087322" doesn't match
+  format` -- given the window's rows, every value a string: it is given them as read.
 
 - **By-hash journal reads on an ssh datalake found nothing.** sshfs's `ls` and `cat_file` take no `ssh://host/...`,
   the form dbx has kept paths in since 2026-10-12, and raised FileNotFoundError: every `BuildJournal.read_hash`

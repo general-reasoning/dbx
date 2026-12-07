@@ -2906,11 +2906,18 @@ class BuildJournalEntry(pd.Series):
     # 4. Helpers -----------------------------------------------------------
 
 
+class _Declaration_(str):
+    """A topic's declaration, as `BuildJournalFrame.diff` compares and shows it: its own text, also as its repr."""
+
+    def __repr__(self):
+        return str(self)
+
+
 class BuildJournalFrame(pd.DataFrame):
     _metadata = ['storage_options', 'logger', 'read_anchor', 'read_datalake', 'by_hash']
 
     # What `diff` compares, and what it shows for a hash that lacks a row's key.
-    DIFF_MODES = ('signature', 'ops')
+    DIFF_MODES = ('signature', 'ops', 'topics')
     DIFF_NA = 'N/A'
 
     # 1. Protocol and hooks ------------------------------------------------
@@ -3001,6 +3008,10 @@ class BuildJournalFrame(pd.DataFrame):
 
             'signature'  the recorded signature, parsed -- `spec.x`, `spec.up.spec.y`
             'ops'        the recorded ops -- the operational kwargs
+            'topics'     the recorded TOPICS, a row per topic -- `masks`, `group.rows` --
+                         each its declaration as recorded: its marker, file, columns or
+                         schema, children, `over=` and `doc=`. A topic one hash lacks
+                         is `DIFF_NA` there; the TOPICS header names them all
 
         A hash lacking a row's key holds `DIFF_NA`. Values are compared by
         their `repr`, so `1` and `'1'` differ, as they do in a signature. The
@@ -3105,6 +3116,12 @@ class BuildJournalFrame(pd.DataFrame):
         if mode == 'ops':
             ops = entry.read('ops')
             return flatten(ops, (), {}) if isinstance(ops, dict) else {}
+        if mode == 'topics':
+            topics = entry.pretty.TOPICS
+            if not isinstance(topics, dict):
+                return {}
+            return {key: _Declaration_(value._render_(doc=True)) if datablocks.is_topicmarker(value) else value
+                    for key, value in flatten(topics, (), {}).items()}
         return flatten(entry.pretty.signature(), (), {})
 
     @classmethod

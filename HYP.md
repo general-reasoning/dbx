@@ -18,12 +18,11 @@ hyp ships with dbx as a package of its own. Nothing in dbx imports `hyp`;
 ```bash
 brew install ollama          # once: the local model server hyp embeds with; hyp starts it itself
 
-hyp --journal                                   # every pipeline in DBX_DATALAKE
+hyp --journal                                   # the pipelines in DBX_DATALAKE with an entry datablock built, redirected or copied in
 hyp --journal --filter 'tag=^myproj\.'          #   only those whose tag starts with myproj.
-hyp --journal --pipelines-with-journaled-entrypoints-only     #   only those with an entry datablock that wrote any build journal entry
-hyp --journal --pipelines-with-constructed-entrypoints-only   #   only those with an entry datablock built, redirected or copied in
-hyp --journal --pipelines-with-constructed-entrypoints-only --filter 'tag=^myproj\.' --ece ckpt
-                                                #   both, a checkpointed still counting as built
+hyp --journal --filter 'tag=^myproj\.' --ece ckpt   #   a checkpointed still counting as built
+hyp --journal --pipelines-with-journaled-entrypoints-only   # those with an entry datablock that wrote any build journal entry
+hyp --journal --pipelines-all                   # every pipeline created, built or not
 hyp --journal myproj.models.Classifier          # every datablock of a Datablock class (its full class name)
 hyp --journal myproj.models.Classifier --filter 'event=build:end'
 hyp --journal exec                              # every dbx.exec command, labeled by its # comment
@@ -44,7 +43,7 @@ to throw away what hyp stored and start over.
 | left click | open the point's window (a pipeline, datablock or document); in the demo, center it |
 | right click | a pipeline's entry datablocks, a datablock's session-mates, a document's placement; on empty disk, type something new |
 | drag; scroll; the Home key (fn+← on a Mac), or a double click off the disk | move around; zoom; back to the starting view, centered and unzoomed |
-| top bar: **journal**, **filter**, **all pipelines**, **qualified names** | switch journal, filter it, show only pipelines whose entry datablocks were journaled or constructed; label points by their full tags |
+| top bar: **journal**, **filter**, **pipelines**, **qualified names** | switch journal, filter it, show the pipelines whose entry datablocks were constructed (the default), journaled, or all of them; label points by their full tags |
 | top left: **reload**, **re-embed** | read the source again; embed everything afresh |
 | Esc while loading | stop the load |
 
@@ -87,7 +86,7 @@ The first two side by side:
 | One point per | pipeline -- every run of it with the same spec folded together, listing every entry datablock (entrypoint) it created | datablock -- its newest journal entry |
 | Labeled | the tag without its module, `qualname:name`; its description, below it; the spec's `VAR.name` where the tag does not end with it; the version; the datetime | the tag without its module; the full tag; the description, below it; the datetime |
 | `--filter` matches | each `create` entry, before the runs are folded | each journal entry, before the newest is taken -- so `event=build:end` shows each datablock's last finished build |
-| Narrow by entrypoint | the **all pipelines** menu: journaled or constructed entry datablocks only | -- |
+| Narrow by entrypoint | the **pipelines** menu: constructed entry datablocks (the default), journaled, or all | -- |
 | Left click | the pipeline's window: its spec, its runs, its entry datablocks, **diff** against other runs | the datablock's window: its journal events, newest entry, and its data (**ls**, **read**, slices) |
 | Right click | its entry datablocks, to open | the other datablocks its `dbx.exec` session journaled |
 
@@ -124,7 +123,7 @@ command's row; in the other two, as below.
 | Setting | **Pipelines** | **Datablocks** |
 |---|---|---|
 | `--filter`, the **filter** field | *every* `create` entry is matched; each pipeline is shown with the runs that match, or not at all | *every* journal entry is matched; each datablock is shown as of its newest entry that matches, or not at all |
-| the **all pipelines** menu, `--pipelines-*-entrypoints-only` | which pipelines, by their entry datablocks | -- (set it here, and it applies when you switch to the pipelines) |
+| the **pipelines** menu, `--pipelines-all`, `--pipelines-*-entrypoints-only` | which pipelines, by their entry datablocks: constructed by default | -- (set it here, and it applies when you switch to the pipelines) |
 | `--ece EVENT ...` | adds events that count as *constructed* | -- |
 
 All three apply before anything is embedded, so a narrow view of a big
@@ -178,13 +177,14 @@ does not look inside.
 
 #### Which pipelines, by their entry datablocks
 
-Pipelines only. The **all pipelines** menu, or a flag at the start:
+Pipelines only. The pipelines menu in the top bar, or a flag at the start;
+constructed by default:
 
 | Menu | Flag | Keeps a pipeline whose entry datablock's own journal has |
 |---|---|---|
-| all pipelines | | -- (every pipeline created) |
+| pipelines with constructed entrypoints | none, or `--pipelines-with-constructed-entrypoints-only` | built, redirected, copied in, updated, touched, noted, or an `--ece` event |
 | pipelines with journaled entrypoints | `--pipelines-with-journaled-entrypoints-only` | any build journal entry, whatever its event: a build begun, failed or finished, a note, a clear, a ship -- what `dbx.pipejournal(journaled_entrypoints_only=True)` keeps |
-| pipelines with constructed entrypoints | `--pipelines-with-constructed-entrypoints-only` | built, redirected, copied in, updated, touched, noted, or an `--ece` event |
+| all pipelines | `--pipelines-all` | -- (every pipeline created, whether or not anything was built) |
 
 It is checked after `--filter`, so only the pipelines the filter keeps have
 their entry datablocks' journals read. Each pipeline kept lists only those
@@ -223,7 +223,8 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
   it and this run differ, side by side (`BuildJournalFrame.diff`). Its last
   item, **several**, starts with every hash of this tag picked instead. In
   the diff window, pick the mode -- `signature`, what the pipeline is; `ops`,
-  how it was run -- whether to keep to this tag, and which hashes take part.
+  how it was run; `topics`, each topic's declaration -- whether to keep to
+  this tag, and which hashes take part.
   `tag`, `VERSION` and `TOPICS` always come first;
 - **output** -- the captured stdout and stderr of the process that ran it,
   its last 1 MB, once that command has ended;
@@ -435,7 +436,7 @@ documents, a change of subject.
 | the Home key (fn+← on a Mac), or a double click off the disk | back to the starting view: the corpus centered, zoom 1 |
 | **reload** (top left) | read the source again and embed what changed |
 | **re-embed** | embed everything afresh, dropping points the source no longer has |
-| **journal**, **filter**, **all pipelines** (top bar) | see [Choosing what to show](#choosing-what-to-show) |
+| **journal**, **filter**, **pipelines** (top bar) | see [Choosing what to show](#choosing-what-to-show) |
 | the line at the bottom | the dbx call that reads what is shown, as a dataframe -- `dbx.pipejournal(...)`, `dbx.buildjournal(...)` or `dbx.execjournal(...)` with the journal, filter and pipelines menu in effect; it changes with them, and a click copies it |
 | **qualified names** (top bar; also in **settings**) | label each point by its full tag, `module.qualname:name` -- what a `tag=` filter matches -- rather than `qualname:name`; it only changes the labels drawn, so nothing is re-embedded |
 | **points** (top right) | every point, alphabetically: pick one to center it |
@@ -449,8 +450,9 @@ documents, a change of subject.
 ```
 --journal [pipelines|exec|ANCHOR]          the pipelines, the dbx.exec commands, or ANCHOR's datablocks
 --filter 'key=pattern, ...'                filter the journal (regex, matched anywhere in the column)
+--pipelines-all                            every pipeline created, built or not
 --pipelines-with-journaled-entrypoints-only       only pipelines with an entry datablock that wrote a build journal entry
---pipelines-with-constructed-entrypoints-only   only pipelines with a constructed entry datablock
+--pipelines-with-constructed-entrypoints-only   only pipelines with a constructed entry datablock: the default
 --ece EVENT ...                            also count these events as constructed (`ckpt`)
 --remote-python PATH                       the python on the datalake's host that read runs in
                                            (default $HYP_REMOTE_PYTHON, else the one the entry recorded)

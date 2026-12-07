@@ -2339,13 +2339,16 @@ def main(argv=None):
                               "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; "
                               "the filter field in the top bar changes it")
     which = journal.add_mutually_exclusive_group()
+    which.add_argument("--pipelines-all", action="store_true",
+                       help="every pipeline created, whether or not anything was built -- not only those with a constructed "
+                            "entry datablock, the default; the pipelines menu in the top bar changes it")
     which.add_argument("--pipelines-with-journaled-entrypoints-only", action="store_true",
                        help="only the pipelines with an entry datablock that has written a build journal entry -- any "
                             "event: a build begun, failed or finished, a note, a clear, a ship (dbx.pipejournal(journaled_entrypoints_only=True)) "
                             "-- checked before any is embedded; the pipelines menu in the top bar changes it")
     which.add_argument("--pipelines-with-constructed-entrypoints-only", action="store_true",
                        help="only the pipelines with an entry datablock that was constructed -- built, redirected, copied "
-                            "in, updated, touched or noted, or with an --extra-construction-events event")
+                            "in, updated, touched or noted, or with an --extra-construction-events event: the default")
     journal.add_argument("--extra-construction-events", "--ece", nargs="+", default=[], metavar="EVENT",
                          help="with the pipelines: events that also make an entry datablock count as constructed -- each alone, "
                               "or followed by = or : and the rest: `--ece ckpt` takes a datablock that has checkpointed "
@@ -2371,8 +2374,10 @@ def main(argv=None):
     cls = Hyp
     if args.journal is not None and args.docs:
         ap.error("--journal and --docs are two corpora: one at a time")
-    if (args.pipelines_with_journaled_entrypoints_only or args.pipelines_with_constructed_entrypoints_only) and args.journal is None:
-        ap.error("--pipelines-with-journaled-entrypoints-only and --pipelines-with-constructed-entrypoints-only pick the pipelines of --journal")
+    if (args.pipelines_all or args.pipelines_with_journaled_entrypoints_only or args.pipelines_with_constructed_entrypoints_only) \
+            and args.journal is None:
+        ap.error("--pipelines-all, --pipelines-with-journaled-entrypoints-only and --pipelines-with-constructed-entrypoints-only "
+                 "pick the pipelines of --journal")
     if args.extra_construction_events and args.journal is None:
         ap.error("--extra-construction-events is for the entry datablocks of --journal's pipelines")
     if args.dir is not None and not args.docs:

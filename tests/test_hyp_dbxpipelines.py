@@ -933,14 +933,17 @@ def test_journal_without_an_anchor_is_the_pipelines_and_with_one_its_blocks(monk
     # An anchor's journal first, the pipelines picked later: what they are read with is given at the start.
     for argv in (["--journal", "pkg.Model", "--ece", "ckpt"],
                  ["--journal", "pkg.Model", "--pipelines-with-constructed-entrypoints-only"],
-                 ["--journal", "--pipelines-with-journaled-entrypoints-only"]):
+                 ["--journal", "--pipelines-with-journaled-entrypoints-only"],
+                 ["--journal", "--pipelines-all"]):
         with pytest.raises(RuntimeError, match="chosen"):
             app_mod.main(argv)
     for argv in (["--pipejournal"],
                  ["--pipelines-with-journaled-entrypoints-only"],
                  ["--journal", "--pipelines-valid-entrypoints-only"],
                  ["--journal", "--pipelines-constructed-entrypoints-only"],
-                 ["--journal", "--pipelines-with-journaled-entrypoints-only", "--pipelines-with-constructed-entrypoints-only"]):
+                 ["--journal", "--pipelines-with-journaled-entrypoints-only", "--pipelines-with-constructed-entrypoints-only"],
+                 ["--pipelines-all"],
+                 ["--journal", "--pipelines-all", "--pipelines-with-constructed-entrypoints-only"]):
         with pytest.raises(SystemExit):
             app_mod.main(argv)
     with pytest.raises(RuntimeError, match="chosen"):
@@ -1149,7 +1152,7 @@ def test_the_pipelines_menu_picks_them_by_their_entrypoints(switching, monkeypat
     sources = []
     monkeypatch.setattr(dbxpipelines, "journal_source", lambda *a: sources.append(a))
     menu = app.entrypoints_menu
-    assert menu.label == "all pipelines" and menu.visible()
+    assert menu.label == "pipelines with constructed entrypoints" and menu.visible(), "the default"
     assert [v for _, v in menu.current()] == ["all", "journaled", "constructed"]
     menu.select("journaled")
     assert app.entrypoints == "journaled" and menu.label == "pipelines with journaled entrypoints"
@@ -1158,13 +1161,14 @@ def test_the_pipelines_menu_picks_them_by_their_entrypoints(switching, monkeypat
     assert len(jobs) == 1, "the same: nothing to read"
     app.anchors = ["pkg.Model"]
     app.journal_menu.select("pkg.Model")
-    menu.select("constructed")
-    assert app.entrypoints == "constructed" and len(jobs) == 2, "an anchor shown: no read, only the setting"
+    menu.select("all")
+    assert app.entrypoints == "all" and len(jobs) == 2, "an anchor shown: no read, only the setting"
     app.journal_menu.select(dbxpipelines.PIPELINES)
-    assert len(jobs) == 3 and sources[-1][0] is None and sources[-1][3] == "constructed", "set before the pipelines are picked"
+    assert len(jobs) == 3 and sources[-1][0] is None and sources[-1][3] == "all", "set before the pipelines are picked"
 
 
-@pytest.mark.parametrize("flags, entrypoints", [({}, "all"),
+@pytest.mark.parametrize("flags, entrypoints", [({}, "constructed"),
+                                                ({"pipelines_all": True}, "all"),
                                                 ({"pipelines_with_constructed_entrypoints_only": True}, "constructed"),
                                                 ({"pipelines_with_journaled_entrypoints_only": True}, "journaled")])
 def test_the_cli_flags_set_the_menu(monkeypatch, flags, entrypoints):
@@ -1774,6 +1778,8 @@ def test_entrypoint_rows_are_each_datablocks_newest_entry_newest_first(tmp_path,
     row = {"datalake": str(tmp_path), "journal_entry_path": str(tmp_path)}
     df = dbxpipelines.entrypoint_rows([two.anchorkeypath, one.anchorkeypath, f"{tmp_path}/{one.anchor}/nothing"], row, n_workers=2)
     assert list(df["anchorkeypath"]) == [one.anchorkeypath, two.anchorkeypath] and list(df["event"]) == ["note", "build:end"]
+    diff = dbxpipelines.diff_frame(df, [str(h) for h in df["hash"]], "signature")   # as the diff window reads them
+    assert "spec.n" in diff.index
 
 
 def _documented_topics_():
@@ -1912,3 +1918,16 @@ def test_a_remote_read_instantiates_the_rows_own_entry_of_a_compacted_journal(mo
     assert dbxpipelines._remote_block_({"journal_entry_path": "/lake/A/.journal/A/journal/A-journal-compacted.parquet",
                                         "id": "mine"}, None) == "block"
     assert picked == ["mine"]
+
+
+def test_the_diff_window_offers_topics_and_shows_a_declaration_as_it_reads():
+    import dbx
+    import pandas as pd
+    from dbx.journals import _Declaration_
+
+    assert [m for m, _ in dbxpipelines.DIFF_MODES] == list(dbx.BuildJournalFrame.DIFF_MODES)
+    diff = pd.DataFrame({"h1": ["t", None, ("rows",), _Declaration_("DATAFILE('rows.csv')")],
+                         "h2": ["t", None, ("rows",), _Declaration_("DATAFILE('rows.parquet')")]},
+                        index=pd.Index(["tag", "VERSION", "TOPICS", "rows"], name="topics"), dtype=object)
+    text = dbxpipelines.diff_text(diff, {"h1": "one", "h2": "two"}, "topics")
+    assert "rows\n    h1   DATAFILE('rows.csv')\n    h2   DATAFILE('rows.parquet')" in text

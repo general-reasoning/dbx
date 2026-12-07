@@ -2,6 +2,7 @@
 Pipeline: a Datablock tree defined flat; PipeJournal: where every creation of one is recorded.
 """
 import os
+import sys
 from dataclasses import dataclass
 
 import pytest
@@ -510,6 +511,18 @@ def test_compact_unjournaled_removes_the_pipelines_not_journaled_but_spared(lake
     # Its entries gone, and its directory kept: compaction removes files, never a directory.
     assert os.path.isdir(os.path.join(lake, PipeJournal.ANCHOR, Quiet().anchor))
     assert not [f for f in _journal_files(lake) if f.startswith(os.path.join(PipeJournal.ANCHOR, Quiet().anchor))]
+
+
+def test_compact_a_class_not_importable_here_as_any_other(lake, monkeypatch):
+    """Renamed, removed, or importable only at a pinned revision: compacted as any other, its JOURNAL unchecked."""
+    for _ in range(2):
+        Flat(spec={'n': 1}).create()
+    monkeypatch.delattr(sys.modules[Flat.__module__], 'Flat')
+    frame = PipeJournal.UNSAFE_compact(dry_run=True)
+    assert list(frame['action']) == ['compacted'] and list(frame['note']) == ['']
+    frame = PipeJournal.UNSAFE_compact(unjournaled=True, OVERRIDE=True)
+    assert list(frame['action']) == ['compacted'] and list(frame['dropped']) == [1]
+    assert list(frame['note']) == ['not importable here; JOURNAL unchecked']
 
 
 def test_compact_asks_first(lake, monkeypatch):

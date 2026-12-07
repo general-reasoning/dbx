@@ -81,6 +81,8 @@ def sc_representation(name, **ops) -> SCRepresentationPipeline:
     }
     preset = dict(_preset_(presets, name))
     description = preset.pop('description')    # not a VAR field
+    # This explicit form constructs the pipeline itself, so the description goes to it directly; under
+    # @dbx.pipeline the pipeline exists before the function runs, and the function calls describe_pipeline.
     return SCRepresentationPipeline(spec=preset, tag=f"{__name__}.sc_representation:{name}",
                                     description=description, **ops)
 ```
@@ -178,13 +180,22 @@ def sc_representation(name, **ops) -> SCRepresentationPipeline:
 - **Every preset has a `description`.** A sentence or two saying what the preset
   is for and what sets it apart from its neighbours -- the tag names it, the
   description explains it. The function takes it out of the preset (it is not a
-  VAR field) and says it with `dbx.describe_pipeline(description)`. It is the
-  pipeline's alone: its `create` entry records it and hyp shows it under the tag.
-  Never pass the preset's description to the entrypoint or any datablock of the
-  tree: a datablock's `description=` is its own, for what that datablock is, and
-  one datablock may serve many presets. A call may override the pipeline's,
-  `sc_x(name, description='...')`; the function never receives that one.
-  (dbx 2026-12-07 and later.)
+  VAR field) and says it with `dbx.describe_pipeline(description)` -- or, in the
+  explicit form, where the function constructs the pipeline itself, passes it as
+  the pipeline's `description=`. It is the pipeline's alone: its `create` entry
+  records it and hyp shows it under the tag. Never pass the preset's description
+  to the entrypoint or any datablock of the tree: a datablock's `description=` is
+  its own, for what that datablock is, and one datablock may serve many presets.
+  A call may override the pipeline's, `sc_x(name, description='...')`; the
+  function never receives that one. (dbx 2026-12-07 and later.)
+  - **Composed presets.** Where presets are built from shared parts
+    (`dict(**recordings, **clips, **model)`), give a `description` to at most one
+    part -- or to none, composing it from the parts' fields in a helper -- so
+    the parts' dicts don't collide on the key. Call `describe_pipeline` once per
+    entrypoint, in the entrypoint itself: the last call during a pipeline's
+    creation wins, so a helper that also calls it overrides the entrypoint's.
+    A pipeline nested in the tree (`g(...).entry`) describes itself, and leaves
+    the outer one's description alone.
 - **Journal the builds, not the class.** Leave `JOURNAL` off, as it is by
   default, and pass the op `journal=True` where a pipeline is built to be
   looked up again: `sc_representation(name, journal=True).entry.build_tree()`.

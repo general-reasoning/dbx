@@ -37,7 +37,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from . import layout, store, summaries
+from . import layout, store, topicview
 from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
 from .docview import DocViewer, MarkdownDoc, Message
 
@@ -2179,7 +2179,7 @@ class HypDbxJournal(Hyp):
     def _datadict_items_(self, window):
         """The DATADICTs of the block *window* shows, as dropdown items -- each alone, then all of them -- for `view`."""
         try:
-            names = [name for name, _, _ in summaries.datadicts(_entry_(window.row))]
+            names = [name for name, _, _ in topicview.datadicts(_entry_(window.row))]
         except Exception:
             return []
         return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
@@ -2189,7 +2189,7 @@ class HypDbxJournal(Hyp):
         window = DocViewer(f"view {', '.join(names)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                            "keys as tables; arrays plotted against their <prefix>_step")
         self.push_viewer(window)
-        self.run_async(lambda: summaries.document(_entry_(row), names),
+        self.run_async(lambda: topicview.document(_entry_(row), names),
                        lambda got: window.set_doc(MarkdownDoc(got[0], images=got[1])),
                        failed=lambda line: window.set_doc(Message(line)))
 

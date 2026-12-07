@@ -1,4 +1,4 @@
-"""A datablock's DATADICTs as a document: their keys laid out as tables, their arrays as plots.
+"""A datablock's topics viewed by their declared schemas, as a document -- so far its DATADICTs: their keys laid out as tables, their arrays as plots.
 
 `datadicts` finds every `DATADICT` a journal entry's TOPICS declares -- a topic of its own, or a file in a
 `DATADIR` -- at the path the entry recorded. `document` reads each file (`.yaml`, `.yml`, `.json` or `.npz`) and

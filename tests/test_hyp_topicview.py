@@ -11,7 +11,7 @@ import yaml
 pygame = pytest.importorskip("pygame", reason="hyp is the [hyp] extra")
 
 from dbx.datablocks import DATADICT, DATADIR, Datablock
-from hyp import docview, summaries
+from hyp import docview, topicview
 
 pygame.init()
 
@@ -47,13 +47,13 @@ def entry(tmp_path):
 
 
 def test_every_datadict_is_found_at_its_recorded_path_a_directorys_too(entry):
-    found = summaries.datadicts(entry)
+    found = topicview.datadicts(entry)
     assert [name for name, _, _ in found] == ['config', 'summary/summary.yaml', 'summary/curves.npz']
     assert all(os.path.isfile(path) for _, path, _ in found)
 
 
 def test_keys_are_tabled_in_the_schemas_order_and_arrays_plotted_against_their_step(entry):
-    text, images = summaries.document(entry)
+    text, images = topicview.document(entry)
     assert '| steps | 3 |' in text and '| train.final_loss | 0.1 |' in text
     assert text.index('steps') < text.index('train.first_loss') < text.index('### table')
     assert '| question | agreement |' in text, "the column naming each row comes first"
@@ -64,19 +64,19 @@ def test_keys_are_tabled_in_the_schemas_order_and_arrays_plotted_against_their_s
 
 
 def test_only_the_datadicts_named_are_laid_out(entry):
-    text, images = summaries.document(entry, ('config',))
+    text, images = topicview.document(entry, ('config',))
     assert '## config' in text and 'summary' not in text and not images
 
 
 def test_a_dict_too_large_to_table_is_shown_as_its_yaml_after_the_rest():
-    big = {f"q{i}": {'a': i, 'b': {'c': i}} for i in range(summaries.LEAVES_MAX)}
-    parts = summaries.lay_out({'questions': big, 'clips': 2}, [], 'summary', {})
+    big = {f"q{i}": {'a': i, 'b': {'c': i}} for i in range(topicview.LEAVES_MAX)}
+    parts = topicview.lay_out({'questions': big, 'clips': 2}, [], 'summary', {})
     assert parts[0] == '| key | value |\n|---|---|\n| clips | 2 |'
     assert parts[-1].startswith('```yaml\nq0:')
 
 
 def test_an_image_alone_in_its_paragraph_is_drawn_from_the_documents_images(entry):
-    text, images = summaries.document(entry)
+    text, images = topicview.document(entry)
     doc = docview.MarkdownDoc(text, images=images)
     shown = [b for b in doc.blocks if b.kind == 'image']
     assert [b.text for b in shown] == sorted(images)
@@ -88,7 +88,7 @@ def test_an_image_alone_in_its_paragraph_is_drawn_from_the_documents_images(entr
 
 
 def test_a_doc_viewer_draws_below_the_header_of_the_one_it_was_opened_over(entry):
-    text, images = summaries.document(entry)
+    text, images = topicview.document(entry)
     surf = pygame.Surface((1200, 800))
     font = docview.FONTS.get(15)
     under = docview.DocViewer('under')

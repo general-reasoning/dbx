@@ -10,7 +10,7 @@ import dbx
 
 def _lake(tmp_path):
     root = tmp_path / 'lake'
-    for d in ('pkg.mod.Block', 'custom_anchor/k1', '.journal/exec', '.dbx'):
+    for d in ('pkg.mod.Block', 'custom_anchor/k1', '.exec/.journal', '.dbx'):
         (root / d).mkdir(parents=True)
     (root / 'stray.txt').write_text('not an anchor')
     return root

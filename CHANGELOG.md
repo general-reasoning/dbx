@@ -47,6 +47,10 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+- **The exec journal is under `<datalake>/.exec/.journal/`, was `<datalake>/.journal/exec/`** -- as the pipelines'
+  is under `.pipelines/.../.journal/`. `ExecJournal.ANCHOR` is `.exec`; `ExecJournal.dirpath`,
+  `write_exec_journal`, `read_exec_journal` and `ExecJournal.UNSAFE_compact` all go there. An exec journal at the
+  old place is not read: copy its files to the new one.
 - **`UNSAFE_compact`'s results: `unreadable`, was `kept`; a pipeline class not importable here is plain
   `compacted`.** `ExecJournal`, `BuildJournal` and `PipeJournal` -- the last newly -- count the entry files left as
   they are because they could not be read in `unreadable`; `kept` read as if no entry had been kept. A pipeline

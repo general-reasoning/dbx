@@ -508,7 +508,7 @@ def write_exec_journal(s: str,
                        success: bool | None = None,
                        exception: str | None = None,
                        traceback: str | None = None) -> dict:
-    """Record an exec expression string in the <datalake>/.journal/exec/ journal.
+    """Record an exec expression string in the <datalake>/.exec/.journal/ journal.
 
     `exec` holds *s* VERBATIM -- the string as it was typed, comment and all,
     so that a journal row can be re-run as it stands. `comment` holds the
@@ -535,8 +535,7 @@ def write_exec_journal(s: str,
     and `traceback` where, as Python prints it. Both are None for a command
     that succeeded. Returns the row as written.
     """
-    dbx_url = datalake or default_datalake() or './dbx'
-    exec_dir = os.path.join(dbx_url, '.journal', 'exec')
+    exec_dir = ExecJournal.dirpath(datalake)
     # DBX_STORAGE_OPTIONS by default, as the build journal's: an ssh datalake may be reachable only through them.
     if storage_options is None:
         storage_options = default_storage_options()
@@ -1301,7 +1300,7 @@ def read_exec_journal(datalake: str | None = None,
                       n_workers: int = 8,
                       index: str | None = None,
                       **filter_kwargs):
-    """Read recorded dbx.exec() entries from the <datalake>/.journal/exec/ journal.
+    """Read recorded dbx.exec() entries from the <datalake>/.exec/.journal/ journal.
 
     Returns an `ExecJournalFrame`, or the one `ExecJournalEntry` at *loc* or *iloc*.
     """
@@ -1311,7 +1310,7 @@ def read_exec_journal(datalake: str | None = None,
         n_workers = 8
 
     dbx_url = datalake or default_datalake() or './dbx'
-    exec_dir = os.path.join(dbx_url, '.journal', 'exec')
+    exec_dir = ExecJournal.dirpath(dbx_url)
     # DBX_STORAGE_OPTIONS by default, as the build journal's: an ssh datalake may be reachable only through them.
     if storage_options is None:
         storage_options = default_storage_options()
@@ -1371,19 +1370,23 @@ def read_exec_journal(datalake: str | None = None,
 
 
 class ExecJournal:
-    """The exec journal: one entry per `dbx.exec` command, under `{datalake}/.journal/exec/`.
+    """The exec journal: one entry per `dbx.exec` command, under `{datalake}/.exec/.journal/`.
 
     Written by `write_exec_journal`, read by `read_exec_journal` -- every `*.parquet`
     file there, each row an entry -- and compacted by `UNSAFE_compact`.
     """
+
+    # The directory under the datalake the journal is kept in, as `PipeJournal.ANCHOR` is the pipelines': a
+    # dot-directory, so `dbx.anchors` does not take it for an anchor. Its entries are in its `.journal/`.
+    ANCHOR = '.exec'
 
     # Where the compacted journal is, under the exec journal's directory.
     COMPACTED = 'exec-compacted.parquet'
 
     @classmethod
     def dirpath(cls, datalake=None) -> str:
-        """`{datalake}/.journal/exec`: *datalake* defaults to `DBX_DATALAKE`."""
-        return os.path.join(datalake or default_datalake() or './dbx', '.journal', 'exec')
+        """`{datalake}/.exec/.journal`: *datalake* defaults to `DBX_DATALAKE`."""
+        return os.path.join(datalake or default_datalake() or './dbx', cls.ANCHOR, '.journal')
 
     @classmethod
     def UNSAFE_compact(cls,

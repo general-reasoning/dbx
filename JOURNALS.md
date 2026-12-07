@@ -69,7 +69,7 @@ works on it.
 `dbx.exec` and `dbx.pprint` -- from Python or the shell -- record every
 command they run, whether it returns or raises, with its comment, its timing,
 its exception, its session and the journal entries it wrote. They are kept in
-`<datalake>/.journal/exec/`, where `datalake` is `DBX_DATALAKE`, whatever
+`<datalake>/.exec/.journal/`, where `datalake` is `DBX_DATALAKE`, whatever
 datalake the command's datablocks use.
 
 ```python
@@ -255,7 +255,7 @@ it replaced:
 
 | | compacts | into |
 |---|---|---|
-| `dbx.execjournal.UNSAFE_compact()` | the exec journal | `<datalake>/.journal/exec/exec-compacted.parquet` |
+| `dbx.execjournal.UNSAFE_compact()` | the exec journal | `<datalake>/.exec/.journal/exec-compacted.parquet` |
 | `dbx.pipejournal.UNSAFE_compact(anchors=None)` | each pipeline class's journal, every class by default | one file per class, under `.pipelines` |
 | `dbx.buildjournal.UNSAFE_compact(anchors=None)` | each anchor's journal -- an anchor, a class or a datablock, or a list -- every anchor by default | one file under the anchor, `.journal/<anchor>/journal/<anchor>-journal-compacted.parquet` |
 

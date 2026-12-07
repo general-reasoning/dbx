@@ -529,7 +529,7 @@ class TestExecOutcome:
 
     def test_a_row_from_before_the_columns_still_reads_first(self, tmp_path):
         dbx.exec("1 + 1")
-        exec_dir = os.path.join(str(tmp_path), '.journal', 'exec')
+        exec_dir = os.path.join(str(tmp_path), '.exec', '.journal')
         [f] = os.listdir(exec_dir)
         path = os.path.join(exec_dir, f)
         pd.read_parquet(path).drop(columns=['success', 'exception', 'traceback']).to_parquet(path)
@@ -590,7 +590,7 @@ class TestExecJournalShape:
     def test_a_row_under_the_old_column_name_still_reads(self, tmp_path):
         import os
         dbx.exec("Built(datalake=root, spec={'x': 1}).build()", Built=Built, root=str(tmp_path))
-        exec_dir = os.path.join(str(tmp_path), '.journal', 'exec')
+        exec_dir = os.path.join(str(tmp_path), '.exec', '.journal')
         [f] = os.listdir(exec_dir)
         old = pd.read_parquet(os.path.join(exec_dir, f)).rename(
             columns={'buildjournal_entries': 'written_entries'})
@@ -604,7 +604,7 @@ class TestExecJournalShape:
     def test_a_row_under_an_old_column_name_reads_under_buildjournal_entries(self, tmp_path, old_column):
         import os
         dbx.exec("Built(datalake=root, spec={'x': 1}).build()", Built=Built, root=str(tmp_path))
-        exec_dir = os.path.join(str(tmp_path), '.journal', 'exec')
+        exec_dir = os.path.join(str(tmp_path), '.exec', '.journal')
         [f] = os.listdir(exec_dir)
         written = pd.read_parquet(os.path.join(exec_dir, f))
         old = written.rename(columns={'buildjournal_entries': old_column})
@@ -1063,7 +1063,7 @@ class TestSessionIndex:
         dbx.exec("Built(datalake=root, spec={'x': 1}).write_journal_entry(event='note')  # not this row's",
                  Built=Built, root=str(tmp_path))
         shutil.rmtree(os.path.join(str(tmp_path), '.journal', 'sessions'))
-        exec_dir = os.path.join(str(tmp_path), '.journal', 'exec')
+        exec_dir = os.path.join(str(tmp_path), '.exec', '.journal')
         [f] = [f for f in os.listdir(exec_dir) if row['id'] in f]
         old = pd.read_parquet(os.path.join(exec_dir, f))
         old['buildjournal_entries'] = [list(b.buildjournal(session=row['session'])['entry_path'])]

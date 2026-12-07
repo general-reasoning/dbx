@@ -188,7 +188,7 @@ class TestExecJournalStorageOptions:
         real = fsspec.url_to_fs
 
         def url_to_fs(url, **kwargs):
-            if '/.journal/exec' in str(url):
+            if '/.exec/.journal' in str(url):
                 seen.append(kwargs)
             return real(url, **kwargs)
 

@@ -50,6 +50,20 @@ dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"        
   reads far faster over `ssh://` or `gs://`. `dry_run=True` checks it and
   changes nothing; without it, it asks first. See
   [Storage](#storage-compacting).
+- **A datalake on another host** is an `ssh://` URL: the host as `ssh` names
+  it -- a `Host` in `~/.ssh/config`, user, key and `ProxyJump` and all -- and
+  the datalake's path there, the directory holding `.journal`:
+
+  ```bash
+  export DBX_DATALAKE=ssh://host/path/to/datalake
+  unset DBX_STORAGE_OPTIONS
+  dbx.pprint "dbx.pipejournal(valid_only=True)"
+  DBX_DATALAKE=ssh://host/path/to/datalake dbx.pprint "dbx.execjournal()"   # for one command only
+  ```
+
+  The command's own exec-journal row is written there too. On the datalake's
+  own host, give the plain path, `/path/to/datalake`; the URL would have it
+  ssh into itself. More in [CLUSTERS.md](CLUSTERS.md#a-datalake-on-another-host-over-ssh).
 - **Queries are commands too.** Each `dbx.pprint` above is itself recorded in
   the exec journal, once it ends, so `dbx.execjournal(iloc=0)` is the command
   before it. Filter by `comment=` to find one command.
@@ -299,10 +313,17 @@ dbx.pprint "dbx.execjournal.UNSAFE_compact()"
 
 "Every anchor" is `dbx.anchors()`: the datalake's top-level directories, but
 those starting with a dot, so `.pipelines` and `.journal` -- the pipelines' and
-the exec journal -- are left to their own calls. Pass `datalake='ssh://...'`
-for another datalake, and `OVERRIDE=True` to skip the question, in a script.
-Before running for real, check that `verified` is True on every row of the
-dry run.
+the exec journal -- are left to their own calls. `OVERRIDE=True` skips the
+question, in a script. Before running for real, check that `verified` is
+True on every row of the dry run.
+
+**Over ssh.** Compaction reads every entry file once -- over ssh, the slow
+read it saves every reader afterwards. It runs faster on the datalake's own
+host, with `DBX_DATALAKE` the plain path, but works from any machine:
+
+```bash
+DBX_DATALAKE=ssh://host/path/to/datalake dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"
+```
 
 ## Appendix: the exec journal
 

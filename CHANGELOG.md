@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Compaction from the readers: `dbx.execjournal.UNSAFE_compact()`, `dbx.pipejournal.UNSAFE_compact()`,
+  `dbx.buildjournal.UNSAFE_compact(anchors)`** -- the `ExecJournal`, `PipeJournal` and `BuildJournal` calls, reached
+  as each journal is read. `BuildJournal.UNSAFE_compact` and `PipeJournal.UNSAFE_compact` take anchors as
+  `buildjournal` does: an anchor name, a Datablock class or a datablock, one or a list.
+- **DATABLOCKS.md: what a datablock is, and its names.** Writing one (`TOPICS` with markers, `VAR`, `__build__`,
+  `__read__`, an example that runs), `spec` (the `VAR` fields, in the hash) set against `ops` (operational keywords,
+  outside it), where it is stored, the other names -- `VAR`, `var`, `VERSION`, `TOPICS`, `hash`, `signature`, `tag`,
+  `anchor`, `key`, `env`, the old `kwargs` and `dfn` -- `env()`, and `quote()` / `cite()`. The README's Datablock
+  basics moved there, updated from `TOPICFILES` to `TOPICS` markers; DATASTACKS.md's "VAR vs Runtime Parameters"
+  points there.
+- **`dbx.pipejournal(valid_only=True)`: the pipelines whose entry datablocks have their data.** Stricter than
+  `construct_only`: an entrypoint counts only for a `PipeJournal.VALID_EVENTS` entry in its own journal -- a
+  `build:end` recording no `exception`, `UNSAFE_redirect`, `UNSAFE_copy_from:END` -- not for a note, touch or update,
+  nor an extra construction event. Also `PipeJournal.collect(valid_only=True)`.
+- **hyp: pipelines by their entry datablocks.** `hyp --journal --pipelines-constructed-entrypoints-only` and
+  `--pipelines-valid-entrypoints-only`, and the **all pipelines** menu in the top bar, show only the pipelines with a
+  constructed, or valid, entry datablock -- checked after `--filter` and before anything is embedded. `--filter` now
+  filters the pipelines too, and `--ece` is taken with any `--journal`. HYP.md is rewritten: a quickstart, and the
+  pipelines and datablocks journals contrasted.
 - **A build holds shared locks on its inputs; writers lock what they write; a ship locks a cluster's copy as its pods
   do (`dbx.db`).** With `DBX_DB` set, `build()` holds a shared lock on every Datablock in its VAR subtree -- not what
   `TREE_SKIP_*` exempts -- for the whole build, taken first in the order of their keys. `UNSAFE_clear`,
@@ -28,6 +47,19 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+- **`Datastack` has a module of its own, `dbx.datastacks`, and DATASTACK.md is DATASTACKS.md.** `Datastack`,
+  `InvalidBlocksError` and the callables a stack hands its executor (`UNSAFE_clear_block_callable`, the
+  `Datablock*Checker`s, ...) move out of `dbx.datablocks`, which keeps `Datablock`. `dbx.Datastack` is unchanged, and
+  `from dbx.datablocks import Datastack, InvalidBlocksError` still works, as do pickles made before the move. No hash
+  moves: a stack's hash is its own class's, not `Datastack`'s.
+- **The pin shim's source is `dbx/_pin_.py`, was `dbx/_pinshim_.py`.** It is still shipped to Ray workers as
+  `dbxpinshim.py`, its hook `dbxpinshim.setup`.
+- **One module for stills: `dbx.still_base` is merged into `dbx.stills`, and `BaseStill`, `BackendStill` are
+  `StillBase`, `StillBackend`.** `from dbx.stills import StillBackend`. Importing `dbx.stills` now needs neither torch
+  nor lightning, which is what the separate module was for: `Still` imports them when it trains, its Lightning
+  classes (`StillDataModule` and the training callbacks) are made on first use and pickle by reference as before, and
+  its `Sampler`, `Loader`, `split_indices` and `DataModule` are imported when first read. `dbx.stills` still offers
+  `ChunkShuffleSampler`, `ResumableDataLoader` and the split helpers by name. No still's hash moves.
 - **`dbx.image` is `dbx.container`.** The module that builds a container image of a venv's code -- `build`,
   `write_layer`, `acr_login` -- is named for the container, not the picture: `dbx.container.build(venv, ...)`.
 - **`dbx.env` is a module, and still makes speclines.** `dbx.env.DBX_RAY` reads a variable (see Added); called,

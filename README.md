@@ -96,42 +96,12 @@ print(df)
 
 ### Datablock
 
-A `Datablock` is the fundamental unit. Subclass it and implement:
-
-- **`__build__(self)`** — produce your outputs (write to `self.path(topic)`).
-- **`__read__(self, topic)`** — load and return the output for a topic.
-- **`TOPICFILES`** — dict mapping topic names to filenames.
-- **`VAR`** — dataclass defining your configuration schema.
-
-```python
-class MyDatablock(Datablock):
-    TOPICFILES = {'features': 'features.parquet', 'model': 'model.pt'}
-
-    @dataclass
-    class VAR(Datablock.VAR):
-        input_path: str = None
-        n_components: int = 64
-
-    def __build__(self):
-        # self.var.input_path, self.var.n_components are available
-        # Write outputs to self.path('features'), self.path('model')
-        ...
-```
-
-### Path Hierarchy
-
-Every Datablock maps to a deterministic directory tree:
-
-```
-{root}/{anchor}/{key}/{topic}/{TOPICFILE}
-```
-
-- **root** — storage root (local path or fsspec URL)
-- **anchor** — defaults to the fully-qualified class name
-- **key** — derived from the content hash and VERSION (configurable via `keyby`); a datablock's
-  tag is a label and stays out of it -- a tablet's too -- unless an explicit `keyby` includes the tag
-- **topic** — named output channel
-- **TOPICFILE** — the filename within the topic directory
+A `Datablock` is the unit of data: a class with `TOPICS` (its outputs), a
+`VAR` (its configuration), `__build__` and `__read__`. What it is constructed
+with is either identity -- its `spec`, which sets its hash and so its path --
+or operation -- its `ops`, like `n_workers`, which change how it is built but
+not what. See [DATABLOCKS.md](DATABLOCKS.md): writing one, `spec` vs `ops`,
+where it is stored, `env()`, and `quote()` / `cite()`.
 
 ### Datastack
 
@@ -158,7 +128,7 @@ stack = MyStack(url='/data', spec=dict(n_items=1000),
 stack.build()
 ```
 
-See [DATASTACK.md](DATASTACK.md) for `__split__` / `__stack__`, shared state and multi-GPU.
+See [DATASTACKS.md](DATASTACKS.md) for `__split__` / `__stack__`, shared state and multi-GPU.
 
 ### Datatablet & Datatable
 
@@ -197,59 +167,6 @@ Data in `Datatablet` / `Datatable` (and derived feature tables) follows a consis
 - **Datapoints / Observations (`obs`)**: The individual atomic data items (e.g. single vectors, tiles, or frames).
 - **Datapacks / Windows / Contexts / Sequences**: Datapoints are assembled into datapacks (also referred to as packs, windows, contexts, or sequences). A datapack can contain one or several datapoints. The length of the pack is fixed throughout the `Tablet` / `Table` by its `VAR` specification at build time. By default, single-datapoint packs are assumed (`pack_length = 1`).
 - **Slices & Columns**: A datapoint is composed of columns organized into `SLICES`. Individual columns are addressed by `(slice, column)` pairs (for example `("features_final", "features_final")` or `("labels", "class_id")`).
-
-### Configuration & `env()`
-
-Use `env()` to reference environment variables symbolically — the handle stays portable across machines:
-
-```python
-from dbx import env
-
-dblk = MyDatablock(url=env('DATA_ROOT'), spec=dict(input_path=env('INPUT_DIR')))
-# The handle contains "$dbx.getenv('DATA_ROOT')" instead of the resolved path
-```
-
-A specline stays the line wherever it is configured -- given in the spec or as
-a `VAR` default -- in the datablock's hash, its `quote()` and its `cite()`: the
-same configuration has the same hash on every machine. `dblk.var.input_path`
-is what it resolves to here.
-
-### `quote()` and `cite()`
-
-Two renderings of a datablock as text, with different jobs and one shared
-guarantee.
-
-- **`cite()` shows every identity-affecting setting at a glance.** Every
-  nested datablock is expanded in place, as an indented block of its own,
-  however deep the structure gets; every `VAR` field is shown, defaults
-  included; operational keyword arguments, its `ops` (`local`, `n_workers`, ...), are left out, as
-  they do not affect identity.
-- **`quote()` reproduces the datablock's operational behavior.** It is the
-  evaluable specline that makes the datablock again, its ops and
-  all, with nested datablocks written compactly, not expanded.
-- **Both make the same datablock, wherever they are evaluated.**
-  `dbx.eval(x.quote()).hash == dbx.eval(x.cite()).hash == x.hash`, and both
-  are relocatable: a specline naming no datablock -- `$dbx.getenv('ROOT')` --
-  stays the line, never what it resolves to on the machine that rendered it.
-  The tests hold both to this.
-
-```python
-x.cite()
-# $pkg.Model(
-#     spec={
-#         'data': $pkg.Data(
-#             spec={
-#                 'root': "$dbx.getenv('ROOT')",
-#             },
-#             tag=None,
-#         ),
-#         'lr': 0.1,
-#     },
-#     tag='TRAIN',
-# )
-x.quote()
-# "$pkg.Model(spec={'data': pkg.Data(spec={'root': dbx.getenv('ROOT')}, ...), 'lr': 0.1}, tag='TRAIN', local=..., ...)"
-```
 
 ### Callable Executors
 

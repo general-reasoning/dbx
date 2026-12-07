@@ -51,6 +51,38 @@ dblk.read('features')        # the DataFrame
 [defining-pipelines](.claude/skills/defining-pipelines/SKILL.md) skill says
 how a project lays out its datablocks and pipelines.
 
+## Topics
+
+`TOPICS` maps each topic's name to a marker that says how it is stored. A
+datablock's data lives at `{anchorkeypath}/{topic}`, and `dblk.path(topic)`
+gives the full path:
+
+| Marker | Stored as | `path(topic)` | Schema arguments |
+|---|---|---|---|
+| `DATAFILE('rows.csv')` | one file | `{akp}/{topic}/rows.csv` | none |
+| `DATADICT('meta.json', rows='int', run=dict(id='str'))` | one file holding a dict | `{akp}/{topic}/meta.json` | its keys, each a dtype name or a nested `dict(...)` |
+| `DATAFRAME('scenes.parquet', split='str', n='int')` | one file holding a table | `{akp}/{topic}/scenes.parquet` | its columns, in order, each a dtype name |
+| `DATADIR` | a directory | `{akp}/{topic}` | optionally the subdirectories and files it must contain: `DATADIR('meta', 'videos')`, nested with a dict, `{placeholder}` names ranged over by `over=` |
+| `DATASLICE(idx='int', image='jpeg')` | an MDS stream directory (`dbx.datatables`) | `{akp}/{topic}` | its columns, in order, each an MDS type or a `dict(...)` stored as `json` |
+| `SYNTHETIC` | nothing: computed on read | `None` | none |
+| `{'a': ..., 'b': ...}` | a group: each leaf a topic of its own | `{akp}/{group}/{leaf}/...`, from `path(group, leaf)` | its leaves' |
+
+`{akp}` is the datablock's `anchorkeypath`. Every marker takes `doc='...'`,
+which describes the topic in the journal and is kept out of the hash.
+
+**What re-keys a datablock.** The rendered `TOPICS` is part of the hash. A
+filename, a schema key or column, a declared subdirectory, and their order
+all count, so adding, dropping, retyping or reordering any of them gives a
+new hash. `doc=` does not. A schema documents a topic and is not checked when
+it is written. A datablock re-keyed by a change in `TOPICS` reaches what was
+built before through a specialization: see [REDIRECTIONS.md](REDIRECTIONS.md).
+
+**Older spellings.** A bare filename (`'rows.csv'`), `DIRTOPIC`, `SYNTOPIC`,
+`SLICETOPIC`, `DIR`, and a positional or `note=` description are older forms.
+They still read, but render differently from the markers, so moving a class
+to the markers re-keys it, and a `LegacyTopicsWarning` says how to keep its
+builds.
+
 ## Identity and operation: `spec` vs `ops`
 
 Every argument a datablock is constructed with is one of two kinds, and
@@ -184,5 +216,7 @@ x.quote()
 - [DATATABLES.md](DATATABLES.md) -- datasets as parallel streams, and
   [DATAPARTITION.md](DATAPARTITION.md) for splitting them.
 - [JOURNALS.md](JOURNALS.md) -- what every build records, and reading it back.
+- [REDIRECTIONS.md](REDIRECTIONS.md) -- reaching builds made under another
+  hash or anchor: specializations, redirections, consolidation.
 - [SHIPPING.md](SHIPPING.md), [CLUSTERS.md](CLUSTERS.md) -- moving datablocks
   between machines, and building them on clusters.

@@ -1402,7 +1402,9 @@ class ExecJournal:
         as they are, to `COMPACTED`, and the files read are removed. As in
         `BuildJournal.UNSAFE_compact`, the file is written aside and checked
         against the rows in memory first; *dry_run* writes and checks it,
-        then removes it. Returns what was done, `verified` among it.
+        then removes it. An unreadable file -- empty, say -- is left as it
+        is. Returns what was done: the `files` found, the `entries` read, the
+        files `removed` and those left `unreadable`, and `verified`.
         """
         log = log or Datalog()
         if storage_options is None:
@@ -1411,7 +1413,7 @@ class ExecJournal:
         fs, _ = fsspec.url_to_fs(exec_dir, **storage_options)
         compacted = os.path.join(fs._strip_protocol(exec_dir), cls.COMPACTED)
         files = sorted(fs.glob(os.path.join(exec_dir, '*.parquet'))) if fs.exists(exec_dir) else []
-        result = {'files': len(files), 'entries': 0, 'removed': 0, 'kept': 0, 'compacted': compacted}
+        result = {'files': len(files), 'entries': 0, 'removed': 0, 'unreadable': 0, 'compacted': compacted}
         if not files or files == [compacted]:
             return result
         if not dry_run and not UNSAFE_allowed(f"ExecJournal.UNSAFE_compact of {len(files)} file(s) in {exec_dir}",
@@ -1426,7 +1428,7 @@ class ExecJournal:
             log.warning(f"ExecJournal.UNSAFE_compact: leaving unreadable {file}: {err}")
         table = pd.concat([df for _, df in read], ignore_index=True)
         removed = [f for f, _ in read if f != compacted]
-        result.update(entries=len(table), removed=len(removed), kept=len(files) - len(read))
+        result.update(entries=len(table), removed=len(removed), unreadable=len(files) - len(read))
         BuildJournal._write_compacted_(fs, table, compacted, dry_run=dry_run)
         result['verified'] = True
         if dry_run:
@@ -4365,14 +4367,16 @@ class BuildJournal:
         as they are, to `COMPACTED`; the entry files read are removed, with the
         directories under the anchor they leave empty -- an
         entry recording a redirection too, since a block finds its own by
-        hash (`read_hash`), compacted or not. Side files are not touched. *anchors* -- anchor names, Datablock classes or datablocks, one or several, as `buildjournal` takes them -- default to `dbx.anchors`, and the anchors are
+        hash (`read_hash`), compacted or not. An unreadable entry file -- empty,
+        say -- is left as it is. Side files are not touched. *anchors* -- anchor names, Datablock classes or datablocks, one or several, as `buildjournal` takes them -- default to `dbx.anchors`, and the anchors are
         compacted on a *parallelization* executor of *n_workers*.
 
         The compacted file is written aside, read back and checked against the
         rows in memory before it replaces the old one and the entry files are
         removed; a mismatch raises, the journal as it was. *dry_run* writes and
         checks it, then removes it, and touches nothing else. Returns one row
-        per anchor, `verified` among its columns.
+        per anchor: its `files`, the `entries` read, the files `removed` and
+        those left `unreadable`, and `verified`.
         """
         datalake = datalake or default_datalake()
         if datalake is None:
@@ -4385,7 +4389,7 @@ class BuildJournal:
         one = isinstance(anchors, (str, type)) or hasattr(anchors, 'anchor')
         anchors = [_anchor_of_(a) for a in ([anchors] if one else anchors)]
         if not anchors:
-            return pd.DataFrame(columns=['anchor', 'files', 'entries', 'kept', 'removed', 'compacted', 'dirs'])
+            return pd.DataFrame(columns=['anchor', 'files', 'entries', 'unreadable', 'removed', 'compacted', 'dirs'])
         if not dry_run and not UNSAFE_allowed(
                 f"{cls.__name__}.UNSAFE_compact of {len(anchors)} anchor(s) under {datalake}", OVERRIDE=OVERRIDE):
             return None
@@ -4410,14 +4414,14 @@ class BuildJournal:
         compacted = os.path.join(anchordirpath, cls.COMPACTED.format(anchor=anchor))
         files = cls._journal_files_(fs, anchordirpath, n_workers=8, log=log)
         frames = cls._read_files_(fs, files, n_workers=8, log=log, desc=f"Reading {anchor} journal files")
-        kept, absorbed = [], []
+        unreadable, absorbed = [], []
         for file, df in zip(files, frames):
             if df is None:
-                kept.append(file)          # unreadable: left as it is
+                unreadable.append(file)          # left as it is
             else:
                 absorbed.append((file, df.drop(columns=['entry_path'], errors='ignore')))
         row = {'anchor': anchor, 'files': len(files), 'entries': sum(len(df) for _, df in absorbed),
-               'kept': len(kept), 'removed': 0, 'compacted': compacted}
+               'unreadable': len(unreadable), 'removed': 0, 'compacted': compacted}
         if not absorbed or (len(absorbed) == 1 and fs_full_path(fs, absorbed[0][0]) == fs_full_path(fs, compacted)):
             return row
         table = pd.concat([df for _, df in absorbed], ignore_index=True)
@@ -4430,7 +4434,7 @@ class BuildJournal:
         fs.rm(removed)
         row['dirs'] = cls._remove_emptied_dirs_(fs, removed, anchordirpath)
         log.info(f"{cls.__name__}.UNSAFE_compact: {anchor}: {row['entries']} entries from {len(absorbed)} file(s) "
-                 f"into {compacted}; {len(kept)} kept, {row['dirs']} emptied dir(s) removed")
+                 f"into {compacted}; {len(unreadable)} unreadable left, {row['dirs']} emptied dir(s) removed")
         return row
 
     @staticmethod
@@ -4956,7 +4960,8 @@ class PipeJournal(BuildJournal):
         executor of *n_workers*, and *dry_run* writes and checks the compacted
         file, removes nothing, and says what would go. Returns one row per
         pipeline class: its `entries` and those `dropped`, its files
-        `before`, `removed` and `after`, what was done with it, and a `note`
+        `before`, `removed` and `after` -- an unreadable one, empty say, left
+        as it is and counted in `unreadable` -- what was done with it, and a `note`
         -- with *unjournaled*, that a class not importable here had its
         `JOURNAL` unchecked.
         """
@@ -5050,12 +5055,13 @@ class PipeJournal(BuildJournal):
         after = len(files) - len(removed) + written
         # Only *unjournaled* asks for `JOURNAL`; a class not importable here can't say it, and so keeps its creations.
         note = 'not importable here; JOURNAL unchecked' if unjournaled and on is None else ''
+        unreadable = len(entry_files) - len(absorbed)
         log.info(f"PipeJournal.UNSAFE_compact(): {anchor}: {action}, {len(dropped)} of {len(table)} entries dropped, "
-                 f"{len(removed)} of {len(files)} files, {dirs} emptied dir(s) removed{' (dry run)' if dry_run else ''}"
-                 f"{f' ({note})' if note else ''}")
+                 f"{len(removed)} of {len(files)} files, {dirs} emptied dir(s) removed, {unreadable} unreadable left"
+                 f"{' (dry run)' if dry_run else ''}{f' ({note})' if note else ''}")
         return {'pipeline': anchor, 'journal': on, 'entries': len(table), 'dropped': len(dropped),
-                'before': len(files), 'removed': len(removed), 'after': after, 'dirs': dirs, 'action': action,
-                'note': note}
+                'before': len(files), 'removed': len(removed), 'after': after, 'unreadable': unreadable, 'dirs': dirs,
+                'action': action, 'note': note}
 
     # 4. Helpers -----------------------------------------------------------
 

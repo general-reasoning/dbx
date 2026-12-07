@@ -281,8 +281,12 @@ journal is. The same calls are `ExecJournal`'s, `PipeJournal`'s and
   entry file, so the next compaction folds in what was written since -- and,
   for pipelines, drops the `create` entries that have piled up again.
 
+- **An unreadable entry file** -- empty, say -- is left as it is, as reading
+  skips it, and counted in `unreadable`.
+
 Each returns a frame of what it did: one row per anchor, with `verified` among
-its columns (the exec journal's, a dict). They run on `parallelization=` with
+its columns (the exec journal's, a dict) and `unreadable`, the files left as
+they are. They run on `parallelization=` with
 `n_workers=`, `'multithreading'` by default.
 
 ## Appendix: the exec journal

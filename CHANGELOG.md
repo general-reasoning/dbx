@@ -47,6 +47,12 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+- **`UNSAFE_compact`'s results: `unreadable`, was `kept`; a pipeline class not importable here is plain
+  `compacted`.** `ExecJournal`, `BuildJournal` and `PipeJournal` -- the last newly -- count the entry files left as
+  they are because they could not be read in `unreadable`; `kept` read as if no entry had been kept. A pipeline
+  class that does not import here -- renamed, removed, or importable only at a pinned revision -- was reported as
+  `compacted: class no longer imports`, as if its entries were dropped for it; it is `compacted`, and with
+  `unjournaled=True` its row's new `note` says `not importable here; JOURNAL unchecked`.
 - **`Datastack` has a module of its own, `dbx.datastacks`, and DATASTACK.md is DATASTACKS.md.** `Datastack`,
   `InvalidBlocksError` and the callables a stack hands its executor (`UNSAFE_clear_block_callable`, the
   `Datablock*Checker`s, ...) move out of `dbx.datablocks`, which keeps `Datablock`. `dbx.Datastack` is unchanged, and

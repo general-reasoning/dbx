@@ -170,6 +170,18 @@ def test_compact_a_class_not_importable_here_as_any_other(lake, monkeypatch):
     assert list(frame['note']) == ['not importable here; JOURNAL unchecked']
 
 
+def test_an_unreadable_pipeline_journal_file_is_left_as_it_is(lake):
+    for _ in range(2):
+        Flat(spec={'n': 1}).create()
+    entry = next(f for f in _journal_files(lake) if f.endswith('.parquet') and '/journal/' in f)
+    empty = os.path.join(lake, os.path.dirname(entry), 'empty.parquet')     # beside an entry file
+    open(empty, 'wb').close()
+    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    assert list(frame['unreadable']) == [1] and list(frame['dropped']) == [1]
+    assert os.path.exists(empty)
+    assert len(PipeJournal.read(PipeJournal.ANCHOR, datalake=lake)) == 1
+
+
 def test_compact_asks_first(lake, monkeypatch):
     for _ in range(2):
         Flat(spec={'n': 1}).create()

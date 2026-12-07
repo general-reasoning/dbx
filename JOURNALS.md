@@ -210,6 +210,7 @@ The columns that matter most:
 | column | holds |
 |---|---|
 | `anchor`, `hash`, `key`, `tag`, `version` | which datablock |
+| `description` | what the datablock is, in words: its `description=`; a pipeline's, its preset's (`dbx.describe_pipeline`) |
 | `event` | `build:end`, `build:exception`, `UNSAFE_redirect`, `note`, ... |
 | `datetime` | when, as a datetime |
 | `revision`, `gitrepo` | the code it was built with |

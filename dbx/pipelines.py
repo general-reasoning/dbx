@@ -14,6 +14,7 @@ its root -- an entrypoint function -- its arguments the pipeline's VAR: a
 `Pipeline.runner` runs a call on the pipeline's entrypoint elsewhere -- a Kueue Job (`dbx.kube`) --
 journals it, and lists, watches and cancels its runs: a `dbx.clusters.Runner`.
 """
+import contextvars
 import dataclasses
 import functools
 import inspect
@@ -28,7 +29,12 @@ from . import clusters as _clusters_
 from .clusters import Runner
 
 
-__all__ = ['Pipeline', 'PipelineFromEntrypointFn', 'pipeline', 'entrypoint_tag']
+__all__ = ['Pipeline', 'PipelineFromEntrypointFn', 'pipeline', 'entrypoint_tag', 'describe_pipeline']
+
+
+# The pipeline whose `__create__` is running: what `describe_pipeline` describes. A context variable, so a pipeline
+# created within another's tree describes itself and leaves the outer one as it was.
+_CREATING_ = contextvars.ContextVar('dbx.pipelines._CREATING_', default=None)
 
 
 class Pipeline(Datablock):
@@ -98,7 +104,12 @@ class Pipeline(Datablock):
         The entrypoint is given this pipeline's `id` as its `pipeline`, which its tree hands down, and
         the `create` entry is written with that `id`: every entry the tree's build writes points to it.
         """
-        entrypoint = self.__create__()
+        self._preset_description_ = None
+        creating = _CREATING_.set(self)
+        try:
+            entrypoint = self.__create__()
+        finally:
+            _CREATING_.reset(creating)
         if not isinstance(entrypoint, Datablock):
             raise TypeError(f"{self.__class__.__name__}.__create__() returned a "
                             f"{type(entrypoint).__name__}, not the Datablock at the root of its tree")
@@ -139,6 +150,20 @@ class Pipeline(Datablock):
     def entrypath(self) -> str:
         """The entrypoint's anchorkeypath."""
         return self.entrypoint.anchorkeypath
+
+    @property
+    def description(self) -> str | None:
+        """What this pipeline is, in words: the call's `description=`, else its preset's, which creates the tree.
+
+        A preset's description is said within `__create__`, by `describe_pipeline`, and recorded in the `create`
+        entry. It is the pipeline's alone: its entrypoint and the rest of its tree carry descriptions of their own,
+        or none.
+        """
+        if self._description_ is not None:
+            return self._description_
+        if '_preset_description_' not in self.__dict__:
+            self.create()
+        return self._preset_description_
 
     @property
     def operational(self) -> dict:
@@ -243,6 +268,24 @@ def entrypoint_tag(fn, name: str) -> str:
     return f"{fn.__module__}.{fn.__qualname__}:{name}"
 
 
+def describe_pipeline(description: str | None) -> None:
+    """Describe the pipeline whose tree is being created: called by its entrypoint function, with its preset's description.
+
+        @pipeline
+        def juice(name, **ops):
+            preset = dict(presets[name])
+            describe_pipeline(preset.pop('description'))
+            ...
+
+    The description is the pipeline's -- its `description`, recorded in its `create` entry -- and no datablock's
+    of its tree. A `description=` the pipeline was called with comes first. Outside a pipeline's creation -- the
+    function called undecorated, say -- it does nothing.
+    """
+    creating = _CREATING_.get()
+    if creating is not None:
+        creating._preset_description_ = description
+
+
 def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     """*fn*, returning a `PipelineFromEntrypointFn` rather than the tree it arranges.
 
@@ -265,8 +308,13 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     record in the `PipeJournal`. Within a function, another entrypoint's block is held as `g(...).entry`:
     a block held directly hashes as its quote does. A `**kwargs` of the function's is operational:
     passed through, never a VAR, and refusing a `var_*`. `datalake=` is every pipeline's -- where
-    it is journaled -- and passed to the function only when the function takes one; so is `journal=`,
-    the pipeline's own (`journal=True`: its creation is journaled), which the function never gets.
+    it is journaled -- and passed to the function only when the function takes one; so are `journal=`,
+    the pipeline's own (`journal=True`: its creation is journaled), and `description=`: the function gets neither.
+
+    A preset may carry a `description`, what it is in words: the function takes it out of the preset -- it is no
+    VAR -- and says it with `describe_pipeline(description)`. That describes the pipeline, not the root datablock
+    or any other of its tree. The pipeline's `description` is the preset's, unless the call gave one of its own,
+    and its `create` entry records it.
 
     `@pipeline` or `@pipeline(tag=...)`: each pipeline is tagged *tag*, by default the function's
     fully qualified name, `module.qualname` -- several projects may write to one journal -- to filter
@@ -331,9 +379,10 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
         return cache[key]
 
     def arrange(*args, **kwargs):
-        # The pipeline's datalake, where it is journaled, given to fn only when fn takes one; and journal=, never.
+        # The pipeline's datalake, where it is journaled, given to fn only when fn takes one; journal= and
+        # description=, the pipeline's own, never.
         datalake = None if 'datalake' in sig.parameters else kwargs.pop('datalake', None)
-        journal_op = {} if 'journal' in sig.parameters or 'journal' not in kwargs else {'journal': kwargs.pop('journal')}
+        own = {k: kwargs.pop(k) for k in ('journal', 'description') if k in kwargs and k not in sig.parameters}
         bound = sig.bind(*args, **kwargs)
         if leading and leading[0] == 'name' and bound.arguments.get('name', ...) is None:
             return fn(*args, **kwargs)
@@ -353,7 +402,7 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
                 ops[k] = v
         datalake = ops.pop('datalake', datalake)
         name = spec.get('name') if leading and leading[0] == 'name' else None
-        return cls(spec=spec, datalake=datalake, tag=f"{tag}:{name}" if isinstance(name, str) else tag, **ops, **journal_op)
+        return cls(spec=spec, datalake=datalake, tag=f"{tag}:{name}" if isinstance(name, str) else tag, **ops, **own)
 
     entry.Pipeline = cls
     entry.function = fn

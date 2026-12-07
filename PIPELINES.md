@@ -18,10 +18,11 @@ from orchard_datablocks import Apples, Juice
 @dbx.pipeline                        # not journaled: a build asks, with journal=True
 def juice(name, **ops):
     presets = {
-        'orchard_small': dict(n=4, ratio=0.5),
-        'orchard_large': dict(n=400, ratio=0.25),
+        'orchard_small': dict(n=4, ratio=0.5, description='a few apples, half pressed: a smoke test'),
+        'orchard_large': dict(n=400, ratio=0.25, description='the whole orchard, a quarter pressed'),
     }
     p = presets[name]
+    dbx.describe_pipeline(p['description'])             # the pipeline's, not the datablocks'
     tag = dbx.entrypoint_tag(juice, name)               # 'orchard.juice:orchard_small'
     apples = Apples(spec={'n': p['n']}, tag=tag)
     return Juice(spec={'apples': apples, 'ratio': p['ratio']}, tag=tag, **ops)
@@ -94,6 +95,22 @@ and their journal entries and hyp points: `tag='orchard.juice'`, or just
 The function must not take a `tag` parameter of its own: the decorator
 already passes the tag to the pipeline class. A tag is a label, not part of
 the path, so tagging a datablock that is already built does not move it.
+
+## The description
+
+A tag names a pipeline; a **description** says what it is, in words. Give
+each preset a `description` and say it with `dbx.describe_pipeline`, as
+`juice` does. It is not a VAR field. It describes the pipeline only: the
+entrypoint and the rest of the tree don't get it. A call may give its own,
+`juice('orchard_small', description='...')`, which comes first; the function
+never receives it. The pipeline's `create` entry records the description, in
+its `description` column, and hyp shows it under the tag. Asking for
+`p.description` creates the tree, as `p.entry` does: the function says it.
+
+Every datablock takes `description=` too, `None` by default: operational,
+like the tag -- out of the hash and the path -- and recorded in each journal
+entry (`entry.description`). A datablock's description is its own, set
+where it is constructed; a pipeline's preset never sets it.
 
 ## The session
 

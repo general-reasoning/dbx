@@ -1,6 +1,6 @@
 ---
 name: defining-pipelines
-description: How a project defines its dbx pipelines and implements their Datablocks - one XXXPipeline(dbx.Pipeline) class plus one xxx(name, **ops) function per pipeline, presets keyed by name feeding a flat XXXPipeline.VAR, @dbx.pipeline on the entrypoint function, one qualified tag module.qualname:name shared by the pipeline and its datablocks (dbx.entrypoint_tag), preset names prefixed with what they are built over, the tree's VARs built from the pipeline VAR only, every VAR and TOPICS spelled out in its own class (VAR subclasses Pipeline.VAR or Datablock.VAR directly, every field written), **ops reserved for runtime behavior and handed on with self.operational, imports from dbx only, machine-specific defaults in the project's env module, no datalake handling in code, __build__ resuming topic by topic (every topic checked before it is built), and __read__ returning the data of one explicitly named topic (no default, no fallthrough, never a path, None when nothing sensible to read). Load when writing or reviewing a project's pipelines or Datablocks, adding a preset, or deciding whether a setting is identity (VAR) or operational (ops).
+description: How a project defines its dbx pipelines and implements their Datablocks - one XXXPipeline(dbx.Pipeline) class plus one xxx(name, **ops) function per pipeline, presets keyed by name feeding a flat XXXPipeline.VAR, @dbx.pipeline on the entrypoint function, one qualified tag module.qualname:name shared by the pipeline and its datablocks (dbx.entrypoint_tag), preset names prefixed with what they are built over, a description on every preset (dbx.describe_pipeline, the pipeline's alone, shown by hyp), the tree's VARs built from the pipeline VAR only, every VAR and TOPICS spelled out in its own class (VAR subclasses Pipeline.VAR or Datablock.VAR directly, every field written), **ops reserved for runtime behavior and handed on with self.operational, imports from dbx only, machine-specific defaults in the project's env module, no datalake handling in code, __build__ resuming topic by topic (every topic checked before it is built), and __read__ returning the data of one explicitly named topic (no default, no fallthrough, never a path, None when nothing sensible to read). Load when writing or reviewing a project's pipelines or Datablocks, adding a preset, or deciding whether a setting is identity (VAR) or operational (ops).
 ---
 
 # Defining pipelines
@@ -74,10 +74,15 @@ def sc_representation(name, **ops) -> SCRepresentationPipeline:
     val_scenery = dict(dataroot=env.SCENES_DATAROOT, splits=('val',))
     stage3 = dict(checkpoint='checkpoints/stage3.pt')
     presets = {
-        'nuscenes_08-14-2026_stage3_val': dict(**val_scenery, **stage3, split='val'),
-        'nuscenes_08-14-2026_stage3_val_smoke': dict(**val_scenery, **stage3, split='val', max_scenes=2),
+        'nuscenes_08-14-2026_stage3_val': dict(**val_scenery, **stage3, split='val',
+                                               description='Stage-3 SR over the nuScenes val split'),
+        'nuscenes_08-14-2026_stage3_val_smoke': dict(**val_scenery, **stage3, split='val', max_scenes=2,
+                                                     description='the same, over 2 scenes: a smoke test'),
     }
-    return SCRepresentationPipeline(spec=presets[name], tag=f"{__name__}.sc_representation:{name}", **ops)
+    preset = dict(_preset_(presets, name))
+    description = preset.pop('description')    # not a VAR field
+    return SCRepresentationPipeline(spec=preset, tag=f"{__name__}.sc_representation:{name}",
+                                    description=description, **ops)
 ```
 
 ## The rules
@@ -168,6 +173,16 @@ def sc_representation(name, **ops) -> SCRepresentationPipeline:
   A tag filter matches by containment, so `tag='nuscenes_08-14-2026_stage3_val'` still finds
   them. A tag is only a label: tagging a datablock that is already built doesn't
   move it or change its hash.
+- **Every preset has a `description`.** A sentence or two saying what the preset
+  is for and what sets it apart from its neighbours -- the tag names it, the
+  description explains it. The function takes it out of the preset (it is not a
+  VAR field) and says it with `dbx.describe_pipeline(description)`. It is the
+  pipeline's alone: its `create` entry records it and hyp shows it under the tag.
+  Never pass the preset's description to the entrypoint or any datablock of the
+  tree: a datablock's `description=` is its own, for what that datablock is, and
+  one datablock may serve many presets. A call may override the pipeline's,
+  `sc_x(name, description='...')`; the function never receives that one.
+  (dbx 2026-12-07 and later.)
 - **Journal the builds, not the class.** Leave `JOURNAL` off, as it is by
   default, and pass the op `journal=True` where a pipeline is built to be
   looked up again: `sc_representation(name, journal=True).entry.build_tree()`.
@@ -349,7 +364,8 @@ and journals a call that passes `journal=True`. Use it, and tag the datablocks w
 @dbx.pipeline
 def sc_representation(name, **ops):
     presets = {...}                      # as above
-    v = _preset_(presets, name)
+    v = dict(_preset_(presets, name))
+    dbx.describe_pipeline(v.pop('description'))   # every preset has one: the pipeline's, not a VAR field
     tag = dbx.entrypoint_tag(sc_representation, name)
     scenery = SCScenery(spec=..., tag=tag)
     return SCRepresentation(spec=dict(scenery=scenery, ...), tag=tag, **ops)
@@ -362,7 +378,9 @@ def sc_representation(name, **ops):
 - `**ops` are operational: passed to the function, out of every hash. Hand
   them to the datablocks that use them as `**ops`.
 - Don't declare a `tag` parameter: the decorator passes one to the pipeline
-  class, and a second would arrive in `**ops`.
+  class, and a second would arrive in `**ops`. Nor a `description` parameter:
+  the description comes from the preset, and one given to the call is the
+  pipeline's own.
 - Calls are cached per process by all their arguments, so a pipeline other
   pipelines nest is created, and journaled, once.
 

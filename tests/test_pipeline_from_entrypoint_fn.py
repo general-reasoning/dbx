@@ -5,7 +5,7 @@ import pytest
 
 import dbx
 from dbx.datablocks import DATAFILE, Datablock
-from dbx.pipelines import PipelineFromEntrypointFn, entrypoint_tag, pipeline
+from dbx.pipelines import PipelineFromEntrypointFn, describe_pipeline, entrypoint_tag, pipeline
 
 
 class Leaf(Datablock):
@@ -233,3 +233,36 @@ def test_a_call_journals_with_journal_true_what_its_decorator_does_not(lake):
     assert len(dbx.pipejournal(datalake=lake)) == 0
     quiet('a', journal=True).entry.build()
     assert list(dbx.pipejournal(datalake=lake)['tag']) == [f"{__name__}.{quiet.__qualname__}:a"]
+
+
+
+@pipeline(journal=True)
+def described(name, *, datalake=None):
+    presets = {'a': dict(n=1, description='the leaf of one'),
+               'b': dict(n=2)}
+    preset = dict(presets[name])
+    describe_pipeline(preset.pop('description', None))
+    inner = leaf(name, datalake=datalake)    # a pipeline in the tree: described by its own function, not this one
+    return Leaf(datalake=datalake, spec=preset, tag=entrypoint_tag(described, name), description=inner.description)
+
+
+def test_a_presets_description_is_its_pipelines_alone(lake):
+    p = described('a')
+    assert p.description == 'the leaf of one'
+    assert p.entry.description is None, "not the entrypoint's: the pipeline's alone"
+    assert leaf('a').description is None, "nor a pipeline's created within the tree"
+    assert described('b').description is None
+    assert dbx.pipejournal(datalake=lake, tag='described:a').iloc[0]['description'] == 'the leaf of one'
+
+
+def test_a_pipelines_own_description_comes_first_and_never_reaches_the_function(lake):
+    p = described('a', description='given at the call')
+    assert p.description == 'given at the call' and p.entry.description is None
+    assert 'description' not in p.operational
+    assert p.hash == described('a').hash
+    rows = dbx.pipejournal(datalake=lake, tag='described:a')
+    assert set(rows['description']) == {'given at the call'}
+
+
+def test_describing_outside_a_pipelines_creation_does_nothing():
+    describe_pipeline('nothing to describe')

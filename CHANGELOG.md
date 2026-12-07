@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`description=`: what a datablock is, in words.** Every Datablock takes it, `None` by default; operational, as
+  `tag` is -- out of the hash, the path and `ops`, and out of `quote()` while `None` -- and recorded in every journal
+  entry, in the `description` column (`entry.description`). A pipeline preset carries one, which the entrypoint
+  function says with `dbx.describe_pipeline(description)`: the pipeline's alone, never its entrypoint's or any
+  datablock's of its tree. A call's own (`sc_x(name, description='...')`, never passed to the function) comes first;
+  the `create` entry records it. hyp shows it under the tag (setting **descriptions**), its first line on the map and
+  the whole of it in full. See PIPELINES.md.
 - hyp `--journal`: a line at the bottom of the window gives the dbx call
   that reads what is shown, as a dataframe -- e.g.
   `dbx.pipejournal(constructed_entrypoints_only=True, tag='...')` -- and

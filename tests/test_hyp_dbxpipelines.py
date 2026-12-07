@@ -1023,6 +1023,18 @@ def test_a_blocks_tag_is_under_its_label_and_the_datetime_after_it_or_below(jour
     app.label(0, app.__point_label__(0), app.sublabel(0))  # three lines draw
     app.snap.points[0]["row"]["tag"] = "None"
     assert app.sublabel(0) == "2026-10-13 10:00", "dbx writes a missing tag as None"
+
+
+def test_a_description_is_below_the_tag_its_first_line_unless_in_full(journal_app):
+    app = journal_app
+    app.snap.points[0]["row"]["description"] = "the second model\ntrained twice"
+    assert app.sublabel(0) == "pkg.models:SECOND\nthe second model\n2026-10-13 10:00"
+    assert app.sublabel(0, full=True) == "pkg.models:SECOND\nthe second model\ntrained twice\n2026-10-13 10:00"
+    app.settings["descriptions"] = False
+    assert app.sublabel(0) == "pkg.models:SECOND · 2026-10-13 10:00"
+    app.settings["descriptions"] = True
+    app.snap.points[0]["row"]["description"] = "None"
+    assert app.sublabel(0) == "pkg.models:SECOND · 2026-10-13 10:00", "dbx writes a missing description as None"
     app._toggle_setting_("tags")
     assert app.sublabel(1) == "2026-10-12 10:00"
 

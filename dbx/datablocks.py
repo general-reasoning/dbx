@@ -1749,7 +1749,7 @@ class Datablock:
         'hash', 'code', 'tree', 'pipeline', 'session', 'id',
         'datetime', 'build:start:datetime', 'build:end:datetime',
         'version', 'dbx_version', 'revision',
-        'datalake', 'anchor', 'keyby', 'key', 'anchorkeypath', 'tag',
+        'datalake', 'anchor', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
         'topics', 'paths', 'slices', 'note',
         'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'type', 'env',
         'gitrepo', 'entry_path', 'event',
@@ -2566,6 +2566,9 @@ class Datablock:
         spec: Optional[Union[str, dict]] = None,
         anchor: str = None,
         tag: str|None = None,
+        # What the datablock is, in words, for a reader: recorded in its journal entries, and shown by hyp under
+        # its tag. Operational, as `tag` is: out of its hash, and out of its quote while None.
+        description: str|None = None,
         info: bool = None,
         verbose: bool = None,
         debug: bool = None,
@@ -2644,6 +2647,7 @@ class Datablock:
             'spec': spec,
             'anchor': anchor,
             'tag': tag,
+            'description': description,
             'info': info,
             'verbose': verbose,
             'debug': debug,
@@ -2790,6 +2794,9 @@ class Datablock:
         self._tag_ = _unquote(state.get('tag'))
         if self._tag_ == 'None':
             self._tag_ = None
+        self._description_ = _unquote(state.get('description'))
+        if self._description_ == 'None':
+            self._description_ = None
         
         self._revision_ = _unquote(state.get('revision'))
         if self._revision_ == 'None':
@@ -6438,6 +6445,11 @@ class Datablock:
         return self._tag_
 
     @property
+    def description(self) -> str | None:
+        """What this datablock is, in words: its `description=`, or None. Recorded in its journal entries; not in its hash."""
+        return self._description_
+
+    @property
     def key(self):
         """Return the key component based on self.keyby."""
         if self.keyby is None:
@@ -8101,7 +8113,8 @@ class Datablock:
             # mentioned the feature says -- and saying it out loud in every
             # quote() would move the recorded text of blocks that have nothing
             # to do with specializations.
-            and not (k in ('use_specializations', 'SPECIALIZATIONS', 'TABLET_SPECIALIZATIONS', 'BLOCK_SPECIALIZATIONS') and v is None)
+            and not (k in ('use_specializations', 'SPECIALIZATIONS', 'TABLET_SPECIALIZATIONS', 'BLOCK_SPECIALIZATIONS',
+                           'description') and v is None)
         }
         self.log.detailed(f"{self.anchor}: _tailkwargs_: {tailkwargs=}")
         return tailkwargs

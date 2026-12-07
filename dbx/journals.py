@@ -2237,7 +2237,7 @@ class Pretty:
     def to_dict(self, *, deslash: bool = False) -> dict:
         d = {name: getattr(self, name) for name in (
             'hash', 'code', 'version', 'revision', 'gitrepo', 'datalake',
-            'anchor', 'tag', 'key', 'keyby', 'tree', 'session', 'id')}
+            'anchor', 'tag', 'description', 'key', 'keyby', 'tree', 'session', 'id')}
         d['note'] = self.note()
         d['spec'], d['ops'] = self.spec, self.ops
         # The TEXT of each rendering, not the path of the file it was written to.
@@ -2327,6 +2327,11 @@ class Pretty:
     @property
     def tag(self):
         return self._entry.get('tag')
+
+    @property
+    def description(self):
+        """What the datablock is, in words, as its `description=` said when this entry was written; None for none."""
+        return BuildJournalEntry.column(self._entry, 'description')
 
     @property
     def keyby(self):
@@ -3792,7 +3797,7 @@ class BuildJournal:
                                          'id': entry_id,
                                          'cluster': cluster if cluster is not None else _env_.DBX_CLUSTER,
                                          'run': run if run is not None else _env_.DBX_RUN,
-                                         **{k: record[k] for k in ('tag', 'topics', 'paths', 'slices')},
+                                         **{k: record[k] for k in ('tag', 'description', 'topics', 'paths', 'slices')},
                                          'log': capture.path if capture is not None else None,
                                          'event': event,
                                          'redirection': redirection_value,
@@ -4160,8 +4165,8 @@ class BuildJournal:
     # What an entry records of its datablock (`_block_record_`'s columns, and the repo it came from): what
     # `write_as` copies from an entry to the next one it writes.
     _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'hash', 'keyby', 'key',
-                           'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'topics', 'paths', 'slices', 'spec',
-                           'ops', 'quote', 'cite', 'signature', 'type', 'repr')
+                           'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
+                           'slices', 'spec', 'ops', 'quote', 'cite', 'signature', 'type', 'repr')
     # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
     # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
     _MAX_KEY_DEPTH_ = 5
@@ -4259,6 +4264,7 @@ class BuildJournal:
                 'tree': block.tree,
                 'pipeline': block.pipeline,
                 'tag': block.tag,
+                'description': block.description,
                 'topics': datablocks.render_topics(topics, doc=True),
                 'paths': str(block.paths()),
                 'slices': str(slices) if slices is not None else None,

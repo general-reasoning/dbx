@@ -1263,6 +1263,10 @@ class Hyp:
         """A tag for point *i*, as text, drawn under its label on a line of its own, above its name and datetime; or None: here, none."""
         return None
 
+    def __point_description__(self, i):
+        """What point *i* is, in words, drawn under its label below its tag, on lines of its own; or None: here, none."""
+        return None
+
     def __point_name__(self, i):
         """A name for point *i*, as text, drawn under its label before its datetime; or None: here, none."""
         return None
@@ -1706,20 +1710,26 @@ class Hyp:
         return self.labels[key]
 
     def sublabel(self, i, full=False):
-        """What is drawn under point *i*'s label: its tag, then its name, `v<version>` and datetime, each as the settings say; None for none.
+        """What is drawn under point *i*'s label: its tag, its description, then its name, `v<version>` and datetime, each as the settings say; None for none.
 
         The tag is a line of its own; the rest follows it on that line where
         both fit in SUBLABEL_CHARS, else on the next -- a long tag leaves the
         datetime a line of its own. A long name is cut short, so that the rest
-        stays readable, unless *full*.
+        stays readable, unless *full*. The description goes below the tag, on
+        lines of its own, the rest after it: its first line only, unless *full*.
         """
         tag = self.__point_tag__(i) if self.settings.get("tags") else None
+        description = self.__point_description__(i) if self.settings.get("descriptions") else None
+        if description and not full:
+            description = description.strip().split("\n")[0]
         name = self.__point_name__(i) if self.settings.get("names") else None
         if name and len(name) > 30 and not full:
             name = name[:29] + "…"  # so that a long one leaves the rest readable
         version = self.__point_version__(i) if self.settings.get("versions") else None
         parts = [name, f"v{version}" if version else None, self.__point_datetime__(i) if self.settings.get("datetimes") else None]
         rest = " · ".join(p for p in parts if p)
+        if description:
+            return "\n".join(t for t in (tag, description, rest) if t)
         if not tag:
             return rest or None
         if not rest:

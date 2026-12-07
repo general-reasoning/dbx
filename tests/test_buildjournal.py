@@ -1201,3 +1201,18 @@ class TestBuildJournalBuildersAreNamedForIt:
     def test_a_subclass_defining_an_old_name_is_refused(self, old):
         with pytest.raises(TypeError, match=f'{old} -> '):
             type('Old', (Datablock,), {old: lambda self: None})
+
+
+def test_a_description_is_journaled_and_out_of_the_hash(tmp_path):
+    """`description=` says what a datablock is, in words: in its entries, in its quote when given, never in its hash."""
+    plain = block(tmp_path)
+    described = block(tmp_path, description='one output, for the journal tests')
+    assert plain.description is None and described.description == 'one output, for the journal tests'
+    assert described.hash == plain.hash and described.anchorkeypath == plain.anchorkeypath
+    assert 'description=' not in plain.quote(), "a quote does not say None in every block"
+    assert dbx.databits.eval(described.quote()).description == described.description
+    assert 'description' not in described.ops
+    described.build()
+    entry = described.buildjournal(event='build:end').get(0)
+    assert entry.description == 'one output, for the journal tests'
+    assert pickle.loads(pickle.dumps(described)).description == described.description

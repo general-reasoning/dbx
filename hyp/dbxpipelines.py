@@ -42,7 +42,7 @@ from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
-HEAD_COLUMNS = ("anchor", "tag", "key", "event", "datetime", "entrypaths")
+HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "entrypaths")
 TAIL_COLUMNS = ("gitrepo", "entry_path", "wrkrepo")
 # Columns holding what the block recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
@@ -371,6 +371,8 @@ def entry(row):
             return dict_lines(str(v))
         if c == "note":
             return str(note).rstrip().split("\n")
+        if c == "description":
+            return str(v).rstrip().split("\n")
         return [str(v)]
 
     cols = [c for c in HEAD_COLUMNS if c in row] + [c for c in row if c not in HEAD_COLUMNS + TAIL_COLUMNS]
@@ -1447,8 +1449,9 @@ class HypDbxJournal(Hyp):
         self.entrypoints = entrypoints_of(args)
         super().__init__(engine, worker, args)
         self.anchors = None  # every anchor of the datalake, for the journal menu; None until read
-        # A block's tag, under its label on a line of its own; a pipeline's VAR.name and version, before the datetime: listed first.
-        self.settings = {"tags": True, "names": True, "versions": True, **self.settings}
+        # A block's tag, under its label on a line of its own, and its description below it; a pipeline's VAR.name and
+        # version, before the datetime: listed first.
+        self.settings = {"tags": True, "descriptions": True, "names": True, "versions": True, **self.settings}
         # A tag in full, `module.qualname:name`, or as `tail` cuts it, `qualname:name`: the button, and the settings menu.
         self.settings.setdefault(QUALIFIED, False)
         self.qualified_button = Button(self._qualified_label_(), lambda: self._toggle_setting_(QUALIFIED))
@@ -1606,6 +1609,13 @@ class HypDbxJournal(Hyp):
         if self.anchor is None or self.settings.get(QUALIFIED):
             return None
         return self._point_tag_(i)
+
+    def __point_description__(self, i):
+        """A pipeline's or a datablock's `description=`, as its entry records it; None for a command, or none."""
+        if self.anchor == EXEC:
+            return None
+        description = self.snap.points[i].get("row", {}).get("description")
+        return None if _is_blank_(description) else str(description)
 
     def __point_name__(self, i):
         """A pipeline's `VAR.name`, unless its label ends with it already -- `module.qualname:name` -- as an `@dbx.pipeline`'s does."""

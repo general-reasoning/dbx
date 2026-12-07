@@ -117,6 +117,7 @@ Every datablock maps to a fixed directory:
 | `hash` | the sha256 of the type string: class, spec, `VERSION`, `TOPICS` | -- |
 | `signature` | the spec's leaves, as a readable string; what a `signature` diff compares | -- |
 | `tag` | a human label (`.set(tag='TRAIN')`, or a pipeline's `module.qualname:name`); kept in the journal, out of the path unless `keyby` names it | no |
+| `description` | what the datablock is, in words (`description='...'`); kept in the journal and shown by hyp under the tag, out of the path, and out of `quote()` while `None` | no |
 | `anchor`, `key` | the path, above | the key is from it |
 | `env` | the environment the build ran in, recorded beside spec and ops | no |
 

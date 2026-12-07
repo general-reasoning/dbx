@@ -85,7 +85,7 @@ The first two side by side:
 | The question | what have we run, across every project? | what has been built of this one class? |
 | Read from | the pipeline journal, `dbx.pipejournal()` | ANCHOR's build journal: ANCHOR is a Datablock class's full name (`myproj.models.Classifier`), the directory its datablocks are stored under |
 | One point per | pipeline -- every run of it with the same spec folded together, listing every entry datablock (entrypoint) it created | datablock -- its newest journal entry |
-| Labeled | the tag without its module, `qualname:name`; the spec's `VAR.name` where the tag does not end with it; the version; the datetime | the tag without its module; the full tag; the datetime |
+| Labeled | the tag without its module, `qualname:name`; its description, below it; the spec's `VAR.name` where the tag does not end with it; the version; the datetime | the tag without its module; the full tag; the description, below it; the datetime |
 | `--filter` matches | each `create` entry, before the runs are folded | each journal entry, before the newest is taken -- so `event=build:end` shows each datablock's last finished build |
 | Narrow by entrypoint | the **all pipelines** menu: journaled or constructed entry datablocks only | -- |
 | Left click | the pipeline's window: its spec, its runs, its entry datablocks, **diff** against other runs | the datablock's window: its journal events, newest entry, and its data (**ls**, **read**, slices) |

@@ -4949,12 +4949,16 @@ class PipeJournal(BuildJournal):
         by default. *unjournaled* also removes every `create` entry of every
         pipeline -- all but its runs' -- whose class -- imported by its fqcn -- has `Pipeline.JOURNAL`
         False, but those named in *spare* (fqcns, or class names); a class
-        that no longer imports is compacted as any other. As
+        that does not import here -- renamed, removed, or importable only at
+        a pinned revision -- has its `JOURNAL` unchecked, and is compacted as
+        any other. As
         `BuildJournal.UNSAFE_compact`, the anchors go to a *parallelization*
         executor of *n_workers*, and *dry_run* writes and checks the compacted
         file, removes nothing, and says what would go. Returns one row per
         pipeline class: its `entries` and those `dropped`, its files
-        `before`, `removed` and `after`, and what was done with it.
+        `before`, `removed` and `after`, what was done with it, and a `note`
+        -- with *unjournaled*, that a class not importable here had its
+        `JOURNAL` unchecked.
         """
         return super().UNSAFE_compact(anchors, datalake=datalake, storage_options=storage_options,
                                       parallelization=parallelization, n_workers=n_workers, dry_run=dry_run,
@@ -5034,7 +5038,7 @@ class PipeJournal(BuildJournal):
             # Without a kept row the compacted file holds nothing, and goes with the rest.
             removed = merged + side_files + ([f for f, _ in absorbed if norm(f) == norm(compacted)] if kept.empty else [])
             action = ('removed: not journaled' if not creations and not dropped.empty
-                      else 'compacted' if on is not None else 'compacted: class no longer imports')
+                      else 'compacted')
             if not kept.empty:
                 cls._write_compacted_(fs, kept, compacted, dry_run=dry_run)
         # The files, then the directories they leave empty -- but the pipeline's own, kept even with no entries.
@@ -5044,10 +5048,14 @@ class PipeJournal(BuildJournal):
             dirs = cls._remove_emptied_dirs_(fs, removed, anchor_dir)
         written = not kept.empty and bool(removed) and norm(compacted) not in {norm(f) for f in files}
         after = len(files) - len(removed) + written
+        # Only *unjournaled* asks for `JOURNAL`; a class not importable here can't say it, and so keeps its creations.
+        note = 'not importable here; JOURNAL unchecked' if unjournaled and on is None else ''
         log.info(f"PipeJournal.UNSAFE_compact(): {anchor}: {action}, {len(dropped)} of {len(table)} entries dropped, "
-                 f"{len(removed)} of {len(files)} files, {dirs} emptied dir(s) removed{' (dry run)' if dry_run else ''}")
+                 f"{len(removed)} of {len(files)} files, {dirs} emptied dir(s) removed{' (dry run)' if dry_run else ''}"
+                 f"{f' ({note})' if note else ''}")
         return {'pipeline': anchor, 'journal': on, 'entries': len(table), 'dropped': len(dropped),
-                'before': len(files), 'removed': len(removed), 'after': after, 'dirs': dirs, 'action': action}
+                'before': len(files), 'removed': len(removed), 'after': after, 'dirs': dirs, 'action': action,
+                'note': note}
 
     # 4. Helpers -----------------------------------------------------------
 

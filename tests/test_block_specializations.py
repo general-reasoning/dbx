@@ -96,7 +96,7 @@ class TestUseBlockSpecializations:
 
     def test_off_the_stack_looks_for_no_past(self, grown, monkeypatch):
         """use_block_specializations=False: no journal handed out, no tablet adopts -- each is built."""
-        from dbx.datablocks import DatablockSpecializationInstaller
+        from dbx.datastacks import DatablockSpecializationInstaller
         installs, init = [], DatablockSpecializationInstaller.__init__
 
         def spy(self, *args, install=True, **kwargs):

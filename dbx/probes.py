@@ -21,7 +21,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report
 
 import dbx
-from dbx.datablocks import DATADICT, DATAFILE, Datablock, InvalidBlocksError, forward_property
+from dbx.datablocks import DATADICT, DATAFILE, Datablock, forward_property
+from dbx.datastacks import InvalidBlocksError
 from dbx.datatables import Datacollator
 from dbx.featuretables import Featuretable, Featuretablet
 from dbx.dataparts import MappedDatatable

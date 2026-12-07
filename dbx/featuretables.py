@@ -21,7 +21,8 @@ except ImportError:
     torch = None
 
 import dbx
-from dbx.datablocks import DATADICT, DATADIR, DATAFILE, SAME, Datablock, Datastack, DIRTOPIC, forward_property
+from dbx.datablocks import DATADICT, DATADIR, DATAFILE, SAME, Datablock, DIRTOPIC, forward_property
+from dbx.datastacks import Datastack
 from dbx.backbones import ModelEvaluatorBuilder
 from dbx.databits import read_npz, write_npz
 from dbx.datatables import (

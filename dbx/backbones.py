@@ -15,7 +15,8 @@ except ImportError:
     torch = None
 
 import dbx
-from dbx.datablocks import Datablock, Datastack
+from dbx.datablocks import Datablock
+from dbx.datastacks import Datastack
 from dbx.journals import Datalog
 from dbx.datastreams import (
     ZipStreamingDataset,

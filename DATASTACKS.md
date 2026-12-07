@@ -1,6 +1,7 @@
 # Datastack
 
-`Datastack` builds N child `Datablock`s in parallel.
+`Datastack` builds N child `Datablock`s in parallel. It is `dbx.Datastack`, defined in
+`dbx.datastacks`; [DATABLOCKS.md](DATABLOCKS.md) is the datablock it builds.
 
 ## Implementing the stack's Datablock
 
@@ -67,27 +68,11 @@ it will be required.
 
 ## VAR vs Runtime Parameters
 
-A `Datablock`'s identity hash is derived from its `VAR`.  Parameters that
-change how data is *built* but not *what* data is built must stay **outside**
-VAR:
-
-| Parameter          | Where                 | Affects hash? | Example                       |
-|--------------------|-----------------------|---------------|-------------------------------|
-| source, model spec | `VAR` dataclass    | **Yes**       | `tilebag`, `evaluator_factory`|
-| `device`           | `__init__` kwarg      | No            | `"cuda:0"`, `"cpu"`           |
-| `device_batch_size`| `__init__` kwarg      | No            | `64`, `1024`                  |
-| `n_workers`        | `__init__` kwarg      | No            | `4`                           |
-| `parallelization`  | `__init__` kwarg      | No            | `"multiprocessing"`           |
-
-`Datablock.__init__` absorbs extra kwargs into `self` automatically:
-
-```python
-class MyBag(Datablock):
-    def __init__(self, *args, device_batch_size: int = 64, device: str = "cuda", **kwargs):
-        Datablock.__init__(self, *args, device_batch_size=device_batch_size, device=device, **kwargs)
-```
-
-This stores `self.device_batch_size` and `self.device` without touching the hash.
+A stack's datablocks follow the rule every datablock does: what data they
+hold goes in `VAR` (their `spec`, which sets the hash), and how they are
+built -- `device`, `device_batch_size`, `n_workers`, `parallelization` -- goes
+in their `ops`, keywords outside the hash. See
+[DATABLOCKS.md](DATABLOCKS.md#identity-and-operation-spec-vs-ops).
 
 ## How Shared State Reaches Datablocks
 

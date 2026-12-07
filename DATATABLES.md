@@ -160,7 +160,7 @@ correct without: the url under `tablets`, `table`/`tablet_idx` in the spec, and 
 storage and cache settings inherited from the table.  A subclass passes the
 tablet's *own* VAR fields and leaves the rest alone.  Because it runs in the
 worker it must read off `self.var`, or off something `__split__` wrote to
-storage — see [DATASTACK.md](DATASTACK.md) for what survives pickling.
+storage — see [DATASTACKS.md](DATASTACKS.md) for what survives pickling.
 
 A table whose tablets need no spec of their own does not implement it at all.
 

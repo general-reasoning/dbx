@@ -577,7 +577,7 @@ class TestValidateAndCustomCallable(unittest.TestCase):
         cleared_custom = []
         copied_custom = []
 
-        from dbx.datablocks import UNSAFE_clear_block_callable, UNSAFE_copy_block_from_callable
+        from dbx.datastacks import UNSAFE_clear_block_callable, UNSAFE_copy_block_from_callable
 
         def custom_clear(block, topics, clear_dirpath, **kwargs):
             cleared_custom.append(block.var.idx)

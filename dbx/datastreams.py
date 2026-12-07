@@ -50,7 +50,8 @@ except ImportError as exc:  # pragma: no cover
         "Install it with:  pip install datablocks[streaming]"
     ) from exc
 
-from .datablocks import DIRTOPIC, Datablock, Datastack
+from .datablocks import DIRTOPIC, Datablock
+from .datastacks import Datastack
 
 
 def _same_value_(a, b):

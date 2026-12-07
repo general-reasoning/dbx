@@ -23,7 +23,8 @@ import numpy as np
 from fsspec.implementations.local import LocalFileSystem
 from streaming import StreamingDataset
 
-from .datablocks import DATADICT, DATADIR, DATAFILE, SAME, Datablock, Datastack, forward_property, shown_tag
+from .datablocks import DATADICT, DATADIR, DATAFILE, SAME, Datablock, forward_property, shown_tag
+from .datastacks import Datastack
 from .databits import callable_executor
 from .datastreams import SharedMemoryManager, release_shared_memory_when_collected
 from .datatables import DATASLICE, SLICETOPIC, Datacollator, Layered, Datatablet, Datatable

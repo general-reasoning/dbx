@@ -15,23 +15,24 @@ function of another repo in its own venv on a GPU node, or later Ray Train.
 So the bookkeeping is one base class, and each way of training is an engine on
 top of it.
 
-| class | module | trains with | status |
-|---|---|---|---|
-| `BaseStill` | `dbx.still_base` | nothing: the bookkeeping only | built |
-| `Still` | `dbx.stills` | Lightning, in the datablock's process | built |
-| `BackendStill` | `dbx.still_base` | a backend, wherever the subclass sends it | built |
-| a Ray Train still | | Ray Train's `TorchTrainer` | not built (section 4) |
-| an RLlib or PufferLib still | | an RL trainer, in closed loop | not built (section 5) |
+| class | trains with | status |
+|---|---|---|
+| `StillBase` | nothing: the bookkeeping only | built |
+| `Still` | Lightning, in the datablock's process | built |
+| `StillBackend` | a backend, wherever the subclass sends it | built |
+| a Ray Train still | Ray Train's `TorchTrainer` | not built (section 4) |
+| an RLlib or PufferLib still | an RL trainer, in closed loop | not built (section 5) |
 
-`dbx.still_base` imports neither torch nor lightning, so a datablock process
-without them can hold a `BackendStill`. Neither module is imported by `import
-dbx`: import them by name, `from dbx.still_base import BackendStill`.
+All are in `dbx.stills`, which `import dbx` does not import: import it by
+name, `from dbx.stills import StillBackend`. Importing it needs neither torch
+nor lightning, so a datablock process without them can hold a `StillBase` or
+a `StillBackend`; `Still` imports them when it trains.
 
-## 1. The base: `BaseStill`
+## 1. The base: `StillBase`
 
 ### Topics
 
-`BaseStill` has three topics:
+`StillBase` has three topics:
 
 - `ckpts`, a directory: the checkpoints, one file per checkpoint.
 - `logs`, a directory: the run's logs. Each launch of the run writes into a
@@ -42,7 +43,7 @@ dbx`: import them by name, `from dbx.still_base import BackendStill`.
   `build_tree()` builds it again, which resumes it.
 
 A subclass adds its own topics beside these, for what the run produces at the
-end: `TOPICS = {**BackendStill.TOPICS, 'adapter': ...}`. Clearing `ckpts` also
+end: `TOPICS = {**StillBackend.TOPICS, 'adapter': ...}`. Clearing `ckpts` also
 clears `done`, since `done` asserts that the checkpoints beside it are a
 finished run.
 
@@ -50,7 +51,7 @@ finished run.
 
 A checkpoint's filename carries its training step, `step=<step>`, and ends
 with the class's `CKPT_SUFFIX` (`.ckpt` for Lightning's `Still`, `.pt` for a
-`BackendStill`). The latest checkpoint is the one with the highest step, found
+`StillBackend`). The latest checkpoint is the one with the highest step, found
 by listing the topic (`find_latest_ckpt`). Whether a file can be resumed from
 is the `__intact_ckpt__` hook: by default, whether it is a readable zip
 archive, which is what `torch.save` and Lightning write. A run killed while
@@ -101,16 +102,16 @@ validation data) and the Lightning settings, and its `__build__` assembles a
 unchanged by the split, and no `Still`'s hash moved
 (`test_the_base_still_moved_no_hash`).
 
-## 3. A backend out of process: `BackendStill`
+## 3. A backend out of process: `StillBackend`
 
-A `BackendStill`'s training runs in a **backend**: a dbx-free function, often
+A `StillBackend`'s training runs in a **backend**: a dbx-free function, often
 in another repo and another venv, run wherever the subclass sends it --
 `dbx.gpu.run` on the GPUs of a Kueue job, a separate Job, or this process. The
 backend sees only plain paths. A subclass implements two hooks:
 
 ```python
-class SCVQATrain(BackendStill):
-    TOPICS = {**BackendStill.TOPICS, 'adapter': ..., 'config': ...}
+class SCVQATrain(StillBackend):
+    TOPICS = {**StillBackend.TOPICS, 'adapter': ..., 'config': ...}
 
     def __train__(self, *, ckpts_dirpath, logs_dirpath, resume_ckpt, warm_start):
         return dbx.gpu.run(BACKEND.train, [dict(..., ckpts_dirpath=ckpts_dirpath, ...)], ...)[0]
@@ -151,14 +152,14 @@ how a run is kept, not what it computes, so they are outside the hash.
   from every node. With a remote lake, the backend has to run where it can
   write there: in the same pod, as `dbx.gpu.run` inside a Kueue job does.
 
-`tests/test_backend_still.py` has a toy backend that is interrupted part way
+`tests/test_still_backend.py` has a toy backend that is interrupted part way
 and resumed from its latest checkpoint.
 
 ## 4. Ray Train (not built)
 
 Ray Train would be one more engine, for data-parallel or sharded training
 across nodes, which our single-node backends do by hand today. A Ray Train
-still would subclass `BackendStill`, with `__train__` running a
+still would subclass `StillBackend`, with `__train__` running a
 `ray.train.torch.TorchTrainer`:
 
 - **The loop.** The training loop is the backend's function, run by every
@@ -190,7 +191,7 @@ is a PufferLib environment -- would want RLlib or PufferLib's own trainer.
 Both are engines of the same shape. RLlib's `Algorithm.save` and `restore`
 write and read directory checkpoints, mapped onto `ckpts` as for Ray Train.
 PufferLib's trainer writes its own model files, and would run as a backend
-under `BackendStill`, its checkpoints renamed to the contract above.
+under `StillBackend`, its checkpoints renamed to the contract above.
 
 ## 6. Validation
 
@@ -198,7 +199,7 @@ There are two places to validate a run:
 
 - **Inside the training**, every so many steps, by the engine itself:
   Lightning's `val_every_n_steps` in `Still`, or the backend's own loop for a
-  `BackendStill`. This is right for a validation loss or answers on a held-out
+  `StillBackend`. This is right for a validation loss or answers on a held-out
   set, which need the model already in memory.
 - **Per checkpoint, as a separate job** (not built). Some validations are too
   long or need other resources, such as closed-loop episodes on CPUs for a
@@ -219,5 +220,5 @@ it. An experiment whose artifact location is a `wasbs://` URI instead makes
 the client upload to Azure directly, which needs Azure credentials that
 Lambda's pods do not have; so an experiment should be created with its
 artifacts under `mlflow-artifacts:/`. `Still` logs to TensorBoard through
-Lightning's logger, under `logs`; a `BackendStill`'s backend logs to whichever
+Lightning's logger, under `logs`; a `StillBackend`'s backend logs to whichever
 tracker it uses, and writes its own log files into `logs_dirpath`.

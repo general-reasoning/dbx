@@ -194,7 +194,7 @@ class TestIdentity:
 
     @pytest.mark.pinned
     def test_the_base_still_moved_no_hash(self, tmp_path):
-        """Splitting the run's bookkeeping out into `BaseStill` (2026-12-04) moved no `Still`'s hash.
+        """Splitting the run's bookkeeping out into `StillBase` (2026-12-04) moved no `Still`'s hash.
 
         Every trained still is addressed by these hashes; a change that moves
         them strands every checkpoint written under the old ones. The values

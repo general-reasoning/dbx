@@ -1,4 +1,4 @@
-"""test_backend_still.py -- `BackendStill`: a still whose training runs in a backend.
+"""test_still_backend.py -- `StillBackend`: a still whose training runs in a backend.
 
 The backend here is a plain function, as a real one is (dbx-free, run in
 another venv by `dbx.gpu.run`): it counts steps, writes a checkpoint every few
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import pytest
 
 from dbx.datablocks import DATAFILE, Datablock
-from dbx.still_base import BackendStill, BaseStill
+from dbx.stills import StillBackend, StillBase
 
 
 def toy_train(*,
@@ -45,16 +45,16 @@ def toy_train(*,
     return dict(started_at=start, total=total, warm_start=warm_start)
 
 
-class ToyBackendStill(BackendStill):
+class ToyStillBackend(StillBackend):
     VERSION = 1
-    TOPICS = {**BackendStill.TOPICS, 'result': DATAFILE('result.json')}
+    TOPICS = {**StillBackend.TOPICS, 'result': DATAFILE('result.json')}
 
     @dataclass
     class VAR(Datablock.VAR):
         n_steps: int = 10
         ckpt_every: int = 2
         from_scratch: bool = False
-        ckpt_builder: BaseStill | str | None = None
+        ckpt_builder: StillBase | str | None = None
 
     TREE_SKIP_BUILDING = ('ckpt_builder',)
     TREE_SKIP_VALIDATION = ('ckpt_builder',)
@@ -75,7 +75,7 @@ class ToyBackendStill(BackendStill):
 
 def make(root, **kw):
     ops = {k: kw.pop(k) for k in ('fail_at', 'max_ckpts', 'ckpt_poll_s') if k in kw}
-    return ToyBackendStill(datalake=str(root), spec=kw, ckpt_poll_s=ops.pop('ckpt_poll_s', 0.05), **ops)
+    return ToyStillBackend(datalake=str(root), spec=kw, ckpt_poll_s=ops.pop('ckpt_poll_s', 0.05), **ops)
 
 
 def result(dblk) -> dict:
@@ -100,9 +100,9 @@ class TestARun:
         assert os.path.exists(os.path.join(dblk.dirpath('logs'), runs[0], 'train.log'))
 
     def test_a_temporary_name_is_not_a_checkpoint(self, tmp_path):
-        assert not ToyBackendStill._is_ckpt_name_('step=0000002.pt.tmp')
-        assert ToyBackendStill._is_ckpt_name_('step=0000002.pt')
-        assert ToyBackendStill._ckpt_step_('step=0000012.pt') == 12
+        assert not ToyStillBackend._is_ckpt_name_('step=0000002.pt.tmp')
+        assert ToyStillBackend._is_ckpt_name_('step=0000002.pt')
+        assert ToyStillBackend._ckpt_step_('step=0000012.pt') == 12
 
     def test_each_checkpoint_is_journaled(self, tmp_path, monkeypatch):
         dblk = make(tmp_path)

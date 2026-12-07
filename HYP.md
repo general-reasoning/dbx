@@ -23,6 +23,8 @@ hyp --journal --filter 'tag=^myproj\.'          #   only those whose tag starts 
 hyp --journal --pipelines-with-created-entrypoints-only   #   only those whose entry datablock did anything
 hyp --journal myproj.models.Classifier          # every datablock of a Datablock class (its full class name)
 hyp --journal myproj.models.Classifier --filter 'event=build:end'
+hyp --journal exec                              # every dbx.exec command, labeled by its # comment
+hyp --journal exec --filter 'success=False'     #   only those that failed
 
 hyp --docs                   # the .md and .pdf files under the current directory (or --dir DIR)
 hyp --docs --claude-login    # once: log in the Claude Code that hyp's Claude sessions run
@@ -39,7 +41,7 @@ to throw away what hyp stored and start over.
 | left click | open the point's window (a pipeline, datablock or document); in the demo, center it |
 | right click | a pipeline's entry datablocks, a datablock's session-mates, a document's placement; on empty disk, type something new |
 | drag; scroll; the Home key (fn+← on a Mac), or a double click off the disk | move around; zoom; back to the starting view, centered and unzoomed |
-| top bar: **journal**, **filter**, **all pipelines** | switch journal, filter it, show only pipelines whose entry datablocks were constructed or are valid |
+| top bar: **journal**, **filter**, **all pipelines**, **qualified names** | switch journal, filter it, show only pipelines whose entry datablocks were created or constructed; label points by their full tags |
 | top left: **reload**, **re-embed** | read the source again; embed everything afresh |
 | Esc while loading | stop the load |
 
@@ -73,16 +75,35 @@ different questions:
 | The question | what have we run, across every project? | what has been built of this one class? |
 | Read from | the pipeline journal, `dbx.pipejournal()` | ANCHOR's build journal: ANCHOR is a Datablock class's full name (`myproj.models.Classifier`), the directory its datablocks are stored under |
 | One point per | pipeline -- every run of it with the same spec folded together, listing every entry datablock (entrypoint) it created | datablock -- its newest journal entry |
-| Labeled | the tag's last component, the spec's `VAR.name`, the version, the datetime | the tag's last component, the full tag, the datetime |
+| Labeled | the tag without its module, `qualname:name`; the spec's `VAR.name` where the tag does not end with it; the version; the datetime | the tag without its module; the full tag; the datetime |
 | `--filter` matches | the pipeline's row, after runs are folded | each journal entry, before the newest is taken -- so `event=build:end` shows each datablock's last finished build |
-| Narrow by entrypoint | the **all pipelines** menu: constructed or valid entry datablocks only | -- |
+| Narrow by entrypoint | the **all pipelines** menu: created or constructed entry datablocks only | -- |
 | Left click | the pipeline's window: its spec, its runs, its entry datablocks, **diff** against other runs | the datablock's window: its journal events, newest entry, and its data (**ls**, **read**, slices) |
 | Right click | its entry datablocks, to open | the other datablocks its `dbx.exec` session journaled |
 
 The two connect: a pipeline's window opens its entry datablocks' windows,
 the same window a datablock point opens. The **journal** menu in the top bar
-switches between the pipelines and any anchor of the datalake
-(`dbx.anchors()`), each kept in its own corpus.
+switches between the pipelines, the `dbx.exec` commands and any anchor of the
+datalake (`dbx.anchors()`), each kept in its own corpus.
+
+### The `dbx.exec` commands: `hyp --journal exec`
+
+A third journal, `exec` (or `.exec`): every command run through `dbx.exec` or
+`dbx.pprint`, read from `dbx.execjournal()`, one point each, newest first.
+A point is labeled by the command's trailing `# comment`, or by the command
+itself where it has none, and embedded by both, so commands run for the same
+reason lie together. `--filter` matches the exec journal's columns:
+`comment=nightly`, `success=False`, `exec=UNSAFE_`.
+
+- **Left click**: the command's record -- the command as typed, when it ran
+  and how long, whether it succeeded, its session, exception and traceback --
+  with **session datablocks**, the datablocks its session journaled, each
+  opening a datablock's window, and **output**, what the command printed
+  when it ran with `capture_output`.
+- **Right click**: the session's datablocks, to open.
+
+The name `exec`, like `pipelines`, hides an anchor of that name: an anchor is
+reached by its full name, and dbx anchors are classes' full names.
 
 ### Choosing what to show
 
@@ -168,11 +189,13 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
 - **constructed entry datablocks** -- each opens that datablock's window;
 - **session datablocks** -- every datablock journaled by the same `dbx.exec`
   command (`BuildJournal.session_entries`); none for one run outside it;
-- **diff** -- shown when the journal has other runs of the same pipeline
-  class with a different hash: how they differ, side by side, newest first
-  (`PipeJournal.diff`). Pick the mode -- `signature`, what the pipeline is;
-  `ops`, how it was run -- whether to keep to this tag, and which runs take
-  part. `tag`, `VERSION` and `TOPICS` always come first;
+- **diff** -- a menu of the other hashes of the same pipeline class in the
+  journal, this tag's first, newest first: pick one, and a window shows how
+  it and this run differ, side by side (`BuildJournalFrame.diff`). Its last
+  item, **several**, starts with every hash of this tag picked instead. In
+  the diff window, pick the mode -- `signature`, what the pipeline is; `ops`,
+  how it was run -- whether to keep to this tag, and which hashes take part.
+  `tag`, `VERSION` and `TOPICS` always come first;
 - **output** -- the captured stdout and stderr of the process that ran it,
   its last 1 MB, once that command has ended;
 - **quote**, **cite** -- a bash line to copy that remakes the datablock,
@@ -183,8 +206,9 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
 ### A datablock's window
 
 Its journal's events, then its newest entry as a pipeline's is shown, with
-**session datablocks**, **output**, **quote** and **cite** as above, and its
-data:
+**session datablocks**, **output**, **quote** and **cite** as above; a
+**diff** menu as a pipeline's, of the other hashes of its anchor, read from
+the anchor's build journal the first time it is opened; and its data:
 
 - **ls** -- what is at each topic's recorded path, listed over ssh. Nothing
   is instantiated.
@@ -222,8 +246,8 @@ listed with one `find` on the host and read on `--n-workers` threads (16).
 
 ### How a journal point is embedded
 
-Each point's text puts its label -- the tag's last component -- on the
-first line, and its anchor, spec and signature after it. The label is
+Each point's text puts its label -- the tag without its module,
+`qualname:name` -- on the first line, and its anchor, spec and signature after it. The label is
 turned into a vector of its letter triples (so `gigapath_probe` and
 `gigapath_probe_partition` are close), weighted 3 to 1 against the rest,
 which the embedding model reads. The result: runs that share a label always
@@ -357,7 +381,7 @@ documents, a change of subject.
 | Input | Effect |
 |---|---|
 | left click | open the point's window; on a Claude turn, go on from it; in the demo, slide the point to the center |
-| right click on a point | a pipeline's entry datablocks; a datablock's session datablocks; a document's placement; in the demo, its text |
+| right click on a point | a pipeline's entry datablocks; a datablock's or a `dbx.exec` command's session datablocks; a document's placement; in the demo, its text |
 | right click elsewhere | type a new text -- in `--docs`, a Claude question or a new note |
 | drag | move the plane; the point grabbed stays under the cursor |
 | scroll | zoom |
@@ -367,6 +391,7 @@ documents, a change of subject.
 | **reload** (top left) | read the source again and embed what changed |
 | **re-embed** | embed everything afresh, dropping points the source no longer has |
 | **journal**, **filter**, **all pipelines** (top bar) | see [Choosing what to show](#choosing-what-to-show) |
+| **qualified names** (top bar; also in **settings**) | label each point by its full tag, `module.qualname:name` -- what a `tag=` filter matches -- rather than `qualname:name`; it only changes the labels drawn, so nothing is re-embedded |
 | **points** (top right) | every point, alphabetically: pick one to center it |
 | **settings** (top right) | what shows under labels (tags, names, versions, datetimes); line numbers; window title colors; in `--docs`, handoff and web access |
 | while loading | a card shows the stage, a bar, and the time left; Esc stops it at the next step |
@@ -376,7 +401,7 @@ documents, a change of subject.
 ## Options
 
 ```
---journal [ANCHOR]                         the pipelines, or ANCHOR's datablocks
+--journal [pipelines|exec|ANCHOR]          the pipelines, the dbx.exec commands, or ANCHOR's datablocks
 --filter 'key=pattern, ...'                filter the journal (regex, matched anywhere in the column)
 --pipelines-with-created-entrypoints-only       only pipelines with an entry datablock that left a journal entry
 --pipelines-with-constructed-entrypoints-only   only pipelines with a constructed entry datablock
@@ -430,6 +455,7 @@ there and Ctrl+C stopping it, and so does running it from a script or pipe.
 |---|---|
 | `hyp` (the demo texts, `hyp/seeds.py`) | `~/.hyp/seeds` |
 | `hyp --journal` | `{DBX_DATALAKE}/.hyp` |
+| `hyp --journal exec` | `{DBX_DATALAKE}/.hyp/exec` |
 | `hyp --journal ANCHOR` | `{DBX_DATALAKE}/.hyp/anchors/ANCHOR` |
 | `hyp --docs` | `~/.hyp/docs/<hash of the directory>` |
 

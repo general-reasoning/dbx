@@ -4945,7 +4945,7 @@ class PipeJournal(BuildJournal):
     ANCHOR = '.pipelines'
 
     # The events in an entrypoint's OWN journal that make its entrypath count
-    # under `collect(construct_only=True)`: `CONSTRUCTED_EVENTS`' -- built,
+    # under `collect(constructed_only=True)`: `CONSTRUCTED_EVENTS`' -- built,
     # redirected, copied in, updated, touched, or noted -- matched exactly here too.
     ENTRYPOINT_EVENTS = ('build:end', 'UNSAFE_redirect', 'UNSAFE_copy_from:END', 'update', 'touch', 'note')
 
@@ -4953,6 +4953,13 @@ class PipeJournal(BuildJournal):
     # datablock the pipeline created and did something with -- built, or only started to, noted,
     # cleared, shipped. Whether it has its data is not told by its journal: only the datablock itself,
     # constructed, can say.
+
+    # `collect`'s options under their old names, and what replaced each.
+    _RENAMED_OPTIONS_ = {
+        'construct_only': "'constructed_only'",
+        'valid_only': "gone: 'created_only' or 'constructed_only', and dblk.valid() for the data",
+        'built_only': "gone: 'created_only' or 'constructed_only', and dblk.valid() for the data",
+    }
 
     # 2. Declared API ------------------------------------------------------
 
@@ -4964,7 +4971,7 @@ class PipeJournal(BuildJournal):
     @classmethod
     def collect(cls,
                 *,
-                construct_only: bool = False,
+                constructed_only: bool = False,
                 created_only: bool = False,
                 extra_construction_events=(),
                 datalake=None,
@@ -4986,7 +4993,7 @@ class PipeJournal(BuildJournal):
         `revision` differs precisely where a changed `__create__` led
         to a new entrypath.
 
-        *construct_only* keeps only the entrypaths whose own journals -- the
+        *constructed_only* keeps only the entrypaths whose own journals -- the
         `.journal` under each -- hold an `ENTRYPOINT_EVENTS` entry, and
         drops a pipeline left with none. *extra_construction_events* count as
         well: each an event's name, matching it alone or followed by `=`
@@ -4998,7 +5005,7 @@ class PipeJournal(BuildJournal):
         pipeline's `create` but did something: built, or only started to, was
         noted, cleared, shipped -- and drops a pipeline left with none. Every
         entry counts, so *extra_construction_events* add nothing to it. With
-        both, *construct_only* decides. A datablock that reaches an earlier
+        both, *constructed_only* decides. A datablock that reaches an earlier
         build only by specialization records nothing in its own journal, and
         is not among either.
 
@@ -5006,6 +5013,10 @@ class PipeJournal(BuildJournal):
         Rows are numbered 0..N-1, newest first. *progress* is taken as
         `BuildJournal.read` takes it, for reading the journal.
         """
+        # Old names would pass on as column filters, matching nothing: refuse them by name.
+        for old, new in cls._RENAMED_OPTIONS_.items():
+            if old in filters:
+                raise TypeError(f"PipeJournal.collect(): '{old}' is now {new}")
         datalake = datalake or default_datalake()
         if datalake is None:
             raise ValueError("No datalake for PipeJournal.collect(): pass datalake= or set DBX_DATALAKE")
@@ -5029,11 +5040,11 @@ class PipeJournal(BuildJournal):
         for _, group in df.groupby(keys, sort=False, dropna=False):
             rows.append(group.iloc[0])
             entrypaths.append(list(dict.fromkeys(group['entrypath'].dropna())))
-        if construct_only or created_only:
+        if constructed_only or created_only:
             built = cls._constructed_entrypaths_({p for ps in entrypaths for p in ps}, datalake=datalake,
                                                  storage_options=storage_options, n_workers=n_workers, log=log,
                                                  extra_events=extra_construction_events,
-                                                 created=not construct_only)
+                                                 created=not constructed_only)
             entrypaths = [[p for p in ps if p in built] for ps in entrypaths]
             rows, entrypaths = (zip(*[(r, ps) for r, ps in zip(rows, entrypaths) if ps])
                                 if any(entrypaths) else ([], []))
@@ -5513,7 +5524,7 @@ def _entrypoint_buildjournal_(places,
 def pipejournal(loc=None,
                 *,
                 iloc=None,
-                construct_only: bool = False,
+                constructed_only: bool = False,
                 created_only: bool = False,
                 extra_construction_events=(),
                 datalake=None,
@@ -5525,7 +5536,7 @@ def pipejournal(loc=None,
     """Read the pipeline journal: every `Pipeline` created, one row each, newest first, then filtered.
 
     `PipeJournal.collect`: a `PipeJournalFrame` with an `entrypaths` column,
-    every entrypath the pipeline was created to -- with *construct_only*,
+    every entrypath the pipeline was created to -- with *constructed_only*,
     only those built, redirected or noted, or with an event of
     *extra_construction_events* (`'ckpt'`, say); with *created_only*, only
     those whose own journals hold any entry at all -- or the `PipeJournalEntry` at *loc* /
@@ -5539,7 +5550,7 @@ def pipejournal(loc=None,
     """
     if loc is not None and iloc is not None:
         raise ValueError("Specify at most one of 'loc' and 'iloc', not both.")
-    frame = PipeJournal.collect(construct_only=construct_only,
+    frame = PipeJournal.collect(constructed_only=constructed_only,
                                 created_only=created_only,
                                 extra_construction_events=extra_construction_events,
                                 datalake=datalake,

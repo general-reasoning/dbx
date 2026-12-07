@@ -854,7 +854,7 @@ def test_extra_construction_events_reach_the_pipejournal(monkeypatch):
     seen = {}
     monkeypatch.setattr(dbx, "pipejournal", lambda **kw: seen.update(kw) or pd.DataFrame())
     assert dbxpipelines.constructed_entrypaths(4, ("ckpt",)) == {}
-    assert seen["construct_only"] and seen["extra_construction_events"] == ("ckpt",)
+    assert seen["constructed_only"] and seen["extra_construction_events"] == ("ckpt",)
 
 
 def test_ece_is_the_short_of_extra_construction_events_and_is_for_pipejournal(monkeypatch):
@@ -1112,11 +1112,12 @@ def test_an_anchors_filters_reach_its_journal(monkeypatch):
     assert seen["tag"] == "first"
 
 
-def test_the_journal_menu_lists_the_pipelines_then_the_anchors(pipelines_app):
+def test_the_journal_menu_lists_the_pipelines_the_execs_then_the_anchors(pipelines_app):
     app = pipelines_app
     assert app.journal_menu.current() is None, "the anchors, still being read"
     app.anchors = ["pkg.Data", "pkg.Model"]
-    assert app.journal_menu.current() == [("pipelines", dbxpipelines.PIPELINES), ("pkg.Data", "pkg.Data"), ("pkg.Model", "pkg.Model")]
+    assert app.journal_menu.current() == [("pipelines", dbxpipelines.PIPELINES), ("exec", dbxpipelines.EXEC),
+                                          ("pkg.Data", "pkg.Data"), ("pkg.Model", "pkg.Model")]
     assert app.filter_field.visible(), "the pipelines take a filter too"
 
 
@@ -1317,7 +1318,7 @@ def test_the_diff_window_compares_what_is_picked(pipelines_app, diffed):
     app.run_async = lambda fn, then, failed=None: then(fn())
     row = dict(diffed[diffed["hash"] == "haaaa"].iloc[0])
     app.viewers = [SimpleNamespace(row=row)]
-    app._open_diff_(row)
+    app._open_diff_(row, diffed)
     window = app.viewers[-1]
     mode, scope, picks = window.menus
     assert picks.label == "hashes · 3 of 3" and "spec.seed" in window.text and "hdddd" not in window.text
@@ -1337,6 +1338,42 @@ def test_the_diff_window_compares_what_is_picked(pipelines_app, diffed):
 
     mode.select("ops")
     assert mode.label == "diff · ops" and "no difference in ops" in window.text
+
+
+def test_a_pipeline_window_diffs_against_a_second_hash_picked_from_its_menu(pipelines_app, diffed):
+    app = pipelines_app
+    app.journal = diffed
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    row = dict(diffed[diffed["hash"] == "haaaa"].iloc[0])
+    viewer = SimpleNamespace(row=row)
+    app.viewers = [viewer]
+    menu = app._pipeline_diff_menu_(viewer)
+    items = [h for _, h in menu.current()]
+    assert items == ["hcccc", "hbbbb", "hdddd", dbxpipelines.DIFF_SEVERAL], "its tag's first, then its anchor's"
+
+    menu.select("hdddd")                               # under another tag: the pair, across the anchor
+    window = app.viewers[-1]
+    mode, scope, picks = window.menus
+    assert picks.label == "hashes · 2 of 4" and scope.label.startswith("[ ]")
+    assert "spec.lr\n    hdddd   0.4\n    haaaa   0.1" in window.text
+
+    app.viewers = [viewer]
+    menu.select(dbxpipelines.DIFF_SEVERAL)             # the tag's every hash, as the window opened before
+    assert app.viewers[-1].menus[2].label == "hashes · 3 of 3"
+
+
+def test_a_datablock_window_diffs_against_its_anchors_build_journal(pipelines_app, diffed):
+    app = pipelines_app
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    row = dict(diffed[diffed["hash"] == "hbbbb"].iloc[0])
+    key = (str(row.get("datalake", "")), str(row.get("entry_path", "")), str(row.get("anchor", "")))
+    app.anchor_journals[key] = diffed                  # as read, once, for every window of the anchor
+    window = SimpleNamespace(row=row)
+    app.viewers = [window]
+    menu = app._datablock_diff_menu_(window)
+    assert [h for _, h in menu.current()] == ["hcccc", "haaaa", "hdddd", dbxpipelines.DIFF_SEVERAL]
+    menu.select("haaaa")
+    assert "spec.seed\n    hbbbb   1\n    haaaa   0" in app.viewers[-1].text
 
 
 def test_a_toggling_menu_stays_open_as_items_are_picked():
@@ -1365,3 +1402,194 @@ def test_ops_are_shown_as_a_dict_under_their_name(column):
     assert "── ops ──\n{\n    'n_workers': 4\n}" in text
     assert "── kwargs ──" not in text
     assert text.index("── spec ──") < text.index("── ops ──")
+
+
+# The exec journal: --journal exec --------------------------------------------
+
+
+def test_the_exec_journal_is_its_commands_newest_first_labeled_by_their_comments(tmp_path, monkeypatch):
+    import dbx
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    monkeypatch.setenv("DBX_DIRTY_REPO_OK", "1")
+    dbx.exec("1 + 1  # two", capture_output=True)
+    dbx.exec("2 + 2")
+    found = dbxpipelines.execs(quiet, n_workers=2)
+    assert [e.extra["row"]["exec"] for e in found] == ["2 + 2", "1 + 1  # two"]
+    assert [e.extra["label"] for e in found] == ["2 + 2", "two"]
+    assert found[1].embed.startswith("two\n1 + 1  # two")
+    assert found[1].key == found[1].extra["row"]["id"] and found[0].key != found[1].key
+    row = found[1].extra["row"]
+    assert row["datalake"] == str(tmp_path) and row["entry_path"] == f"{tmp_path}/.exec/.journal"
+    assert dbxpipelines.has_output(row) and row["log"].endswith(".log"), "its master capture"
+    assert not dbxpipelines.has_output(found[0].extra["row"]), "nothing captured"
+    assert [e.extra["row"]["exec"] for e in dbxpipelines.execs(quiet, filters={"comment": "^two$"})] == ["1 + 1  # two"]
+
+
+def test_an_empty_exec_journal_is_no_commands(tmp_path, monkeypatch):
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    assert dbxpipelines.execs(quiet) == []
+
+
+def test_journal_exec_is_the_exec_journal_kept_apart(anchor_journal, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from hyp import app as app_mod
+
+    assert dbxpipelines.anchor_of("exec") == dbxpipelines.anchor_of(".exec") == dbxpipelines.EXEC
+    assert dbxpipelines.HypDbxJournal.__default_data__(NS(journal="exec")) == "ssh://host/lake/.hyp/exec"
+    chosen = []
+
+    def stop(cls, args):
+        chosen.append(args.journal)
+        raise RuntimeError("chosen")
+
+    monkeypatch.setattr(dbxpipelines.HypDbxJournal, "__default_data__", classmethod(stop))
+    with pytest.raises(RuntimeError, match="chosen"):
+        app_mod.main(["--journal", "exec", "--filter", "comment=nightly"])
+    assert chosen == ["exec"]
+
+
+EXEC_ROW = {"exec": "dbx.Apple().build()  # apples", "comment": "apples", "id": "e1", "session": "s1",
+            "datetime": "2026-12-01T10-00-00.000000", "success": "True", "datalake": "/lake",
+            "entry_path": "/lake/.journal/exec", "log": "/lake/.journal/sessions/s1/output/master.log"}
+
+
+@pytest.fixture
+def exec_app(anchor_journal, monkeypatch):
+    import os
+    from types import SimpleNamespace as NS
+
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    from hyp.app import Worker
+
+    monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
+    app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker(), args=NS(journal="exec", n_workers=2))
+    app.snap = NS(positions=np.array([0.1 + 0j]), summaries=["apples"], texts=["exec  dbx.Apple().build()"],
+                  points=[{"row": dict(EXEC_ROW), "label": "apples"}])
+    app.sessions["s1"] = [("/lake/pkg.Apple/a1", "build:end"), ("/lake/pkg.Pear/p1", "build:end")]
+    return app
+
+
+def test_the_exec_journal_is_titled_and_listed_in_the_journal_menu(exec_app):
+    app = exec_app
+    assert app.title == "hyp: dbx exec" and app.journal_menu.label == "journal: exec"
+    app.anchors = ["pkg.Apple"]
+    assert [v for _, v in app.journal_menu.current()] == [dbxpipelines.PIPELINES, dbxpipelines.EXEC, "pkg.Apple"]
+
+
+def test_a_click_on_a_command_opens_its_record_its_sessions_blocks_and_output(exec_app):
+    app = exec_app
+    app.__click_point__(0, 0.0)
+    [window] = app.viewers
+    session, output = window.menus
+    assert window.row["id"] == "e1" and output.visible()
+    assert [v for _, v in session.current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1"]
+    session.select("/lake/pkg.Pear/p1")
+    block = app.viewers[-1]
+    assert block.menus[0].value == "/lake/pkg.Pear/p1"
+    assert [v for _, v in block.menus[0].current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1"], "its title: the session's blocks"
+
+
+def test_a_right_click_on_a_command_lists_its_sessions_blocks(exec_app):
+    app = exec_app
+    app.__context_point__(0, (10, 10))
+    assert [v for _, v in app.popup.current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1"]
+    app.popup.select("/lake/pkg.Apple/a1")
+    assert app.viewers[-1].menus[0].value == "/lake/pkg.Apple/a1"
+
+
+@pytest.mark.parametrize("tag, label", [
+    ("sctx.dbx.pipelines.sc_clips:nuscenes-v1.0_val_tagged_w6s1hz", "sc_clips:nuscenes-v1.0_val_tagged_w6s1hz"),
+    ("sctx.dbx.pipelines.sc_clips:av2-sensor_train", "sc_clips:av2-sensor_train"),
+    ("sctx.dbx.pipelines.ScClipsPipeline", "ScClipsPipeline"),
+    ("Model", "Model"),
+])
+def test_a_label_cuts_the_module_off_a_tag_and_keeps_a_dotted_preset_name(tag, label):
+    assert dbxpipelines.tail(tag) == label
+
+
+def test_a_pipeline_point_is_labeled_by_its_tag_cut_or_qualified_its_preset_said_once(pipelines_app):
+    app = pipelines_app
+    tag = "sctx.dbx.pipelines.sc_clips:nuscenes-v1.0_val"
+    app.snap = SimpleNamespace(points=[{"row": {"tag": tag, "datetime": "2026-12-03T11-03-00"}, "name": "nuscenes-v1.0_val"},
+                                       {"row": {"tag": "sctx.dbx.pipelines.SCRepresentationPipeline"}, "name": "smoke"}],
+                               summaries=["a", "b"], texts=["", ""], positions=[0j, 0.1j])
+    assert app.__point_label__(0) == "sc_clips:nuscenes-v1.0_val"
+    assert app.sublabel(0) == "2026-12-03 11:03", "the preset, which the label ends with, not again"
+    assert app.__point_name__(1) == "smoke", "a name the tag does not end with stays"
+    assert app.qualified_button.label == "[ ] qualified names"
+
+    app.qualified_button.on_click()
+    assert app.settings["qualified names"] and app.qualified_button.label == "[x] qualified names"
+    assert app.__point_label__(0) == tag
+    app._toggle_setting_("qualified names")             # the settings menu's item: the same setting
+    assert app.__point_label__(0) == "sc_clips:nuscenes-v1.0_val" and app.qualified_button.label == "[ ] qualified names"
+
+
+def test_a_datablock_points_full_tag_is_its_label_or_the_line_under_it(pipelines_app):
+    app = pipelines_app
+    app.anchor = "pkg.Model"
+    app.snap = SimpleNamespace(points=[{"row": {"tag": "sctx.dbx.pipelines.sc_clips:v1.0"}}], summaries=["a"], texts=[""], positions=[0j])
+    assert (app.__point_label__(0), app.__point_tag__(0)) == ("sc_clips:v1.0", "sctx.dbx.pipelines.sc_clips:v1.0")
+    app._toggle_setting_("qualified names")
+    assert (app.__point_label__(0), app.__point_tag__(0)) == ("sctx.dbx.pipelines.sc_clips:v1.0", None)
+
+
+def test_a_filter_keeps_the_journals_corpus_open_and_reads_only_the_journal(switching, monkeypatch):
+    from hyp import store as store_mod
+
+    app, jobs = switching
+    opened = []
+    monkeypatch.setattr(store_mod, "Store", lambda data, options: opened.append(data) or SimpleNamespace(root=data))
+    calls = []
+    engine = SimpleNamespace(store=None, snapshot=lambda: "SNAP", start=lambda progress: None)
+
+    def switch(store, source):
+        engine.store = store
+        calls.append(store.root)
+
+    engine.switch = switch
+    app.engine = engine
+    app.switch("pkg.Model")
+    jobs[-1](lambda *a: None)
+    read = []
+    monkeypatch.setattr(app, "_read_journals_", lambda: read.append(1))
+    said = []
+    app.switch("pkg.Model", {"tag": "x"})
+    jobs[-1](said.append)
+    assert opened == ["ssh://host/lake/.hyp/anchors/pkg.Model"], "opened once"
+    assert calls == [opened[0]] * 2 and read == [] and said[0].startswith("reading the journal, filtered: tag=x")
+    app.switch(None)
+    jobs[-1](lambda *a: None)
+    assert opened[-1] == "ssh://host/lake/.hyp" and read == [1], "another journal: its own corpus"
+
+
+def test_a_window_shows_cite_quote_spec_ops_signature_type_repr_in_that_order():
+    row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00",
+           **{c: f"{c} text" for c in ("repr", "type", "signature", "ops", "spec", "quote", "cite")}}
+    text = dbxpipelines.entry(row).text
+    heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
+    assert heads == ["cite", "quote", "spec", "ops", "signature", "type", "repr"]
+
+
+def test_a_compacted_datablocks_window_shows_its_entries_from_its_anchors_compacted_journal(tmp_path, monkeypatch):
+    import os
+
+    import dbx
+    from tests.test_journal_compact import Leaf
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    dblk = Leaf(spec={"n": 7})
+    dblk.build()
+    dblk.note("noted")
+    Leaf(spec={"n": 8}).build()
+    row = {"datalake": str(tmp_path), "entry_path": str(tmp_path)}
+    before, newest = dbxpipelines.entrypoint_text(dblk.anchorkeypath, row, n_workers=2)
+    dbx.BuildJournal.UNSAFE_compact([dblk.anchor], OVERRIDE=True)
+    own = os.path.relpath(dblk.anchorkeypath, str(tmp_path))
+    assert len(dbx.BuildJournal.read(own, datalake=str(tmp_path), n_workers=2)) == 0, "its own entries moved into the anchor's"
+    after, compacted = dbxpipelines.entrypoint_text(dblk.anchorkeypath, row, n_workers=2)
+    assert not after.startswith("No journal entries")
+    assert after.split("\n\n")[0] == before.split("\n\n")[0], "the same events, newest first"
+    assert compacted["hash"] == newest["hash"] and compacted["event"] == "note"

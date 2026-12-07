@@ -128,10 +128,11 @@ entry files as one; no command is dropped. See [Storage](#storage-compacting).
 
 A `Pipeline` is a tree of datablocks defined flat: its `__create__()` builds
 the tree from the pipeline's `VAR` and returns the root, its **entrypoint**
-(see the [defining-pipelines](.claude/skills/defining-pipelines/SKILL.md)
-skill). A pipeline whose `JOURNAL` is True -- `@pipeline(journal=True)` --
-records a `create` entry each time an instance creates its tree, with
-`entrypath`, the entrypoint's `anchorkeypath`.
+(see [PIPELINES.md](PIPELINES.md)). A journaled pipeline records a `create`
+entry each time an instance creates its tree, with `entrypath`, the
+entrypoint's `anchorkeypath`. A pipeline is journaled when its call says
+`journal=True`, as a build does (`juice(name, journal=True).entry.build_tree()`),
+else when its class says `JOURNAL = True`; by default it is not.
 
 `dbx.pipejournal()` reads them and returns **one row per pipeline**, its newest
 entry, with `entrypaths`: every distinct entrypath it has recorded, newest
@@ -140,7 +141,7 @@ revisions. The rows are numbered 0..N-1, newest first; `loc=` and `iloc=` are
 positions.
 
 ```python
-dbx.pipejournal(loc=None, *, iloc=None, construct_only=False, created_only=False,
+dbx.pipejournal(loc=None, *, iloc=None, constructed_only=False, created_only=False,
                 extra_construction_events=(), datalake=None, **filters)
 ```
 
@@ -153,23 +154,25 @@ pipeline left with none:
 | | an entrypath is kept when its datablock's journal has | its entry datablock is |
 |---|---|---|
 | `created_only=True` | any entry at all: a build begun, failed or finished, a note, a clear, a ship... | created |
-| `construct_only=True` | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | constructed |
+| `constructed_only=True` | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | constructed |
 
 A pipeline dropped by `created_only` never did anything with what it created.
 Constructed is stricter, but it is still not *valid*: whether a datablock has
 its data now -- not cleared since, nor its build failed -- is answered only by
 the datablock itself, `dblk.valid()`, which needs it instantiated, and is not
 asked here. `extra_construction_events` adds events that count for
-`construct_only`: `'ckpt'` takes a still that has checkpointed without finishing
+`constructed_only`: `'ckpt'` takes a still that has checkpointed without finishing
 its build. `created_only` counts every event already. Given both,
-`construct_only` decides.
+`constructed_only` decides.
 
-**Reading a pipeline's `entrypoint`, `entry` or `entrypath` writes an entry**,
-since each creates the tree: the entry's `datetime` moves to the read, and the
-pipeline becomes the newest. A script that only computes entrypoints or hashes
--- of every preset, say -- passes the operational `journal=False`
-(`sc_x(name, journal=False).entry.hash`, `Train(spec=..., journal=False)`): its
-creations write no entry, and its hashes are the same. Run it with
+**Reading a journaled pipeline's `entrypoint`, `entry` or `entrypath` writes an
+entry**, since each creates the tree: the entry's `datetime` moves to the read,
+and the pipeline becomes the newest. That is why journaling is asked for by
+the builds, not set on the class. Where a class does set it, a script that
+only computes entrypoints or hashes -- of every preset, say -- passes the
+operational `journal=False` (`sc_x(name, journal=False).entry.hash`,
+`Train(spec=..., journal=False)`): its creations write no entry, and its
+hashes are the same. Run it with
 `DBX_DATALAKE` on a scratch datalake too: one such survey wrote 60,000 entries
 of 47,000 pipelines, which compaction then spent a quarter of an hour removing.
 
@@ -219,9 +222,9 @@ The columns that matter most:
 `spec` and `ops` are the datablock's identity and how it was built: see
 [DATABLOCKS.md](DATABLOCKS.md#identity-and-operation-spec-vs-ops).
 
-**Compacting:** `dbx.buildjournal.UNSAFE_compact(Apple)` rewrites an
-anchor's journal as one file; no entry is dropped. See
-[Storage](#storage-compacting).
+**Compacting:** `dbx.buildjournal.UNSAFE_compact(Apple)` moves the entries
+from each of the anchor's datablocks' own `.journal/` into one file in the
+anchor's `.journal/`; no entry is dropped. See [Storage](#storage-compacting).
 
 ### An entry
 
@@ -309,6 +312,15 @@ it replaced:
 | `dbx.execjournal.UNSAFE_compact()` | the exec journal | `<datalake>/.exec/.journal/exec-compacted.parquet` |
 | `dbx.pipejournal.UNSAFE_compact(anchors=None)` | each pipeline class's journal, every class by default | one file per class, under `.pipelines` |
 | `dbx.buildjournal.UNSAFE_compact(anchors=None)` | each anchor's journal -- an anchor, a class or a datablock, or a list -- every anchor by default | one file under the anchor, `.journal/<anchor>/journal/<anchor>-journal-compacted.parquet` |
+
+An anchor's entries start out spread over its datablocks, each in the
+datablock's own `.journal/`. Compacting moves them all into the one file in
+the anchor's `.journal/`, and the datablocks' own `.journal/` directories go:
+
+```
+before:  <datalake>/<anchor>/<key>/.journal/<anchor>/journal/<hash>/<entry>.parquet   (one per datablock)
+after:   <datalake>/<anchor>/.journal/<anchor>/journal/<anchor>-journal-compacted.parquet
+```
 
 Compaction hangs off the readers, not the frames they return. A frame has
 already read every entry file, which is what compacting saves, and a

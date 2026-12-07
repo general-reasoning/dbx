@@ -179,6 +179,7 @@ x.quote()
 
 ## See also
 
+- [PIPELINES.md](PIPELINES.md) -- trees of datablocks, named and journaled.
 - [DATASTACKS.md](DATASTACKS.md) -- many datablocks built in parallel.
 - [DATATABLES.md](DATATABLES.md) -- datasets as parallel streams, and
   [DATAPARTITION.md](DATAPARTITION.md) for splitting them.

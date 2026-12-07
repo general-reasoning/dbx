@@ -2248,11 +2248,12 @@ def main(argv=None):
                       help="where in --dir each Claude session is saved, as a markdown: a directory relative to --dir, and "
                            "scanned with it, so that the sessions are points too (default: --dir itself)")
     journal = ap.add_argument_group("--journal: dbx's datalake (DBX_DATALAKE)")
-    journal.add_argument("--journal", nargs="?", const="pipelines", default=None, metavar="ANCHOR",
-                         help="with no ANCHOR, or 'pipelines', the datalake's pipelines, from dbx.pipejournal(), one point "
-                              "each; with an ANCHOR, that anchor's datablocks, from its build journal")
+    journal.add_argument("--journal", nargs="?", const="pipelines", default=None, metavar="pipelines|exec|ANCHOR",
+                         help="with nothing, or 'pipelines', the datalake's pipelines, from dbx.pipejournal(), one point "
+                              "each; 'exec', its dbx.exec commands, from dbx.execjournal(); with an ANCHOR, that anchor's "
+                              "datablocks, from its build journal")
     journal.add_argument("--filter", default=None, metavar="'KEY=PATTERN, ...'",
-                         help="the pipelines, or an ANCHOR's journal, filtered: each KEY a column, each PATTERN a regex "
+                         help="the pipelines, the exec journal, or an ANCHOR's journal, filtered: each KEY a column, each PATTERN a regex "
                               "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; "
                               "the filter field in the top bar changes it")
     which = journal.add_mutually_exclusive_group()

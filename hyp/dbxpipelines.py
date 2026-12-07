@@ -7,7 +7,7 @@ it was created to. Each row is a point, embedded from the pipeline's class
 
 Right click opens the row. Its header has two menus: the pipeline journal's
 other entries with the same tag, by datetime, to switch to; and the
-entrypoints dbx found constructed (`pipejournal(construct_only=True)`), each
+entrypoints dbx found constructed (`pipejournal(constructed_only=True)`), each
 opening its own journal in a window over this one. Both are read in the
 background once the points are up.
 
@@ -20,6 +20,7 @@ without a protocol, and are read through the protocol and host of the row's
 """
 
 import ast
+import posixpath
 import pprint
 import re
 import shlex
@@ -50,7 +51,9 @@ TAIL_COLUMNS = ("gitrepo", "entry_path", "wrkrepo")
 # operational kwargs, against `spec`, the identity -- is what entries from
 # before its rename record as `kwargs`, and is shown under its name now. The note is shown in the table, right after what can be
 # read from the block: NOTE_AFTER.
-SIDE_FILES = ("cite", "dfn", "spec", "ops", "kwargs", "signature", "type", "repr", "quote", "env")
+# In the order a window shows them: what it is and how to make it again, then its configuration, then the forms it
+# is hashed and diffed by. A dfn, from before November 2026, is a quote of its own; kwargs, ops' old name.
+SIDE_FILES = ("cite", "quote", "dfn", "spec", "ops", "kwargs", "signature", "type", "repr", "env")
 # The note follows the first of these the row has: as dbx records it.
 NOTE_AFTER = ("slices", "paths", "topics")
 # Side files shown deslashed: a dfn's speclines are dumped with their quotes escaped.
@@ -208,8 +211,17 @@ def dict_lines(text, indent="    "):
     return "".join(out).split("\n")
 
 
+# The setting showing a point's tag in full, `module.qualname:name`, rather than `qualname:name`.
+QUALIFIED = "qualified names"
+
+
 def tail(tag):
-    return str(tag).rsplit(".", 1)[-1]
+    """*tag* without its module: `qualname:name` of a pipeline's `module.qualname:name`, the class of `module.Class`.
+
+    Only what is before the `:` is cut, as the preset name after it may hold dots of its own (`nuscenes-v1.0_val`).
+    """
+    head, colon, name = str(tag).partition(":")
+    return head.rsplit(".", 1)[-1] + colon + name
 
 
 def _is_blank_(v):
@@ -441,8 +453,8 @@ def _entries_(df, progress, msg, n_workers):
 
 
 # Which pipelines `--journal` shows, by their entry datablocks: `ENTRYPOINTS[0]` all of them, else
-# those with one constructed -- built, redirected, copied in, updated, touched or noted, or with an
-# --ece event -- or valid: with its data, built without an exception, redirected or copied in.
+# those with one created -- any entry at all in its own journal -- or constructed: built, redirected,
+# copied in, updated, touched or noted, or with an --ece event.
 ENTRYPOINTS = ("all", "created", "constructed")
 
 
@@ -452,7 +464,7 @@ def pipelines(progress=print, n_workers=16, filters=None, entrypoints="all", ext
     *entrypoints*, `'created'` or `'constructed'` (`ENTRYPOINTS`), keeps the
     pipelines with an entry datablock that was, each with only those
     entrypaths, as `dbx.pipejournal(created_only=True)` or
-    `(construct_only=True)` keeps them; *extra_events* count as constructed.
+    `(constructed_only=True)` keeps them; *extra_events* count as constructed.
     Created is any entry at all in the entry datablock's own journal.
     Checked after *filters*, so only the pipelines they keep have their entry
     datablocks' journals read, and before the specs and renderings are, and
@@ -534,26 +546,79 @@ def blocks(anchor, progress=print, n_workers=16, filters=None):
     return _entries_(df, progress, f"reading the specs and renderings of {len(df):,} datablocks of {anchor}", n_workers)
 
 
-# What the journal menu calls the pipeline journal: no anchor can be named so, starting with a dot.
+def execs(progress=print, n_workers=16, filters=None):
+    """Every `dbx.exec` command in dbx's datalake, from `dbx.execjournal()`, newest first: one Entry each.
+
+    *filters* -- `{column: pattern}`, as `parse_filters` makes them -- are
+    the exec journal's own: `comment=nightly`, `success=False`.
+    """
+    progress("dbx.execjournal()")
+    dbx, lake = _dbx_(), datalake()
+    try:
+        df = pd.DataFrame(dbx.execjournal(datalake=lake, n_workers=n_workers, index=None, **(filters or {})))
+    except FileNotFoundError:
+        df = pd.DataFrame()
+    progress(f"reading {len(df):,} dbx.exec commands", 0, len(df))
+    return [exec_entry(r, lake) for _, r in df.iterrows()]
+
+
+def exec_entry(row, lake):
+    """One exec journal row -- a `dbx.exec` command -- as an Entry: labeled by its comment, embedded by it and the command.
+
+    Its row carries what a journal entry's does for the windows: `datalake`
+    *lake*, an `entry_path` on its filesystem -- through which the session
+    index and the captures are read -- and `log`, its master capture.
+    """
+    command = {k: v for k, v in dict(row).items() if not _is_blank_(v)}
+    captures = command.get("output_captures", [])
+    captures = [captures] if isinstance(captures, str) else [str(c) for c in captures]
+    text = exec_text(command)
+    stored = {k: (str(list(v)) if isinstance(v, (list, tuple, np.ndarray)) else str(v)) for k, v in command.items()}
+    stored.update(datalake=str(lake), entry_path=_dbx_().ExecJournal.dirpath(str(lake).rstrip('/')))
+    if captures:
+        stored["log"] = captures[0]
+    said = str(command.get("exec", ""))
+    label = str(command.get("comment") or tail_text(said, 60))
+    return Entry(
+        key=str(command.get("id") or f"{command.get('datetime')}:{said}"),
+        text=text,
+        embed=f"{label}\n{said}"[:EMBED_LIMIT],
+        summary=exec_label(command),
+        extra={"anchor": "", "label": label, "name": None, "row": stored},
+    )
+
+
+# What the journal menu calls the pipeline journal and the exec journal: no anchor can be named
+# either, starting with a dot.
 PIPELINES = ".pipelines"
+EXEC = ".exec"
 
 
 def anchor_of(journal):
-    """The anchor `--journal` names, or None for the pipelines: none named, `pipelines` or `.pipelines`."""
+    """The anchor `--journal` names: None for the pipelines -- none named, `pipelines` or `.pipelines` --
+    and `EXEC` for the exec journal, `exec` or `.exec`."""
+    if journal in ("exec", EXEC):
+        return EXEC
     return None if journal in (None, "pipelines", PIPELINES) else journal
 
 
 def corpus_dir(anchor=None):
-    """Where a journal's corpus is kept: the pipelines', `{datalake}/.hyp`; an anchor's, `{datalake}/.hyp/anchors/{anchor}`."""
+    """Where a journal's corpus is kept: the pipelines', `{datalake}/.hyp`; the exec journal's, `{datalake}/.hyp/exec`;
+    an anchor's, `{datalake}/.hyp/anchors/{anchor}`."""
     lake = datalake().rstrip("/")
-    return f"{lake}/.hyp" if anchor is None else f"{lake}/.hyp/anchors/{anchor}"
+    if anchor is None:
+        return f"{lake}/.hyp"
+    return f"{lake}/.hyp/exec" if anchor == EXEC else f"{lake}/.hyp/anchors/{anchor}"
 
 
 def journal_source(anchor=None, filters=None, n_workers=16, entrypoints="all", extra_events=()):
-    """The corpus source of a journal: the pipelines -- by their *entrypoints* (`ENTRYPOINTS`) -- or *anchor*'s blocks, with *filters*."""
+    """The corpus source of a journal: the pipelines -- by their *entrypoints* (`ENTRYPOINTS`) -- the `dbx.exec` commands,
+    or *anchor*'s blocks, with *filters*."""
     if anchor is None:
         return lambda progress: pipelines(progress, n_workers=n_workers, filters=filters, entrypoints=entrypoints,
                                           extra_events=extra_events)
+    if anchor == EXEC:
+        return lambda progress: execs(progress, n_workers=n_workers, filters=filters)
     return lambda progress: blocks(anchor, progress, n_workers=n_workers, filters=filters)
 
 
@@ -605,7 +670,7 @@ def journal_entries(n_workers=16):
 
 def constructed_entrypaths(n_workers=16, extra_events=()):
     """`{anchorkeypath: [entrypath]}`: each pipeline's entry blocks that were built, redirected or noted -- or have an event of *extra_events*."""
-    df = _dbx_().pipejournal(construct_only=True, extra_construction_events=extra_events, n_workers=n_workers)
+    df = _dbx_().pipejournal(constructed_only=True, extra_construction_events=extra_events, n_workers=n_workers)
     if not len(df):
         return {}
     return {str(r["anchorkeypath"]): [str(p) for p in r["entrypaths"]] for _, r in df.iterrows()}
@@ -792,6 +857,8 @@ DIFF_MODES = (("signature", "signature: the leaves of the recorded signature"),
               ("ops", "ops: the operational kwargs"))
 # The rows BuildJournalFrame.diff puts first, in every mode, whether or not they differ.
 DIFF_HEADERS = ("tag", "VERSION", "TOPICS")
+# The last item of a window's diff menu: not a second hash, but the diff window with its tag's every hash picked.
+DIFF_SEVERAL = "several"
 
 
 def diff_hashes(journal, row, tag_only=True):
@@ -1250,14 +1317,39 @@ def entrypoint_text(entrypath, row, n_workers=16):
     # The block's directory as an anchor of its own: its journal, and nothing
     # else in the anchor, is read -- as PipeJournal reads .pipelines.
     under = entrypath[len(lake) :].strip("/")
-    df = pd.DataFrame(dbx.BuildJournal.read(under, datalake=rebase(lake, row.get("entry_path", "")), n_workers=n_workers, index=None))
+    here = rebase(lake, row.get("entry_path", ""))
+    df = pd.DataFrame(dbx.BuildJournal.read(under, datalake=here, n_workers=n_workers, index=None))
     if "anchorkeypath" in df.columns:
         df = df[df["anchorkeypath"].astype(str) == entrypath]
+    if not len(df):
+        # Compacted: the block's entries are in its anchor's one file now, not under its own directory.
+        df = compacted_entries(entrypath, under.split("/")[0], here)
     if not len(df):
         return f"No journal entries for {entrypath}", None
     events = [f"{when(r.get('datetime'), seconds=True)}  {r.get('event', '')}" for _, r in df.iterrows()]
     newest = entry(df.iloc[0])
     return "\n".join(["── events ──", *events, "", newest.text]), newest.extra["row"]
+
+
+def compacted_entries(entrypath, anchor, lake):
+    """The entries of the block at *entrypath* in *anchor*'s compacted journal on *lake* -- a url readable from here --
+    newest first; none where the anchor was never compacted (`dbx.BuildJournal.UNSAFE_compact`).
+
+    The compacted journal is the anchor's every block's, read whole once per process, as dbx reads it.
+    """
+    dbx = _dbx_()
+    fs, base = fsspec.url_to_fs(f"{lake.rstrip('/')}/{anchor}", **dbx.default_storage_options())
+    path = posixpath.join(base, dbx.BuildJournal.COMPACTED.format(anchor=anchor))
+    if not fs.exists(path):
+        return pd.DataFrame()
+    whole = dbx.BuildJournal._compacted_frame_(fs, path)
+    if "anchorkeypath" not in whole.columns:
+        return pd.DataFrame()
+    df = whole[whole["anchorkeypath"].astype(str) == entrypath].copy()
+    if "entry_path" not in df.columns:  # what side files and sessions are read through: the compacted file's url
+        df["entry_path"] = fs.unstrip_protocol(path)
+    df = dbx.BuildJournal._normalize_columns_(df.reset_index(drop=True))
+    return df.sort_values("datetime", ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
 
 
 class HypDbxJournal(Hyp):
@@ -1270,14 +1362,17 @@ class HypDbxJournal(Hyp):
     in the journal's column *key*.
 
     A pipeline opens its window, its entry blocks and session blocks listed;
-    a block opens the window an entry block does. A right click lists a
-    pipeline's entry blocks, or a block's session's blocks.
+    a block opens the window an entry block does; a `dbx.exec` command --
+    `--journal exec` -- opens its record, its session's blocks listed. A
+    right click lists a pipeline's entry blocks, or a block's or a command's
+    session's blocks.
     """
 
     title = "hyp: dbx pipelines"
     HINTS = {
         "pipelines": "click: open · right-click: entry datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
         "anchor": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
+        "exec": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
     }
     HINT = HINTS["pipelines"]
 
@@ -1318,16 +1413,19 @@ class HypDbxJournal(Hyp):
         self.entrypoints = entrypoints_of(args)
         super().__init__(engine, worker, args)
         self.anchors = None  # every anchor of the datalake, for the journal menu; None until read
+        # A block's tag, under its label on a line of its own; a pipeline's VAR.name and version, before the datetime: listed first.
+        self.settings = {"tags": True, "names": True, "versions": True, **self.settings}
+        # A tag in full, `module.qualname:name`, or as `tail` cuts it, `qualname:name`: the button, and the settings menu.
+        self.settings.setdefault(QUALIFIED, False)
+        self.qualified_button = Button(self._qualified_label_(), lambda: self._toggle_setting_(QUALIFIED))
         self.journal_menu = Dropdown(self._journal_label_(), self._journal_items_, self._pick_journal_, empty="no anchors")
         self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key=pattern, ...",
                                       text=format_filters(self.filters))
         # Set before the pipelines are picked from the journal menu, it is what they are read with.
         self.entrypoints_menu = Dropdown(self._entrypoints_label_(), self._entrypoints_items_, self._pick_entrypoints_)
-        # Right to left from points: the journal, its filter, then which pipelines.
-        self.controls = [self.journal_menu, self.filter_field, self.entrypoints_menu]
+        # Right to left from points: the journal, its filter, which pipelines, then whether tags are shown in full.
+        self.controls = [self.journal_menu, self.filter_field, self.entrypoints_menu, self.qualified_button]
         self._titled_()
-        # A block's tag, under its label on a line of its own; a pipeline's VAR.name and version, before the datetime: listed first.
-        self.settings = {"tags": True, "names": True, "versions": True, **self.settings}
         self.n_workers = getattr(args, "n_workers", 16)
         # Events that make an entry block count as constructed, besides dbx's own: --extra-construction-events.
         self.extra_events = tuple(getattr(args, "extra_construction_events", None) or ())
@@ -1338,6 +1436,7 @@ class HypDbxJournal(Hyp):
         self.execs = {}  # {datalake: {session: [dbx.exec command]}}; None while read
         self.touched = {}  # {pipeline anchorkeypath: [session that touched it]}; None while read
         self.slice_info = {}  # {(entry_path, id): {slice: (rows, {column: kind})}}; None while read
+        self.anchor_journals = {}  # {(datalake, entry_path, anchor): the anchor's build journal}; None while read
         self._read_journals_()
         self.run_async(lambda: _dbx_().anchors(datalake()), lambda a: setattr(self, "anchors", a))
 
@@ -1348,14 +1447,15 @@ class HypDbxJournal(Hyp):
         self.execs = {}
         self.touched = {}
         self.slice_info = {}
+        self.anchor_journals = {}
         self._read_journals_()
         self.run_async(lambda: _dbx_().anchors(datalake()), lambda a: setattr(self, "anchors", a))
 
     # The journal shown, and switching it ------------------------------------------
 
     def _titled_(self):
-        self.title = "hyp: dbx pipelines" if self.anchor is None else f"hyp: dbx {self.anchor}"
-        self.HINT = self.HINTS["pipelines" if self.anchor is None else "anchor"]
+        self.title = f"hyp: dbx {self._journal_name_()}"
+        self.HINT = self.HINTS["pipelines" if self.anchor is None else "exec" if self.anchor == EXEC else "anchor"]
         try:
             import pygame
 
@@ -1363,17 +1463,20 @@ class HypDbxJournal(Hyp):
         except Exception:
             pass
 
+    def _journal_name_(self):
+        return "pipelines" if self.anchor is None else "exec" if self.anchor == EXEC else self.anchor
+
     def _journal_label_(self):
-        name = "pipelines" if self.anchor is None else self.anchor
+        name = self._journal_name_()
         if len(name) > 44:
             name = "…" + name[-43:]
         return f"journal: {name}"
 
     def _journal_items_(self):
-        """The journal menu: the pipelines, then every anchor of the datalake; None while the anchors are read."""
+        """The journal menu: the pipelines, the `dbx.exec` commands, then every anchor of the datalake; None while the anchors are read."""
         if self.anchors is None:
             return None
-        return [("pipelines", PIPELINES)] + [(a, a) for a in self.anchors]
+        return [("pipelines", PIPELINES), ("exec", EXEC)] + [(a, a) for a in self.anchors]
 
     def _pick_journal_(self, value):
         anchor = anchor_of(value)
@@ -1407,23 +1510,35 @@ class HypDbxJournal(Hyp):
         self.switch(self.anchor, filters)
 
     def switch(self, anchor, filters=None):
-        """Show another journal -- the pipelines, for *anchor* None, or *anchor*'s blocks with *filters* -- read, embedded and laid out in the background."""
+        """Show another journal -- the pipelines, for *anchor* None, or *anchor*'s blocks with *filters* -- read, embedded and laid out in the background.
 
+        The same journal with other filters, or other entrypoints, keeps its corpus open, and what its windows read: the
+        corpus holds every point, and a filter only picks those shown. Only the journal is read again, with the filters.
+        """
+
+        data = corpus_dir(anchor)
+        opened = getattr(self.engine, "store", None)
+        same = opened is not None and anchor == self.anchor and str(getattr(opened, "root", "")) == data
         self.anchor, self.filters = anchor, dict(filters or {})
         self.filter_field.text = self.filter_field.committed = format_filters(self.filters)
         self.journal_menu.label = self._journal_label_()
         self._titled_()
         self.viewers, self.popup, self.snap, self.tween = [], None, None, None
-        self.journal = self.constructed = None
-        self.sessions, self.execs, self.touched, self.slice_info = {}, {}, {}, {}
-        self._read_journals_()
-        data, source = corpus_dir(anchor), journal_source(anchor, self.filters, self.n_workers, self.entrypoints, self.extra_events)
+        if not same:
+            self.journal = self.constructed = None
+            self.sessions, self.execs, self.touched, self.slice_info = {}, {}, {}, {}
+            self._read_journals_()
+        source = journal_source(anchor, self.filters, self.n_workers, self.entrypoints, self.extra_events)
         options = _dbx_().default_storage_options()
         engine, events = self.engine, self.worker.events
 
         def job(progress):
-            progress(f"opening the corpus at {data}")
-            engine.switch(store.Store(data, options), source)
+            if same:
+                progress(f"reading the journal, filtered: {format_filters(self.filters) or 'no filter'}")
+                engine.switch(opened, source)
+            else:
+                progress(f"opening the corpus at {data}")
+                engine.switch(store.Store(data, options), source)
             engine.start(progress)
             events.put(("snapshot", (engine.snapshot(), None)))
             progress("ready")
@@ -1442,17 +1557,38 @@ class HypDbxJournal(Hyp):
         self.run_async(lambda: constructed_entrypaths(self.n_workers, self.extra_events), lambda d: setattr(self, "constructed", d))
 
     def __point_label__(self, i):
-        return self.snap.points[i].get("label") or self.snap.summaries[i]
+        """A point's label: its tag, in full or cut as `tail` cuts it, as the qualified-names setting says; a command's, its own."""
+        tag = self._point_tag_(i)
+        if tag is None:
+            return self.snap.points[i].get("label") or self.snap.summaries[i]
+        return tag if self.settings.get(QUALIFIED) else tail(tag)
 
     def __point_tag__(self, i):
-        """A block's tag, in full: its label is only the last component. A pipeline's label is its tag already: none."""
-        if self.anchor is None:
+        """A block's tag, in full, under its cut label; none when the label is the full tag, or of a pipeline, whose label is its tag."""
+        if self.anchor is None or self.settings.get(QUALIFIED):
+            return None
+        return self._point_tag_(i)
+
+    def __point_name__(self, i):
+        """A pipeline's `VAR.name`, unless its label ends with it already -- `module.qualname:name` -- as an `@dbx.pipeline`'s does."""
+        name = self.snap.points[i].get("name")
+        tag = self._point_tag_(i)
+        return None if name and tag and tag.endswith(f":{name}") else name
+
+    def _point_tag_(self, i):
+        """Point *i*'s tag, as recorded; None for a `dbx.exec` command, or a point without one."""
+        if self.anchor == EXEC:
             return None
         tag = self.snap.points[i].get("row", {}).get("tag")
         return None if _is_blank_(tag) else str(tag)
 
-    def __point_name__(self, i):
-        return self.snap.points[i].get("name")
+    def _qualified_label_(self):
+        return f"[{'x' if self.settings.get(QUALIFIED) else ' '}] {QUALIFIED}"
+
+    def __setting_changed__(self, name):
+        if name == QUALIFIED:
+            self.qualified_button.label = self._qualified_label_()
+        super().__setting_changed__(name)
 
     def __point_version__(self, i):
         version = self.snap.points[i].get("row", {}).get("version")
@@ -1472,13 +1608,15 @@ class HypDbxJournal(Hyp):
         On a block: the blocks of its session, likewise.
         """
         row = self.snap.points[i].get("row", {})
-        if self.anchor is not None:
+        if self.anchor is not None:  # a block, or a dbx.exec command: its session's blocks
             return self._block_context_(i, row, pos)
         self.open_popup(lambda: self._entrypoints_(row), lambda p: self._open_entrypoint_(row, p, self.title_color(i)), pos,
                         empty="none constructed", **self._copies_anchorkey_(row))
 
     def __open_point__(self, i):
         row = self.snap.points[i].get("row", {})
+        if self.anchor == EXEC:
+            return self._open_exec_point_(i, row)
         if self.anchor is not None:
             # A block: the window an entry block opens in, its title a menu of the anchor's blocks.
             self.viewers = []
@@ -1504,8 +1642,24 @@ class HypDbxJournal(Hyp):
             visible=lambda: bool(viewer.row) and not _is_blank_(viewer.row.get("session")),
             **self._copies_anchorkey_(viewer.row),
         )
-        viewer.menus = [times, roots, session, self._pipeline_exec_menu_(viewer), self._diff_button_(viewer), self._output_button_(viewer),
+        viewer.menus = [times, roots, session, self._pipeline_exec_menu_(viewer), self._pipeline_diff_menu_(viewer), self._output_button_(viewer),
                         *self._rerun_buttons_(viewer)]
+        self.viewers = [viewer]
+
+    def _open_exec_point_(self, i, row):
+        """A `dbx.exec` command's window: its record, the blocks journaled under its session, and its captured output."""
+        viewer = TextViewer(self.snap.summaries[i], self.snap.texts[i])
+        viewer.row = row
+        viewer.title_color = self.title_color(i)
+        session = Dropdown(
+            "session datablocks",
+            lambda: self._session_blocks_(viewer, row),
+            lambda p: self._open_entrypoint_(row, p, viewer.title_color),
+            empty="none indexed: the command built nothing, or ran before such sessions were",
+            visible=lambda: not _is_blank_(row.get("session")),
+            **self._copies_anchorkey_(row),
+        )
+        viewer.menus = [session, self._output_button_(viewer)]
         self.viewers = [viewer]
 
     # Helpers -----------------------------------------------------------------
@@ -1553,7 +1707,10 @@ class HypDbxJournal(Hyp):
         self.run_async(lambda: entry(row), shown)
 
     def _entrypoints_(self, row):
-        """The title menu of an entry block's window: its pipeline's constructed entry blocks -- or, of an anchor's block, the anchor's blocks."""
+        """The title menu of an entry block's window: its pipeline's constructed entry blocks -- or, of an anchor's block, the anchor's
+        blocks; of a block a `dbx.exec` command's session journaled, that session's blocks."""
+        if self.anchor == EXEC:
+            return self._session_blocks_(SimpleNamespace(row=row), row)
         if self.anchor is not None:
             return self._anchor_blocks_(row)
         if self.constructed is None:
@@ -1586,6 +1743,7 @@ class HypDbxJournal(Hyp):
                 **self._copies_anchorkey_(row),
             ),
             self._exec_menu_(window),
+            self._datablock_diff_menu_(window),
             Dropdown(
                 "read",
                 lambda: self._topic_items_(window, stored_only=False),
@@ -1927,33 +2085,83 @@ class HypDbxJournal(Hyp):
         self.run_async(lambda: output_text(row), window.set_text,
                        failed=lambda line: window.set_text(f"could not read the captured output:\n\n{line}"))
 
-    def _diff_button_(self, viewer):
-        """The `diff` button of a pipeline's window: shown once the journal is read, when the pipeline has another hash to compare."""
-        return Button("diff", lambda: self._open_diff_(viewer.row),
-                      visible=lambda: len(diff_hashes(self.journal, getattr(viewer, "row", None) or {}, tag_only=False)) > 1)
+    def _pipeline_diff_menu_(self, viewer):
+        """A pipeline window's `diff` menu: its pipeline against another hash of its anchor, or several at once."""
+        return Dropdown(
+            "diff",
+            lambda: self._diff_items_(self.journal, viewer.row),
+            lambda h: self._open_diff_(viewer.row, self.journal, None if h == DIFF_SEVERAL else h),
+            empty="no other hash of the pipeline in the journal",
+            visible=lambda: bool(getattr(viewer, "row", None)) and self.journal is not None,
+        )
 
-    def _open_diff_(self, row):
-        """Open how the pipeline *row*'s hashes differ -- `diff_frame` over the journal read -- over the window it was asked from.
+    def _datablock_diff_menu_(self, window):
+        """A datablock window's `diff` menu: its datablock against another hash of its anchor, read from the anchor's build journal."""
+        return Dropdown(
+            "diff",
+            lambda: self._diff_items_(self._anchor_journal_(window.row), window.row),
+            lambda h: self._open_diff_(window.row, self._anchor_journal_(window.row), None if h == DIFF_SEVERAL else h),
+            empty="no other hash of the anchor in its journal",
+            visible=lambda: bool(window.row) and not _is_blank_(window.row.get("anchor")),
+        )
 
-        Its header: the mode, as its title; a selector keeping to *row*'s tag
-        or taking its whole anchor; and the hashes, each toggled in or out,
-        every one in at first. The diff is worked out off the UI thread, and
-        again on every change; a result overtaken by a later change is dropped.
+    def _diff_items_(self, journal, row):
+        """The second hashes *row*'s can be compared with, as dropdown items: its tag's first, then its anchor's, newest first; then several at once. None while *journal* is read."""
+        if journal is None:
+            return None
+        own = str(row.get("hash", ""))
+        tagged = diff_hashes(journal, row, tag_only=True)
+        every = diff_hashes(journal, row, tag_only=False)
+        others = [h for h in tagged if h != own] + [h for h in every if h != own and h not in tagged]
+        if not others:
+            return []
+        return [(diff_label(h, every[h]), h) for h in others] + [("several, picked from the anchor's hashes …", DIFF_SEVERAL)]
+
+    def _anchor_journal_(self, row):
+        """The build journal of the datablock *row*'s anchor, every entry, newest first; None while read, the first time asked."""
+        lake, home, anchor = str(row.get("datalake", "")), str(row.get("entry_path", "")), str(row.get("anchor", ""))
+        key = (lake, home, anchor)
+        if key not in self.anchor_journals:
+            self.anchor_journals[key] = None
+
+            def read():
+                try:
+                    dbx = _dbx_()
+                    df = dbx.BuildJournal.read(anchor, datalake=rebase(lake, home), n_workers=self.n_workers, index=None)
+                    return pd.DataFrame(df).reset_index(drop=True)
+                except Exception:
+                    self.anchor_journals[key] = pd.DataFrame()  # not read: no hashes, the error in the status line
+                    raise
+
+            self.run_async(read, lambda df: self.anchor_journals.__setitem__(key, df))
+        return self.anchor_journals[key]
+
+    def _open_diff_(self, row, journal, against=None):
+        """Open how *row*'s hash differs from others of *journal* -- `diff_frame` over its rows -- over the window it was asked from.
+
+        *against*, a second hash, starts it with those two picked, across the
+        anchor; without one, every hash of *row*'s tag is. Its header: the
+        mode, as its title; a selector keeping to *row*'s tag or taking its
+        whole anchor; and the hashes, each toggled in or out. The diff is
+        worked out off the UI thread, and again on every change; a result
+        overtaken by a later change is dropped.
         """
-        state = {"mode": "signature", "tag_only": True, "off": set(), "asked": 0}
         shown = str(row.get("hash", ""))
+        state = {"mode": "signature", "tag_only": against is None, "off": set(), "asked": 0}
+        if against is not None:
+            state["off"] = set(diff_hashes(journal, row, tag_only=False)) - {shown, str(against)}
 
         def chosen():
-            return {h: r for h, r in diff_hashes(self.journal, row, state["tag_only"]).items() if h not in state["off"]}
+            return {h: r for h, r in diff_hashes(journal, row, state["tag_only"]).items() if h not in state["off"]}
 
         def hash_items():
-            hashes = diff_hashes(self.journal, row, state["tag_only"])
+            hashes = diff_hashes(journal, row, state["tag_only"])
             return [("all", "all"), ("none", "none")] + [
                 (f"[{' ' if h in state['off'] else 'x'}] {diff_label(h, r, shown)}", h) for h, r in hashes.items()]
 
         def show():
             hashes = chosen()
-            every = diff_hashes(self.journal, row, state["tag_only"])
+            every = diff_hashes(journal, row, state["tag_only"])
             mode.label = f"diff · {state['mode']}"
             scope.label = f"[{'x' if state['tag_only'] else ' '}]  tag {tail(row.get('tag', ''))} only"
             picks.label = f"hashes · {len(hashes)} of {len(every)}"
@@ -1964,8 +2172,8 @@ class HypDbxJournal(Hyp):
                 return
             window.set_text(f"comparing {len(hashes)} hashes …")
             legend = {h: diff_label(h, r, shown) for h, r in hashes.items()}
-            journal = self.journal[self.journal["hash"].astype(str).isin(list(hashes))]
-            diff = lambda: diff_frame(journal, list(hashes), state["mode"])
+            rows = journal[journal["hash"].astype(str).isin(list(hashes))]
+            diff = lambda: diff_frame(rows, list(hashes), state["mode"])
 
             def then(frame):
                 if asked == state["asked"]:
@@ -1986,7 +2194,7 @@ class HypDbxJournal(Hyp):
             show()
 
         def toggle(h):
-            every = set(diff_hashes(self.journal, row, state["tag_only"]))
+            every = set(diff_hashes(journal, row, state["tag_only"]))
             state["off"] = (set() if h == "all" else every if h == "none"
                             else state["off"] ^ {h})
             show()

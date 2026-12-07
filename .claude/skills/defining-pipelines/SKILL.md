@@ -48,8 +48,6 @@ from sctx.datablocks import SCRepresentation, SCScenery
 class SCRepresentationPipeline(Pipeline):
     """querious-v2 SR over a scenery: an SCRepresentation rooted on the SCScenery it takes as input."""
 
-    JOURNAL = True
-
     @dataclass
     class VAR(Pipeline.VAR):
         # SCScenery
@@ -69,8 +67,8 @@ class SCRepresentationPipeline(Pipeline):
 """
 dbx.pprint "sctx.pipelines.sc_representation('nuscenes_08-14-2026_stage3_val')"
 dbx.pprint "sctx.pipelines.sc_representation('nuscenes_08-14-2026_stage3_val').entry.cite()"
-dbx.pprint "sctx.pipelines.sc_representation('nuscenes_08-14-2026_stage3_val_smoke').entry.build_tree()"
-dbx.pprint "sctx.pipelines.sc_representation('nuscenes_08-14-2026_stage3_val', n_gpus=2).entry.build_tree()"
+dbx.pprint "sctx.pipelines.sc_representation('nuscenes_08-14-2026_stage3_val_smoke', journal=True).entry.build_tree()"
+dbx.pprint "sctx.pipelines.sc_representation('nuscenes_08-14-2026_stage3_val', journal=True, n_gpus=2).entry.build_tree()"
 """
 def sc_representation(name, **ops) -> SCRepresentationPipeline:
     val_scenery = dict(dataroot=env.SCENES_DATAROOT, splits=('val',))
@@ -170,8 +168,12 @@ def sc_representation(name, **ops) -> SCRepresentationPipeline:
   A tag filter matches by containment, so `tag='nuscenes_08-14-2026_stage3_val'` still finds
   them. A tag is only a label: tagging a datablock that is already built doesn't
   move it or change its hash.
-- **`JOURNAL = True`** on pipelines that are run and looked up again later.
-  Leave it off for helpers that other pipelines only nest.
+- **Journal the builds, not the class.** Leave `JOURNAL` off, as it is by
+  default, and pass the op `journal=True` where a pipeline is built to be
+  looked up again: `sc_representation(name, journal=True).entry.build_tree()`.
+  A class that journals writes a `create` entry on every `.entry` and
+  `.entry.hash`, and asking for trees and hashes is far commoner than
+  building them.
 
 ## Imports, environment and the datalake
 
@@ -340,11 +342,11 @@ TOPICS = {
 
 `dbx.pipeline` turns the preset function into the pipeline: it builds the
 `<FnInCamelCase>Pipeline` class, tags each call `module.qualname:<name>`,
-and journals it with `journal=True`. Use it, and tag the datablocks with
+and journals a call that passes `journal=True`. Use it, and tag the datablocks with
 `dbx.entrypoint_tag`, which gives the same string:
 
 ```python
-@dbx.pipeline(journal=True)
+@dbx.pipeline
 def sc_representation(name, **ops):
     presets = {...}                      # as above
     v = _preset_(presets, name)
@@ -372,7 +374,8 @@ name. It sets the qualified tag on the pipeline by hand
 
 ## Running a pipeline on a cluster
 
-Don't write job scripts or YAML for a pipeline. A pipeline runs itself:
+Don't write job scripts or YAML for a pipeline. A pipeline runs itself --
+made with `journal=True`, so that the run's `create` entry puts it in `dbx.pipejournal()` --
 `p.runner('<target>').build_tree()` runs `dbx.eval(<p.quote()>).entry.build_tree()`
 there and journals the submission on the pipeline, in the PipeJournal (`CLUSTERS.md`); the same
 `Runner` lists (`runs`, which prints as their dash, row `i` being `runs()[i]`) and cancels

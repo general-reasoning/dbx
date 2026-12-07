@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **hyp: qualified names.** A toggle in the top bar, and in **settings**, labels each point by its full tag,
+  `module.qualname:name` -- what a `tag=` filter matches -- rather than `qualname:name`. It changes only the labels
+  drawn: nothing is re-embedded.
+- **PIPELINES.md: pipelines, briefly.** A quickstart with `@dbx.pipeline`, then a pipeline's name (its preset), its
+  entrypoint, its tag (`module.qualname:name`, `dbx.entrypoint_tag`), the session it runs in, created and constructed
+  entrypoints, and journaling, asked for by the builds: `juice(name, journal=True).entry.build_tree()`.
 - **`journal=False`: a pipeline whose creation writes no `PipeJournal` entry.** Operational -- out of the hash and
   out of `Pipeline.operational`, so no datablock of the tree gets it -- and taken by `@pipeline` entrypoint
   functions too (`sc_x(name, journal=False).entry.hash`). For a script that only computes entrypoints or hashes:
@@ -20,10 +26,18 @@ All notable changes to this project will be documented in this file.
   basics moved there, updated from `TOPICFILES` to `TOPICS` markers; DATASTACKS.md's "VAR vs Runtime Parameters"
   points there.
 - **`dbx.pipejournal(created_only=True)`: the pipelines whose entry datablocks left a journal entry.** Looser than
-  `construct_only`: an entrypoint counts for any entry at all in its own journal -- a build begun, failed or finished,
+  `constructed_only`: an entrypoint counts for any entry at all in its own journal -- a build begun, failed or finished,
   a note, a clear, a ship -- so a pipeline dropped by it never did anything with what it created. Also
   `PipeJournal.collect(created_only=True)`. It replaces `valid_only` and `PipeJournal.VALID_EVENTS`: whether a
   datablock has its data is `dblk.valid()`, which a journal cannot answer.
+- **hyp: the `dbx.exec` commands, `hyp --journal exec`.** Every command in `dbx.execjournal()` is a point, labeled
+  by its `# comment` and embedded by it and the command; its window shows its record, the datablocks its session
+  journaled (each opening a datablock's window) and its captured output. The **journal** menu lists `exec` after
+  `pipelines`, and `--filter` matches the exec journal's columns. Its corpus is `{DBX_DATALAKE}/.hyp/exec`.
+- **hyp: a diff menu in a pipeline's window and a datablock's.** It lists the other hashes of the anchor, the
+  window's tag first: picking one opens how the two differ (`BuildJournalFrame.diff`), and **several** opens the diff
+  window with every hash of the tag picked, as the **diff** button did. A datablock's are read from its anchor's
+  build journal, once.
 - **hyp: pipelines by their entry datablocks.** `hyp --journal --pipelines-with-created-entrypoints-only` and
   `--pipelines-with-constructed-entrypoints-only`, and the **all pipelines** menu in the top bar, show only the
   pipelines with a created, or constructed, entry datablock -- checked after `--filter` and before anything is
@@ -53,6 +67,11 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+- **A call's `journal=True` journals a pipeline its class does not.** `journal=`, when a call gives it, decides
+  whether its creation is journaled, over the class's `JOURNAL` (still False by default) -- before, a class that did
+  not journal ignored it. So a pipeline is defined plain, `@dbx.pipeline`, asking for a tree or a hash writes nothing,
+  and a build asks: `juice(name, journal=True).entry.build_tree()`. PIPELINES.md, JOURNALS.md and the
+  defining-pipelines and surveying-pipelines skills say so.
 - **Sessions are under `<datalake>/.sessions/<session>/`, were `<datalake>/.journal/sessions/<session>/`** --
   their index, captured output and now their environment (`BuildJournal.SESSIONS`). An entry or capture path
   recorded before still names the old place, which is copied, not moved.
@@ -76,6 +95,9 @@ All notable changes to this project will be documented in this file.
   class that does not import here -- renamed, removed, or importable only at a pinned revision -- was reported as
   `compacted: class no longer imports`, as if its entries were dropped for it; it is `compacted`, and with
   `unjournaled=True` its row's new `note` says `not importable here; JOURNAL unchecked`.
+- **`construct_only` is `constructed_only`**, in `dbx.pipejournal` and `PipeJournal.collect`, as hyp's
+  `--pipelines-with-constructed-entrypoints-only` says it. The old name, and `valid_only` and `built_only`, raise a
+  `TypeError` saying what replaced them, rather than pass on as a column filter that matches nothing.
 - **`Datastack` has a module of its own, `dbx.datastacks`, and DATASTACK.md is DATASTACKS.md.** `Datastack`,
   `InvalidBlocksError` and the callables a stack hands its executor (`UNSAFE_clear_block_callable`, the
   `Datablock*Checker`s, ...) move out of `dbx.datablocks`, which keeps `Datablock`. `dbx.Datastack` is unchanged, and
@@ -138,6 +160,11 @@ All notable changes to this project will be documented in this file.
   `Datablock.Diff` names its first part `signature`, not `subsig`. `entry.read('subsignature')` and the
   `subsignature=` journal filter are gone too; `entry.read('signature')` still finds a signature recorded in an old
   `subsignature` or `norm` column.
+
+### Fixed
+- **hyp: a pipeline's label keeps a preset name with dots in it.** The label cut the tag at its last `.`, so
+  `sctx.dbx.pipelines.sc_clips:nuscenes-v1.0_val` read `0_val`; it now cuts the module off before the `:` only, and
+  reads `sc_clips:nuscenes-v1.0_val`. The line under it no longer repeats the preset name the label ends with.
 
 ### Added
 - **`BuildJournalFrame.diff(hashes, mode=...)`: datablocks side by side.** `dblk.buildjournal().diff([h1, h2, ...])`

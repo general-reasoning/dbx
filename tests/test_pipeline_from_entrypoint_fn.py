@@ -222,3 +222,14 @@ def test_an_entrypoint_declaring_tag_passes_it_twice(lake, tmp_path):
 
     with pytest.raises(TypeError, match="multiple values for keyword argument 'tag'"):
         with_tag('preset', tag='mine', datalake=str(tmp_path))
+
+
+def test_a_call_journals_with_journal_true_what_its_decorator_does_not(lake):
+    @pipeline
+    def quiet(name, *, var_n: int = 1):
+        return Leaf(spec={'n': var_n}, tag=name)
+
+    quiet('a').entry.hash
+    assert len(dbx.pipejournal(datalake=lake)) == 0
+    quiet('a', journal=True).entry.build()
+    assert list(dbx.pipejournal(datalake=lake)['tag']) == [f"{__name__}.{quiet.__qualname__}:a"]

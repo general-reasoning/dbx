@@ -252,14 +252,14 @@ def test_collect_filters(lake):
     assert len(PipeJournal.collect(nosuchcolumn='x')) == 0
 
 
-def test_collect_construct_only(lake):
+def test_collect_constructed_only(lake):
     built, redirected, unbuilt = Flat(spec={'n': 1}), Flat(spec={'n': 2}), Flat(spec={'n': 3})
     for p in (built, redirected, unbuilt):
         p.create()
     built.entrypoint.build_tree()
     redirected.entrypoint.write_journal_entry(event='UNSAFE_redirect')
     assert len(PipeJournal.collect()) == 3
-    frame = PipeJournal.collect(construct_only=True)
+    frame = PipeJournal.collect(constructed_only=True)
     assert set(frame['hash']) == {built.hash, redirected.hash}
     assert all(len(ps) == 1 for ps in frame['entrypaths'])
 
@@ -267,7 +267,7 @@ def test_collect_construct_only(lake):
 def test_collect_of_an_empty_lake(lake):
     frame = PipeJournal.collect()
     assert isinstance(frame, BuildJournalFrame) and len(frame) == 0
-    assert len(PipeJournal.collect(construct_only=True)) == 0
+    assert len(PipeJournal.collect(constructed_only=True)) == 0
 
 
 def test_pipelines_are_not_anchors(lake):
@@ -338,7 +338,7 @@ def test_journal_dispatches_pipelines(lake):
     Flat().create()
     for name in ('pipelines', PipeJournal.ANCHOR):
         assert list(dbx.journal(name)['hash']) == [Flat().hash]
-    assert len(dbx.journal('pipelines', construct_only=True)) == 0
+    assert len(dbx.journal('pipelines', constructed_only=True)) == 0
 
 
 def test_constructed_entrypaths_are_on_the_datalakes_filesystem():
@@ -362,11 +362,11 @@ def test_constructed_entrypaths_are_on_the_datalakes_filesystem():
     assert found == {built}
 
 
-def test_collect_construct_only_counts_a_noted_entrypoint(lake):
+def test_collect_constructed_only_counts_a_noted_entrypoint(lake):
     noted = Flat(spec={'n': 4})
     noted.create()
     noted.entrypoint.note('checked by hand')
-    assert list(PipeJournal.collect(construct_only=True)['hash']) == [noted.hash]
+    assert list(PipeJournal.collect(constructed_only=True)['hash']) == [noted.hash]
 
 
 def test_extra_construction_events_count_too(lake):
@@ -376,9 +376,9 @@ def test_extra_construction_events_count_too(lake):
         p.create()
     ckpted.entrypoint.write_journal_entry(event='ckpt=epoch=3-step=900.ckpt')
     other.entrypoint.write_journal_entry(event='ckptless')
-    assert len(PipeJournal.collect(construct_only=True)) == 0
-    assert list(PipeJournal.collect(construct_only=True, extra_construction_events=['ckpt'])['hash']) == [ckpted.hash]
-    assert list(dbx.pipejournal(construct_only=True, extra_construction_events='ckpt')['hash']) == [ckpted.hash]
+    assert len(PipeJournal.collect(constructed_only=True)) == 0
+    assert list(PipeJournal.collect(constructed_only=True, extra_construction_events=['ckpt'])['hash']) == [ckpted.hash]
+    assert list(dbx.pipejournal(constructed_only=True, extra_construction_events='ckpt')['hash']) == [ckpted.hash]
 
 
 @pytest.mark.parametrize('event, counts', [('ckpt', True), ('ckpt=last', True), ('ckpt:save', True),
@@ -397,11 +397,11 @@ def test_entrypoint_events_are_the_constructed_events():
 
 
 @pytest.mark.parametrize('event', ['UNSAFE_copy_from:END', 'update', 'touch'])
-def test_collect_construct_only_counts_a_copied_or_updated_entrypoint(lake, event):
+def test_collect_constructed_only_counts_a_copied_or_updated_entrypoint(lake, event):
     p = Flat(spec={'n': 7})
     p.create()
     p.entrypoint.write_journal_entry(event=event)
-    assert list(PipeJournal.collect(construct_only=True)['hash']) == [p.hash]
+    assert list(PipeJournal.collect(constructed_only=True)['hash']) == [p.hash]
 
 
 def test_collect_created_only_keeps_entrypoints_with_any_entry(lake):
@@ -420,8 +420,8 @@ def test_collect_created_only_keeps_entrypoints_with_any_entry(lake):
     assert set(PipeJournal.collect(created_only=True, extra_construction_events=['ckpt'])['hash']) == created
     assert set(dbx.pipejournal(created_only=True)['hash']) == created
     constructed = created - {ps['ckpt=last'].hash}
-    assert set(PipeJournal.collect(construct_only=True)['hash']) == constructed
-    assert set(PipeJournal.collect(construct_only=True, created_only=True)['hash']) == constructed, "construct_only decides"
+    assert set(PipeJournal.collect(constructed_only=True)['hash']) == constructed
+    assert set(PipeJournal.collect(constructed_only=True, created_only=True)['hash']) == constructed, "constructed_only decides"
 
 
 def test_a_command_finds_the_pipeline_entries_it_wrote(lake, monkeypatch):
@@ -438,3 +438,22 @@ def test_a_command_finds_the_pipeline_entries_it_wrote(lake, monkeypatch):
     # A reference from before it said which journal: found under .pipelines all the same.
     old = json.dumps({k: v for k, v in json.loads(ref).items() if k != 'journal'}, sort_keys=True)
     assert list(BuildJournal.read_refs([old])['event']) == ['create']
+
+
+@pytest.mark.parametrize("old", ['construct_only', 'valid_only', 'built_only'])
+def test_collect_refuses_an_old_option_by_name(lake, old):
+    with pytest.raises(TypeError, match=old):
+        PipeJournal.collect(**{old: True})
+    with pytest.raises(TypeError, match=old):
+        dbx.pipejournal(**{old: True})
+
+
+def test_journal_true_journals_a_creation_its_class_does_not(lake):
+    """The common case writes nothing; a build to be found again asks for its entry."""
+    assert Quiet.JOURNAL is False
+    Quiet().create()
+    assert not os.path.exists(os.path.join(lake, PipeJournal.ANCHOR))
+    p = Quiet(journal=True)
+    p.create()
+    assert 'journal' not in p.operational and p.hash == Quiet().hash
+    assert len(PipeJournal.read(PipeJournal.ANCHOR, datalake=lake)) == 1

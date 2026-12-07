@@ -9,10 +9,12 @@ A survey asks many pipelines for their trees and builds none of them: it
 computes hashes, walks preset trees, compares hashes across a rename, or checks
 which old builds a new tree can reach. Asking a pipeline for its tree --
 `p.entry`, `p.entrypoint`, `p.entrypath`, `p.create()`, and so `p.entry.hash`
--- creates it, and a pipeline whose class says `JOURNAL = True`
-(`@pipeline(journal=True)`) records every creation as a `create` entry in its
-datalake's pipeline journal, `<datalake>/.pipelines/`. A survey of every preset
-therefore writes one entry per preset, per run, into the real journal, each
+-- creates it, and a journaled pipeline records every creation as a `create`
+entry in its datalake's pipeline journal, `<datalake>/.pipelines/`. By default
+only a call that passes `journal=True` is journaled, as a build does; but a
+class that says `JOURNAL = True` (`@pipeline(journal=True)`, as older project
+code has it) journals every call that does not pass `journal=False`. A survey of
+every preset of such a pipeline therefore writes one entry per preset, per run, into the real journal, each
 under a directory tree of its own.
 
 ## Do both

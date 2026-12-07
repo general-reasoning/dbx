@@ -3,7 +3,7 @@
 `Pipeline` is an abstract Datablock whose one topic, `entrypoint`, is
 SYNTHETIC: the root of a tree of blocks it arranges, parceling its own VAR out
 among them, in `__create__`. Every creation is recorded in the
-`PipeJournal` (in `journals`) -- when its `JOURNAL` says so -- under
+`PipeJournal` (in `journals`) -- when its call's `journal=`, else its class's `JOURNAL`, says so -- under
 `{datalake}/.pipelines`, with the `entrypath` it led to; `dbx.pipejournal`
 reads them back, one row per pipeline.
 
@@ -53,21 +53,22 @@ class Pipeline(Datablock):
     The one topic, `entrypoint`, is SYNTHETIC: a pipeline stores nothing
     of its own, and is valid vacuously. `read('entrypoint')`,
     `entrypoint` (or `entry`, for short) and `create` all
-    return the one tree `create` arranges, once per instance. A
-    pipeline whose `JOURNAL` is True records that creation in the
-    `PipeJournal`, with the entrypoint's anchorkeypath as `entrypath` --
-    which is how the pipelines that led to a block are found again
-    (`PipeJournal.collect`). The operational `journal=False` keeps an
-    instance's creation out of the journal whatever its class says: for a
-    script that only computes entrypoints or hashes, of many presets, and
-    looks for none of them again.
+    return the one tree `create` arranges, once per instance. A journaled
+    pipeline records that creation in the `PipeJournal`, with the
+    entrypoint's anchorkeypath as `entrypath` -- which is how the pipelines
+    that led to a block are found again (`PipeJournal.collect`).
+
+    Whether it is journaled is the operational `journal=`, when given, else
+    its class's `JOURNAL`, False by default. So the common case -- asking
+    for a tree or a hash -- writes nothing, and a build that should be found
+    again asks: `Train(spec=..., journal=True).entry.build_tree()`.
     """
 
     TOPICS = {'entrypoint': SYNTHETIC}
 
-    # Whether a creation is recorded in the `PipeJournal`. Off by default:
-    # only the pipelines one runs and looks for again -- not the collators,
-    # factories and builders they nest -- are worth an entry.
+    # Whether a creation is recorded in the `PipeJournal` when the call does not say, with `journal=`. Off by
+    # default: asking for a tree or a hash is far commoner than building one, and an entry is worth writing only
+    # for a build one looks for again -- not for a survey, nor for the collators and factories pipelines nest.
     JOURNAL: bool = False
 
     # 1. Datablock protocol ------------------------------------------------
@@ -102,7 +103,8 @@ class Pipeline(Datablock):
             raise TypeError(f"{self.__class__.__name__}.__create__() returned a "
                             f"{type(entrypoint).__name__}, not the Datablock at the root of its tree")
         entrypoint._pipeline_ = self.id
-        if self.JOURNAL and getattr(self, 'journal', True):
+        journal = getattr(self, 'journal', None)  # the call's say, over its class's
+        if self.JOURNAL if journal is None else journal:
             PipeJournal.write(self, 'create', entrypath=entrypoint.anchorkeypath, id=self.id)
         return entrypoint
 
@@ -231,7 +233,7 @@ def entrypoint_tag(fn, name: str) -> str:
     `pipeline` gives the PIPELINE this same tag when its first argument is *name*; the pipeline does
     not construct the tree, the entrypoint does, so the root's tag is still the entrypoint's to set:
 
-        @pipeline(journal=True)
+        @pipeline
         def my_clip(name, *, datalake=None):
             return MyClip(tag=entrypoint_tag(my_clip, name), datalake=datalake, spec=...)
 
@@ -264,7 +266,7 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     a block held directly hashes as its quote does. A `**kwargs` of the function's is operational:
     passed through, never a VAR, and refusing a `var_*`. `datalake=` is every pipeline's -- where
     it is journaled -- and passed to the function only when the function takes one; so is `journal=`,
-    the pipeline's own (`journal=False`: its creation is not journaled), which the function never gets.
+    the pipeline's own (`journal=True`: its creation is journaled), which the function never gets.
 
     `@pipeline` or `@pipeline(tag=...)`: each pipeline is tagged *tag*, by default the function's
     fully qualified name, `module.qualname` -- several projects may write to one journal -- to filter
@@ -272,8 +274,9 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     tag is `<tag>:<name>`, as `entrypoint_tag` makes it -- so the pipelines of one function are told
     apart by their presets, and a pipeline and its root carry one tag. A tag filter matches by
     containment, so the function's own name, or the preset's, finds it too.
-    `@pipeline(journal=True)` sets the pipeline's `Pipeline.JOURNAL`: only then is its creation
-    journaled. Leave it off for the minor pipelines -- collators, factories -- others nest.
+    A call's `journal=True` journals its creation: `f(name, journal=True).entry.build_tree()`.
+    `@pipeline(journal=True)` sets the pipeline's `Pipeline.JOURNAL`, journaling every call that
+    does not say otherwise -- every `.entry` and `.entry.hash` too -- so leave it off, and journal the builds.
 
     This tag is the PIPELINE's. The root block the function returns is tagged by the function, with
     `entrypoint_tag` -- the same string -- so an entrypoint takes no `tag` parameter of its own,

@@ -101,7 +101,9 @@ A `Datablock` is the unit of data: a class with `TOPICS` (its outputs), a
 with is either identity -- its `spec`, which sets its hash and so its path --
 or operation -- its `ops`, like `n_workers`, which change how it is built but
 not what. See [DATABLOCKS.md](DATABLOCKS.md): writing one, `spec` vs `ops`,
-where it is stored, `env()`, and `quote()` / `cite()`.
+where it is stored, `env()`, and `quote()` / `cite()`. A tree of datablocks is
+named, configured by preset and journaled as a pipeline: see
+[PIPELINES.md](PIPELINES.md).
 
 ### Datastack
 

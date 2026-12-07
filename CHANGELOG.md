@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- hyp: **diff entry datablocks**, in a pipeline's window with two or more: how they differ, each picked in or out,
+  whatever their classes.
+- hyp: a **session datablocks** menu ends with disks of their own: the session's datablocks, this pipeline's (its
+  `pipeline` id) and this tree's (its `tree` id), each of two or more. Their newest entries are embedded and laid
+  out as the main disk's points, colored by class; a click on a point opens its datablock's window.
+- hyp: a **topic docs** setting, off at first: a window's `topics` without each marker's `doc=` -- commentary, in no
+  hash -- unless it is on; `over=`, the range of a placeholder, is always shown. It changes only what is drawn.
+
 - hyp `--journal`: a line at the bottom of the window gives the dbx call
   that reads what is shown, as a dataframe -- e.g.
   `dbx.pipejournal(constructed_entrypoints_only=True, tag='...')` -- and
@@ -181,6 +189,15 @@ All notable changes to this project will be documented in this file.
   `subsignature` or `norm` column.
 
 ### Fixed
+
+- **By-hash journal reads on an ssh datalake found nothing.** sshfs's `ls` and `cat_file` take no `ssh://host/...`,
+  the form dbx has kept paths in since 2026-10-12, and raised FileNotFoundError: every `BuildJournal.read_hash`
+  then read the anchor's whole journal. Listed and read by their bare paths now; `fs_full_path` leaves a path
+  already in full as it is. `read_refs` reads its blocks in parallel, and the compacted-journal cache is
+  thread-safe. A 141-entry session's datablocks: 154 s before, 20 s after.
+- hyp: **session datablocks** no longer read a session's pipeline `create` entries, each one compaction dropped
+  sought through its pipeline's whole journal; the status line says what is being read. A `redirection` is
+  laid out a key a line, so it folds.
 
 - hyp: a datablock's entries read from its anchor's compacted journal named the file `ssh:///...`, without the
   host; they are read through `dbx.fs_full_path`, which keeps it.

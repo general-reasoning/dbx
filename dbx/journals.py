@@ -3636,21 +3636,21 @@ class BuildJournal:
         for ref in parsed:
             if isinstance(ref, dict):
                 blocks.setdefault(tuple(str(ref.get(k)) for k in keys), ref)
-        entries = {}
-        for key, ref in blocks.items():
+        def read_block(ref):
             # Where its journal keeps the anchor: said, or -- a reference from before it was -- a block's, then a pipeline's.
             places = ([os.path.join(ref['journal'], ref['anchor'])] if ref.get('journal')
                       else [ref['anchor'], os.path.join(PipeJournal.ANCHOR, ref['anchor'])])
-            found = None
             for lake in _datalakes_seen_(ref.get('datalake'), read_from):
                 for anchor in places:
                     found = cls._read_block_({**ref, 'datalake': lake}, anchor, storage_options=storage_options,
-                                             log=log, n_workers=n_workers)
+                                             log=log, n_workers=1)  # the blocks are read in parallel: not their files too
                     if found is not None:
-                        break
-                if found is not None:
-                    break
-            entries[key] = found
+                        return found
+            return None
+
+        # The blocks at once, *n_workers* at a time: each is a few round trips to the datalake, over ssh seconds each.
+        with ThreadPoolExecutor(max_workers=max(1, min(n_workers or 8, len(blocks)))) as pool:
+            entries = dict(zip(blocks, pool.map(read_block, blocks.values())))
         dfs = []
         for ref in parsed:
             if isinstance(ref, str):
@@ -4356,6 +4356,10 @@ class BuildJournal:
     # modification time -- the most recent `_COMPACTED_KEPT_` of them. See `_compacted_frame_`.
     _COMPACTED_FRAMES_: 'collections.OrderedDict' = collections.OrderedDict()
     _COMPACTED_KEPT_ = 16
+    # Guards `_COMPACTED_FRAMES_` and `_COMPACTED_READING_`: `read_refs` reads blocks from several threads at once.
+    _COMPACTED_LOCK_ = threading.Lock()
+    # {key: lock} of the files being read: a second thread asking for one waits for the first's read, not reads it again.
+    _COMPACTED_READING_: dict = {}
 
     @classmethod
     def _compacted_frame_(cls, fs, path) -> pd.DataFrame:
@@ -4370,18 +4374,29 @@ class BuildJournal:
         of an open file through it once waited forever on a task no pool
         thread held, in one worker of a stack's specialization pass.
         Callers filter it -- a new frame -- and never change it.
+        Safe across threads: each file is read by one of them, and the others
+        asking for it meanwhile wait for that read.
         """
         info = fs.info(path)
         key = (fs_full_path(fs, path), info.get('size'), info.get('mtime', info.get('last_modified')))
         frames = cls._COMPACTED_FRAMES_
-        if key in frames:
-            frames.move_to_end(key)
-        else:
+        with cls._COMPACTED_LOCK_:
+            if key in frames:
+                frames.move_to_end(key)
+                return frames[key]
+            reading = cls._COMPACTED_READING_.setdefault(key, threading.Lock())
+        with reading:
+            with cls._COMPACTED_LOCK_:
+                if key in frames:
+                    return frames[key]
             with fs.open(path, 'rb') as f:
-                frames[key] = pd.read_parquet(f, engine='pyarrow', use_threads=False)
-            while len(frames) > cls._COMPACTED_KEPT_:
-                frames.popitem(last=False)
-        return frames[key]
+                df = pd.read_parquet(f, engine='pyarrow', use_threads=False)
+            with cls._COMPACTED_LOCK_:
+                frames[key] = df
+                while len(frames) > cls._COMPACTED_KEPT_:
+                    frames.popitem(last=False)
+                cls._COMPACTED_READING_.pop(key, None)
+        return df
 
     @classmethod
     def UNSAFE_compact(cls,
@@ -4804,7 +4819,8 @@ class BuildJournal:
             # the journal came back empty rather than failing.
             # The whole file at once: one open, read and close, where reading
             # through a file object pays a round trip per seek and read over ssh.
-            return pd.read_parquet(io.BytesIO(fs.cat_file(file)), engine='pyarrow', use_threads=False)
+            # By its bare path: sshfs's `cat_file` takes no `ssh://host/...` (see `_expand_levels_`).
+            return pd.read_parquet(io.BytesIO(fs.cat_file(fs._strip_protocol(file))), engine='pyarrow', use_threads=False)
 
         desc = desc or 'Reading journal files'
         report = progress if callable(progress) else None
@@ -5883,11 +5899,16 @@ def _expand_levels_(fs, prefix: str, levels: list[str]) -> list[str]:
         nxt = []
         for path in paths:
             if any(c in level for c in '*?['):
+                # Listed by its bare path, and named under *path* as given: sshfs's `ls` takes no
+                # `ssh://host/...` -- it raised FileNotFoundError, as for a missing directory, so
+                # every ssh `read_hash` found nothing and read the anchor's whole journal -- where
+                # its `exists` does, and a path keeps its host, as `fs_full_path` gives it.
                 try:
-                    entries = fs.ls(path, detail=False)
+                    entries = fs.ls(fs._strip_protocol(path), detail=False)
                 except (FileNotFoundError, NotADirectoryError):
                     continue
-                nxt.extend(e for e in entries if fnmatch.fnmatchcase(os.path.basename(e.rstrip('/')), level))
+                names = (os.path.basename(e.rstrip('/')) for e in entries)
+                nxt.extend(os.path.join(path, n) for n in names if fnmatch.fnmatchcase(n, level))
             else:
                 candidate = os.path.join(path, level)
                 if fs.exists(candidate):

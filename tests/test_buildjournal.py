@@ -1218,3 +1218,76 @@ def test_python_and_host_come_with_env_and_the_repos_at_the_back():
                         "log": "l", "event": "note"}])
     cols = list(dbx.BuildJournal._normalize_columns_(df).columns)
     assert cols[cols.index("env"):] == ["env", "python", "host", "gitrepo", "log", "event"]
+
+
+class _SshLikeFS_:
+    """A local filesystem that, as sshfs does, refuses `ls` and `cat_file` of a url with a host, and takes it in `exists`."""
+
+    protocol = ("ssh", "sftp")
+    host = "host"
+
+    def __init__(self, root):
+        import fsspec
+
+        self.local, self.root = fsspec.filesystem("file"), str(root)
+
+    def _strip_protocol(self, path):
+        return path.split("ssh://host", 1)[-1]
+
+    def exists(self, path):
+        return self.local.exists(self._strip_protocol(path))
+
+    def ls(self, path, detail=False):
+        if "://" in path:
+            raise FileNotFoundError(path)
+        return self.local.ls(path, detail=detail)
+
+    def cat_file(self, path):
+        if "://" in path:
+            raise FileNotFoundError(path)
+        return self.local.cat_file(path)
+
+
+def test_a_journal_on_an_ssh_host_is_listed_and_read_by_its_bare_paths_and_named_with_its_host(tmp_path):
+    from dbx import Datalog
+    from dbx.journals import _expand_levels_
+
+    leaf = tmp_path / "A" / "version=1" / "abcdef12" / ".journal" / "A" / "journal" / "h" / "A-journal-h-1.parquet"
+    leaf.parent.mkdir(parents=True)
+    import pandas as pd
+
+    pd.DataFrame([{"hash": "h", "event": "build:end"}]).to_parquet(leaf)
+    fs = _SshLikeFS_(tmp_path)
+    files = _expand_levels_(fs, f"ssh://host{tmp_path}/A/version=1", ["abcdef12*", ".journal", "*", "journal", "h", "*.parquet"])
+    assert files == [f"ssh://host{leaf}"], "found, and named as the prefix was given: with its host"
+    (df,) = dbx.BuildJournal._read_files_(fs, files, n_workers=1, log=Datalog())
+    assert df is not None and list(df["event"]) == ["build:end"]
+    assert list(df["journal_entry_path"]) == [f"ssh://host{leaf}"], "named once, its host not doubled"
+
+
+def test_the_compacted_journal_cache_reads_each_file_once_across_threads(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    import fsspec
+    import pandas as pd
+
+    path = str(tmp_path / "c.parquet")
+    pd.DataFrame([{"hash": "h"}]).to_parquet(path)
+    fs = fsspec.filesystem("file")
+    monkeypatch.setattr(dbx.BuildJournal, "_COMPACTED_FRAMES_", __import__("collections").OrderedDict())
+    reads, real = [], pd.read_parquet
+
+    def slow(*a, **k):
+        reads.append(1)
+        time.sleep(0.2)
+        return real(*a, **k)
+
+    monkeypatch.setattr(pd, "read_parquet", slow)
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(dbx.BuildJournal._compacted_frame_(fs, path))) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(reads) == 1 and len(got) == 6 and all(len(g) == 1 for g in got)

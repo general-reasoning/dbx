@@ -349,6 +349,8 @@ def fs_full_path(fs, path):
     protocol = fs.protocol if isinstance(fs.protocol, str) else fs.protocol[0]
     if protocol in ('file', 'local', ''):
         return path
+    if '://' in str(path):  # already in full: named once, not prefixed again (ssh://host/ssh://host/...)
+        return path
     # adlfs: unstrip_protocol() loses the account — reconstruct manually.
     if protocol in ('abfs', 'az') and hasattr(fs, 'account_name') and fs.account_name:
         # path = "container/sub/path" → split into container + rest

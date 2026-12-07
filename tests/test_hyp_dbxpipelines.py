@@ -360,7 +360,7 @@ def test_session_blocks_are_read_from_the_session_index(tmp_path):
         (index / f"m{j}.txt").write_text(f"{dt}\n{path}")
 
     row = {"session": "s1", "datalake": str(tmp_path), "journal_entry_path": str(tmp_path / "x.parquet")}
-    assert dbxpipelines.session_blocks(row) == [
+    assert [b[:2] for b in dbxpipelines.session_blocks(row)] == [
         (f"{tmp_path}/pkg.Model/v1", "build:end"),
         (f"{tmp_path}/pkg.Data/d1", "build:end"),
     ]
@@ -880,7 +880,7 @@ def test_a_pipelines_window_lists_its_sessions_blocks_and_opens_them(pipelines_a
     viewer = app.viewers[-1]
     session = next(m for m in viewer.menus if getattr(m, "label", "") == "session datablocks")
     assert session.visible()
-    assert [v for _, v in session.current()] == ["/lake/pkg.Model/v1", "/lake/pkg.Data/d1"]
+    assert [v for _, v in session.current()] == ["/lake/pkg.Model/v1", "/lake/pkg.Data/d1", dbxpipelines.SESSION_DISKS["session"]], "then all of them, on a disk"
     session.select("/lake/pkg.Data/d1")
     assert app.opened == [("entrypoint", "/lake/pkg.Data/d1")]
     viewer.row = {**row, "session": None}
@@ -1484,7 +1484,7 @@ def test_a_click_on_a_command_opens_its_record_its_sessions_blocks_and_output(ex
     [window] = app.viewers
     session, output = window.menus
     assert window.row["id"] == "e1" and output.visible()
-    assert [v for _, v in session.current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1"]
+    assert [v for _, v in session.current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1", dbxpipelines.SESSION_DISKS["session"]], "then all of them, on a disk"
     session.select("/lake/pkg.Pear/p1")
     block = app.viewers[-1]
     assert block.menus[0].value == "/lake/pkg.Pear/p1"
@@ -1619,9 +1619,10 @@ def test_session_blocks_read_a_commands_references_even_compacted(tmp_path, monk
     assert refs and all(r.startswith("{") for r in refs), "references, not paths"
     row = {"session": command["session"], "datalake": str(tmp_path), "journal_entry_path": str(tmp_path)}
     path = Leaf(spec={"n": 5}).anchorkeypath
-    assert dbxpipelines.session_blocks(row) == [(path, "build:end")]
+    assert [b[:2] for b in dbxpipelines.session_blocks(row)] == [(path, "build:end")]
+    assert len(dbxpipelines.session_blocks(row)[0][2]) == 1, "its build's tree"
     dbx.BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
-    assert dbxpipelines.session_blocks(row) == [(path, "build:end")], "from the anchor's compacted journal"
+    assert [b[:2] for b in dbxpipelines.session_blocks(row)] == [(path, "build:end")], "from the anchor's compacted journal"
 
 
 @pytest.mark.parametrize("anchor, filters, entrypoints, extra, line", [
@@ -1722,3 +1723,180 @@ def test_the_status_line_starts_with_the_datalake(monkeypatch, tmp_path):
     app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker(), args=NS(journal="pkg.Model", n_workers=2))
     assert app.__where__() == f"DBX_DATALAKE={tmp_path}"
     app.statusline(0)
+
+
+def test_a_pipeline_window_diffs_its_entry_datablocks_each_picked_in_or_out(pipelines_app, diffed, monkeypatch):
+    app = pipelines_app
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    newest = diffed.drop_duplicates("hash").copy()
+    newest.loc[newest["hash"] == "hdddd", "anchor"] = "pkg.Other"     # entry datablocks may be of other classes
+    read = []
+    monkeypatch.setattr(dbxpipelines, "entrypoint_rows", lambda paths, row, n_workers=16: read.append(paths) or newest)
+    viewer = SimpleNamespace(row=app.snap.points[0]["row"])
+    app.viewers = [viewer]
+    button = app._entry_diff_button_(viewer)
+    assert button.visible(), "two constructed entry datablocks"
+    button.on_click()
+    assert read == [["/lake/pkg.Model/v1", "/lake/pkg.Model/v2"]]
+    window = app.viewers[-1]
+    mode, scope, picks = window.menus
+    assert window.title.startswith("diff · 4 entry datablocks") and not scope.visible()
+    assert picks.label == "hashes · 4 of 4", "every one picked, whatever its anchor"
+    picks.select("hbbbb")
+    picks.select("hcccc")
+    assert picks.label == "hashes · 2 of 4" and "spec.lr\n    hdddd   0.4\n    haaaa   0.1" in window.text
+    assert all(t.startswith(("[x]  ", "[ ]  ")) for t, _ in picks.current()[2:]), "no window's own hash to star"
+
+    app.constructed = {"/lake/pkg.Train/k": ["/lake/pkg.Model/v1"]}
+    assert not button.visible(), "one is nothing to compare"
+
+
+def test_entrypoint_rows_are_each_datablocks_newest_entry_newest_first(tmp_path, monkeypatch):
+    from tests.test_journal_compact import Leaf
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    one, two = Leaf(spec={"n": 1}), Leaf(spec={"n": 2})
+    one.build()
+    two.build()
+    one.note("later")
+    row = {"datalake": str(tmp_path), "journal_entry_path": str(tmp_path)}
+    df = dbxpipelines.entrypoint_rows([two.anchorkeypath, one.anchorkeypath, f"{tmp_path}/{one.anchor}/nothing"], row, n_workers=2)
+    assert list(df["anchorkeypath"]) == [one.anchorkeypath, two.anchorkeypath] and list(df["event"]) == ["note", "build:end"]
+
+
+def _documented_topics_():
+    from dbx.datablocks import DATADIR, DATAFILE, render_topics
+
+    return render_topics({"sr": DATADIR({"{split}": DATAFILE("{scene}.npz", doc="one scene, of SR")}, doc="SR's, by split",
+                                        over={"split": "train, or val"}),
+                          "rows": DATAFILE("rows.csv", doc="one row per frame")}, doc=True)
+
+
+def test_topic_docs_are_dropped_from_a_windows_topics_alone():
+    row = {"anchor": "pkg.A", "topics": _documented_topics_(), "note": "doc='kept'", "spec": "{'doc': 'kept'}"}
+    text = dbxpipelines.entry(row).text
+    bare = dbxpipelines.without_topic_docs(text)
+    assert "doc=" in text and "over=" in text
+    topics = bare.split("\nnote")[0]
+    assert "doc=" not in topics and "DATAFILE('{scene}.npz')" in topics and "DATAFILE('rows.csv')" in topics
+    assert "over=" in topics and "'split': 'train, or val'" in topics, "the range of a placeholder: structure, kept"
+    assert "doc='kept'" in bare and bare.split("\nnote")[1] == text.split("\nnote")[1], "nothing else touched"
+    assert dbxpipelines.without_topic_docs("anchor  pkg.A") == "anchor  pkg.A"
+
+
+def test_drop_kwargs_respects_strings_and_brackets():
+    text = "F('a, doc=1', doc='x, y', over={'k': ('v', 'w')}, note='n')"
+    assert dbxpipelines.drop_kwargs(text, ("doc", "over")) == "F('a, doc=1', note='n')"
+    assert dbxpipelines.drop_kwargs("F('it\\'s', doc='a\\'b')", ("doc",)) == "F('it\\'s')"
+
+
+def test_the_topic_docs_setting_renders_the_open_windows_again(pipelines_app):
+    from hyp.app import TextViewer
+
+    app = pipelines_app
+    text = dbxpipelines.entry({"anchor": "pkg.A", "topics": _documented_topics_()}).text
+    viewer = TextViewer("t", text)
+    app.viewers = [viewer]
+    assert app.settings[dbxpipelines.TOPIC_DOCS] is False, "off, at first: the files alone"
+    viewer.render(*app.__text_rendering__())
+    assert "doc=" not in viewer.text and viewer.given == text
+    app._toggle_setting_(dbxpipelines.TOPIC_DOCS)
+    viewer.render(*app.__text_rendering__())
+    assert viewer.text == text
+    viewer.set_text("other")
+    viewer.render(*app.__text_rendering__())
+    assert viewer.text == "other"
+
+
+def test_a_redirection_is_laid_out_a_key_a_line_to_fold():
+    from hyp.app import TextViewer
+
+    row = {"anchor": "pkg.A", "redirection": "{'filter': {'hash': 'abc'}, 'topics': ['a', 'b'], 'specialization': {'spec': {'n': 1}}}"}
+    viewer = TextViewer("t", dbxpipelines.entry(row).text)
+    i = next(i for i, line in enumerate(viewer.paras) if line.startswith("redirection"))
+    assert viewer.foldable(i) and len([p for p in viewer.paras if p.startswith(" ")]) >= 7
+
+
+def test_a_sessions_pipeline_refs_are_left_out_unread():
+    import json
+
+    assert dbxpipelines._pipeline_ref_(json.dumps({"anchor": "pkg.P", "journal": ".pipelines", "hash": "h"}))
+    assert not dbxpipelines._pipeline_ref_(json.dumps({"anchor": "pkg.A", "hash": "h"}))
+    assert not dbxpipelines._pipeline_ref_("/lake/pkg.A/k/.journal/x.parquet"), "a path, from before references"
+
+
+def test_the_session_menu_offers_disks_of_the_session_the_pipeline_and_the_tree(pipelines_app, monkeypatch):
+    import numpy as np
+
+    app = pipelines_app
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    row = {"session": "s1", "datalake": "/lake", "anchorkeypath": "/lake/pkg.A/a1", "pipeline": "p1", "tree": "t1"}
+    viewer = SimpleNamespace(row=row, title_color=None)
+    app.sessions["s1"] = [("/lake/pkg.A/a1", "build:end", {"t1"}, {"p1"}), ("/lake/pkg.B/b1", "build:end", {"t1"}, {"p1"}),
+                          ("/lake/pkg.C/c1", "UNSAFE_redirect", {"t2"}, {"p1"}), ("/lake/pkg.D/d1", "build:end", {"t3"}, {"p2"})]
+    disks = {p: t for t, p in app._session_items_(viewer, row) if p in dbxpipelines.SESSION_DISKS.values()}
+    assert [t for t in disks.values()] == ["── on a disk: the session's 4 …", "── on a disk: this pipeline's 3 …",
+                                           "── on a disk: this tree's 2 …"]
+    read = []
+
+    def entries(paths, r, n_workers=16):
+        read.append(paths)
+        return [dbxpipelines.Entry(key=p, text=p, embed=p, summary=p,
+                                   extra={"row": {"anchor": "pkg." + p.split("pkg.")[1][0], "anchorkeypath": p, "event": "build:end"}})
+                for p in paths]
+
+    monkeypatch.setattr(dbxpipelines, "entrypoint_entries", entries)
+    app.engine = SimpleNamespace(embedder=lambda texts: np.eye(len(texts), 4))
+    pick = app._session_pick_(viewer, lambda: row, lambda p: None)
+    for group, expect in (("session", 4), ("pipeline", 3), ("tree", 2)):
+        app.viewers = [viewer]
+        pick(dbxpipelines.SESSION_DISKS[group])
+        disk = app.viewers[-1]
+        assert disk.title.startswith(f"{group} ") and len(disk.positions) == expect == len(read[-1])
+    disk.on_open(1)
+    assert app.opened[-1] == ("entrypoint", "/lake/pkg.B/b1"), "a click on a point opens its datablock's window"
+
+    create = {"session": "s1", "datalake": "/lake", "event": "create", "id": "p2"}   # a pipeline window: the pipeline it is
+    assert app._session_group_(SimpleNamespace(row=create), "pipeline") == (["/lake/pkg.D/d1"], "p2")
+    assert app._session_group_(SimpleNamespace(row=create), "tree") == ([], None)
+    app.sessions["s1"] = app.sessions["s1"][:1]
+    assert [p for _, p in app._session_items_(viewer, row)] == ["/lake/pkg.A/a1"], "one is no disk"
+
+
+def test_a_click_on_a_disk_viewers_point_opens_it_where_it_can(monkeypatch):
+    import os
+
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    import pygame
+
+    from hyp.app import DiskViewer
+
+    opened = []
+    disk = DiskViewer("d", on_open=opened.append)
+    disk.set_points([0j, 0.5 + 0j], ["a", "b"])
+    disk._frame = (100, 100, 100)
+    disk.press, disk.dragging, disk.hover = (150, 100), False, 1
+    disk.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(150, 100)))
+    assert opened == [1]
+
+
+def test_a_remote_read_instantiates_the_rows_own_entry_of_a_compacted_journal(monkeypatch):
+    import dbx
+
+    entries = [{"id": "other", "quote": "q0"}, {"id": "mine", "quote": "q1"}]
+    picked = []
+
+    class E(dict):
+        def trueinst(self, **kw):
+            picked.append(self["id"])
+            return "block"
+
+        def read(self, name, raw=False):
+            return self["quote"]
+
+    monkeypatch.setattr(dbx.BuildJournal, "read_entries", classmethod(lambda cls, paths, **kw: [E(x) for x in entries]))
+    monkeypatch.setattr(dbx.BuildJournalEntry, "column", staticmethod(lambda e, c: e.get(c)))
+    monkeypatch.setitem(dbxpipelines._REMOTE_, "key", None)
+    assert dbxpipelines._remote_block_({"journal_entry_path": "/lake/A/.journal/A/journal/A-journal-compacted.parquet",
+                                        "id": "mine"}, None) == "block"
+    assert picked == ["mine"]

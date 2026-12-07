@@ -629,7 +629,25 @@ class TextViewer:
         self.set_text(text)
 
     def set_text(self, text):
-        self.text = text.replace("\t", "    ")
+        self.given = text.replace("\t", "    ")  # the text as given; `text`, as rendered (`render`)
+        self._rendering_ = None
+        self._show_(self.given)
+
+    def render(self, key, fn):
+        """Show the text given as *fn* renders it -- again only when *key*, what the rendering depends on, has changed.
+
+        The app's settings render a window's text (`Hyp.__text_rendering__`); the text given is kept, so a setting
+        turned back shows it as it was.
+        """
+        if key == self._rendering_:
+            return
+        self._rendering_ = key
+        top = self.top
+        self._show_(self.given if fn is None else fn(self.given))
+        self.top = min(top, max(0, len(self.paras) - 1))
+
+    def _show_(self, text):
+        self.text = text
         self.paras = self.text.split("\n")  # the text's own lines
         self.collapsed = set()  # indices of the lines folded
         self.top = 0  # first visible row
@@ -956,9 +974,11 @@ class DiskViewer:
                (90, 205, 195), (235, 140, 190), (175, 175, 110), (120, 140, 230), (220, 160, 120)]
     OTHER = (120, 125, 135)
 
-    def __init__(self, title, note="laying out …"):
+    def __init__(self, title, note="laying out …", on_open=None):
         self.title = title
         self.note = note
+        # A click on a point: *on_open* its index -- opens what it stands for -- or, without one, centers it.
+        self.on_open = on_open
         self.menus = []
         self.inset = 0
         self.over = None
@@ -1054,7 +1074,9 @@ class DiskViewer:
             self.view.drag(self.view_point(self.last, DRAG_RADIUS), self.view_point(ev.pos, DRAG_RADIUS))
             self.last = ev.pos
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.press is not None:
-            if not self.dragging:
+            if not self.dragging and self.hover is not None and self.on_open is not None:
+                self.on_open(self.hover)
+            elif not self.dragging:
                 if self.hover is not None:
                     z = self.display(self.positions[self.hover], self.view.isometry(now))
                 else:
@@ -1231,6 +1253,12 @@ class Hyp:
         """A line of code that reads what is shown, as it is chosen now -- drawn above the status line, copied by a
         click -- or None for none: here, none."""
         return None
+
+    def __text_rendering__(self):
+        """How the windows' texts are drawn, as the settings are now: `(key, fn)` -- *fn* the text drawn for the text
+        given, or None for as given; *key* what it depends on, so that it is applied again only when that changes.
+        Here, as given."""
+        return None, None
 
     def __where__(self):
         """What the paths shown are relative to -- first in the status line -- or None for nothing: here, nothing."""
@@ -1955,7 +1983,10 @@ class Hyp:
         x += self.reembed_button.draw_button(surf, self.small, x, 10, STATUS) + 12
         if len(self.layers) > 1:
             self.layers_menu.draw_button(surf, self.small, x, 10, STATUS)
+        key, fn = self.__text_rendering__()
         for viewer in self.viewers:
+            if isinstance(viewer, TextViewer):  # a DiskViewer draws points, not text
+                viewer.render(key, fn)
             viewer.draw(surf, self.font, self.mono, numbers=self.settings.get("line numbers"))
         self.settings_menu.draw_list(surf, self.small)
         if not self.viewers:

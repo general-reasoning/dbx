@@ -1433,7 +1433,7 @@ class ExecJournal:
         result['verified'] = True
         if dry_run:
             return result
-        fs.rm(removed)
+        BuildJournal._remove_files_(fs, removed, desc=f"REMOVING {len(removed)} file(s) [{exec_dir}]")
         log.info(f"ExecJournal.UNSAFE_compact: {len(table)} entries from {len(files)} file(s) into {compacted}")
         return result
 
@@ -4412,8 +4412,12 @@ class BuildJournal:
         fs, root = fsspec.url_to_fs(datalake, **storage_options)
         anchordirpath = os.path.join(root, anchor)
         compacted = os.path.join(anchordirpath, cls.COMPACTED.format(anchor=anchor))
+        # Its path in every bar and line: the one to look into when it holds things up.
+        where = fs_full_path(fs, anchordirpath)
+        log.info(f"{cls.__name__}.UNSAFE_compact: compacting {where}")
         files = cls._journal_files_(fs, anchordirpath, n_workers=8, log=log)
-        frames = cls._read_files_(fs, files, n_workers=8, log=log, desc=f"Reading {anchor} journal files")
+        frames = cls._read_files_(fs, files, n_workers=8, log=log, progress=True,
+                                  desc=f"READING {len(files)} file(s) [{where}]")
         unreadable, absorbed = [], []
         for file, df in zip(files, frames):
             if df is None:
@@ -4431,21 +4435,30 @@ class BuildJournal:
         row['verified'] = True
         if dry_run:
             return row
-        fs.rm(removed)
-        row['dirs'] = cls._remove_emptied_dirs_(fs, removed, anchordirpath)
+        cls._remove_files_(fs, removed, desc=f"REMOVING {len(removed)} file(s) [{where}]")
+        row['dirs'] = cls._remove_emptied_dirs_(fs, removed, anchordirpath, desc=where)
         log.info(f"{cls.__name__}.UNSAFE_compact: {anchor}: {row['entries']} entries from {len(absorbed)} file(s) "
                  f"into {compacted}; {len(unreadable)} unreadable left, {row['dirs']} emptied dir(s) removed")
         return row
 
     @staticmethod
-    def _remove_emptied_dirs_(fs, files, root) -> int:
+    def _remove_files_(fs, files, *, desc) -> None:
+        """Remove *files*, a hundred at a time, with a bar counting them: thousands take minutes on NFS."""
+        with tqdm.tqdm(total=len(files), desc=desc, disable=not files) as bar:
+            for i in range(0, len(files), 100):
+                fs.rm(files[i:i + 100])
+                bar.update(len(files[i:i + 100]))
+
+    @staticmethod
+    def _remove_emptied_dirs_(fs, files, root, *, desc=None) -> int:
         """Remove the directories, strictly under *root*, that removing *files* left empty; return how many.
 
         Each removed file's directory, and its parents up to -- not including
         -- *root*, are removed deepest first while they are empty: a directory
         holding anything else -- a block's data, another entry -- stays, and so
         do its parents. One that is no longer there, or will not go -- a
-        writer's file landed in it, say -- is left as it is.
+        writer's file landed in it, say -- is left as it is. A bar, *desc*
+        the path of what is compacted, counts the directories as each is looked at.
         """
         root = os.path.normpath(fs._strip_protocol(root))
         dirs = set()
@@ -4455,7 +4468,9 @@ class BuildJournal:
                 dirs.add(d)
                 d = os.path.dirname(d)
         count = 0
-        for d in sorted(dirs, key=lambda d: d.count(os.sep), reverse=True):
+        ordered = sorted(dirs, key=lambda d: d.count(os.sep), reverse=True)
+        bar_desc = f"REMOVING {len(ordered)} dir(s) if emptied" + (f" [{desc}]" if desc else "")
+        for d in tqdm.tqdm(ordered, desc=bar_desc, disable=not ordered):
             try:
                 fs.invalidate_cache(d)
                 if not fs.ls(d, detail=False):
@@ -5009,12 +5024,16 @@ class PipeJournal(BuildJournal):
                      for p in (side_file(v) for v in rows[c]) if p}
             return named | {os.path.splitext(p)[0] for p in named}
 
+        # Its path in every bar and line: the one to look into when it holds things up.
+        where = fs_full_path(fs, anchor_dir)
+        log.info(f"PipeJournal.UNSAFE_compact(): compacting {where}")
         files = fs.find(anchor_dir) if fs.exists(anchor_dir) else []
         on = journaled(anchor)
         # An unjournaled class's creations all go; its runs' entries stay, as every class's do.
         creations = not (unjournaled and on is False and anchor not in spare and anchor.rpartition('.')[2] not in spare)
         entry_files = cls._journal_files_(fs, anchor_dir, n_workers=8, log=log) if files else []
-        frames = cls._read_files_(fs, entry_files, n_workers=8, log=log, desc=f"Reading {anchor} journal files")
+        frames = cls._read_files_(fs, entry_files, n_workers=8, log=log, progress=True,
+                                  desc=f"READING {len(entry_files)} file(s) [{where}]")
         # An unreadable file -- empty, say -- is left as it is, as `read` skips it.
         absorbed = [(file, df.drop(columns=['entry_path'], errors='ignore'))
                     for file, df in zip(entry_files, frames) if df is not None]
@@ -5049,8 +5068,8 @@ class PipeJournal(BuildJournal):
         # The files, then the directories they leave empty -- but the pipeline's own, kept even with no entries.
         dirs = 0
         if removed and not dry_run:
-            fs.rm(removed)
-            dirs = cls._remove_emptied_dirs_(fs, removed, anchor_dir)
+            cls._remove_files_(fs, removed, desc=f"REMOVING {len(removed)} file(s) [{where}]")
+            dirs = cls._remove_emptied_dirs_(fs, removed, anchor_dir, desc=where)
         written = not kept.empty and bool(removed) and norm(compacted) not in {norm(f) for f in files}
         after = len(files) - len(removed) + written
         # Only *unjournaled* asks for `JOURNAL`; a class not importable here can't say it, and so keeps its creations.

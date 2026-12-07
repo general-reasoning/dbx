@@ -223,7 +223,7 @@ class TestLegacySessionColumn:
         with BuildJournal() as dj:
             b = block(tmp_path, tree='NEW-TREE')
             b.write_journal_entry(event='note')
-        new_path = b.buildjournal(iloc=0)['entry_path']
+        new_path = b.buildjournal(iloc=0)['journal_entry_path']
         old = pd.read_parquet(new_path).drop(columns=['tree', 'session', 'id'])
         old['session'] = 'OLD-TREE'
         old['datetime'] = '2020-01-01T00-00-00.000000'
@@ -1067,7 +1067,7 @@ class TestSessionIndex:
         exec_dir = os.path.join(str(tmp_path), '.exec', '.journal')
         [f] = [f for f in os.listdir(exec_dir) if row['id'] in f]
         old = pd.read_parquet(os.path.join(exec_dir, f))
-        old['buildjournal_entries'] = [list(b.buildjournal(session=row['session'])['entry_path'])]
+        old['buildjournal_entries'] = [list(b.buildjournal(session=row['session'])['journal_entry_path'])]
         old.to_parquet(os.path.join(exec_dir, f))
         BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True)
         entries = dbx.execjournal(id=row['id'], iloc=0).dataentries()
@@ -1201,3 +1201,20 @@ class TestBuildJournalBuildersAreNamedForIt:
     def test_a_subclass_defining_an_old_name_is_refused(self, old):
         with pytest.raises(TypeError, match=f'{old} -> '):
             type('Old', (Datablock,), {old: lambda self: None})
+
+
+def test_a_frame_with_the_old_entry_path_is_read_under_journal_entry_path():
+    import pandas as pd
+
+    df = pd.DataFrame([{"hash": "h", "datetime": "2026-12-01T00-00-00", "entry_path": "/lake/x.parquet", "event": "build:end"}])
+    out = dbx.BuildJournal._normalize_columns_(df)
+    assert "entry_path" not in out.columns and list(out["journal_entry_path"]) == ["/lake/x.parquet"]
+
+
+def test_python_and_host_come_with_env_and_the_repos_at_the_back():
+    import pandas as pd
+
+    df = pd.DataFrame([{"host": "h", "python": "p", "hash": "x", "gitrepo": "g", "env": "e", "datetime": "2026-12-01T00-00-00",
+                        "log": "l", "event": "note"}])
+    cols = list(dbx.BuildJournal._normalize_columns_(df).columns)
+    assert cols[cols.index("env"):] == ["env", "python", "host", "gitrepo", "log", "event"]

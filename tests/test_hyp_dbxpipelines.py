@@ -108,10 +108,10 @@ def test_pipelines_aggregate_runs(tmp_path, monkeypatch):
     assert "── spec ──\n{\n    'lr': 0.1\n}" in train.text
     assert train.embed == "trainpipeline\npkg.TrainPipeline\n{'lr': 0.1}\nTrain(lr: float)"
     # cite right below the table, which ends at paths; the repos and
-    # entry_path below everything.
+    # journal_entry_path below everything.
     # paths, as topics would be, one key per line.
     assert re.search(r"^paths +\{\n +'entrypoint': None\n +\}\n\n── cite ──\ncite 1\n", train.text, re.M)
-    assert re.search(r"\n\ngitrepo +/home/u/dbx\nentry_path +\S+\nwrkrepo +/tmp/w/dbx$", train.text)
+    assert re.search(r"\n\ngitrepo +/home/u/dbx\nwrkrepo +/tmp/w/dbx\njournal_entry_path +\S+$", train.text)
     assert "note" not in train.text  # "None" is dbx's missing value
     assert train.extra["anchor"] == "pkg.TrainPipeline"
 
@@ -164,7 +164,7 @@ def test_journal_entries_and_constructed_entrypoints(tmp_path, monkeypatch):
     train = f"{tmp_path}/pkg.TrainPipeline/pkg.pipelines.trainpipeline/aaaa"
     assert dbxpipelines.constructed_entrypaths() == {train: [f"{tmp_path}/pkg.Model/v1"]}
 
-    row = {"datalake": str(tmp_path), "entry_path": str(tmp_path / "x.parquet")}
+    row = {"datalake": str(tmp_path), "journal_entry_path": str(tmp_path / "x.parquet")}
     text, newest = dbxpipelines.entrypoint_text(f"{tmp_path}/pkg.Model/v1", row)
     assert newest["event"] == "build:end"
     assert text.startswith("── events ──\n2026-10-05 13:00:00  build:end\n2026-10-04 13:00:00  build:start\n")
@@ -272,11 +272,11 @@ def test_the_quote_is_read_from_the_entry_or_its_side_file(tmp_path):
     side = tmp_path / ".journal" / "pkg.M" / "quote" / "h" / "pkg.M-quote-h-dt.txt"
     side.parent.mkdir(parents=True)
     side.write_text("$pkg.M(spec={'x': 1})\n")
-    assert dbxpipelines.quote_text({"quote": str(side), "entry_path": str(tmp_path)}) == "$pkg.M(spec={'x': 1})"
-    assert dbxpipelines.quote_text({"quote": "$pkg.M(spec={'x': 1})", "entry_path": str(tmp_path)}) == "$pkg.M(spec={'x': 1})"
+    assert dbxpipelines.quote_text({"quote": str(side), "journal_entry_path": str(tmp_path)}) == "$pkg.M(spec={'x': 1})"
+    assert dbxpipelines.quote_text({"quote": "$pkg.M(spec={'x': 1})", "journal_entry_path": str(tmp_path)}) == "$pkg.M(spec={'x': 1})"
     side.unlink()
     with pytest.raises(FileNotFoundError):
-        dbxpipelines.quote_text({"quote": str(side), "entry_path": str(tmp_path)})
+        dbxpipelines.quote_text({"quote": str(side), "journal_entry_path": str(tmp_path)})
 
 
 def test_the_env_is_shown_as_the_dict_it_is():
@@ -311,7 +311,7 @@ def test_output_text_reads_the_capture_as_it_was_last_drawn(tmp_path):
     log = tmp_path / ".sessions" / "s" / "output" / "master-h-1.log"
     log.parent.mkdir(parents=True)
     log.write_bytes(b"\x1b[32mstarting\x1b[0m\nepoch 1:  10%|#\repoch 1:  50%|#####\repoch 1: 100%|##########\r\ndone\n")
-    row = {"log": str(log), "entry_path": str(tmp_path / "x.parquet")}
+    row = {"log": str(log), "journal_entry_path": str(tmp_path / "x.parquet")}
     text = dbxpipelines.output_text(row)
     assert text.splitlines()[0] == str(log)
     assert text.splitlines()[2:] == ["starting", "epoch 1: 100%|##########", "done"]
@@ -320,14 +320,14 @@ def test_output_text_reads_the_capture_as_it_was_last_drawn(tmp_path):
 def test_output_text_shows_the_end_of_a_long_capture(tmp_path):
     log = tmp_path / "long.log"
     log.write_text("".join(f"line {i}\n" for i in range(1000)))
-    text = dbxpipelines.output_text({"log": str(log), "entry_path": str(tmp_path / "x.parquet")}, limit=100)
+    text = dbxpipelines.output_text({"log": str(log), "journal_entry_path": str(tmp_path / "x.parquet")}, limit=100)
     assert "bytes left out" in text.splitlines()[1]
     assert text.rstrip().endswith("line 999")
     assert "line 0\n" not in text
 
 
 def test_output_text_of_a_capture_not_yet_uploaded(tmp_path):
-    text = dbxpipelines.output_text({"log": str(tmp_path / "absent.log"), "entry_path": str(tmp_path / "x.parquet")})
+    text = dbxpipelines.output_text({"log": str(tmp_path / "absent.log"), "journal_entry_path": str(tmp_path / "x.parquet")})
     assert "may still be running" in text
 
 
@@ -359,7 +359,7 @@ def test_session_blocks_are_read_from_the_session_index(tmp_path):
     for j, (dt, path) in enumerate(written):
         (index / f"m{j}.txt").write_text(f"{dt}\n{path}")
 
-    row = {"session": "s1", "datalake": str(tmp_path), "entry_path": str(tmp_path / "x.parquet")}
+    row = {"session": "s1", "datalake": str(tmp_path), "journal_entry_path": str(tmp_path / "x.parquet")}
     assert dbxpipelines.session_blocks(row) == [
         (f"{tmp_path}/pkg.Model/v1", "build:end"),
         (f"{tmp_path}/pkg.Data/d1", "build:end"),
@@ -377,7 +377,7 @@ def block_row(tmp_path):
     (akp / "coef" / "coef.npy").write_bytes(b"y" * 20)
     return {
         "datalake": str(tmp_path),
-        "entry_path": str(tmp_path / "x.parquet"),
+        "journal_entry_path": str(tmp_path / "x.parquet"),
         "anchorkeypath": str(akp),
         "topics": "{'fit': {'labels': DATAFILE('labels.npz')}, 'coef': DATAFILE('coef.npy'), 'cache': SYNTHETIC}",
         "paths": str({"fit": {"labels": str(akp / "fit" / "labels" / "labels.npz")}, "coef": str(akp / "coef" / "coef.npy"), "cache": None}),
@@ -439,7 +439,7 @@ from types import SimpleNamespace  # noqa: E402
 
 
 def test_read_instantiates_on_the_datalakes_host_and_keeps_the_block(remote_dbx):
-    row = {"entry_path": "ssh://host/data/lake/e.parquet", "id": "e1", "anchorkeypath": "/data/lake/pkg.Probe/aa20"}
+    row = {"journal_entry_path": "ssh://host/data/lake/e.parquet", "id": "e1", "anchorkeypath": "/data/lake/pkg.Probe/aa20"}
     text = dbxpipelines.read_text(row, ("classes",), python="~/envs/x/bin/python")
     assert text.splitlines()[0].endswith("trueinst() on host")
     assert text.splitlines()[1:] == ["(a proxy to the value on host)", "", "['a', 'b']"]
@@ -459,7 +459,7 @@ def test_the_head_runs_in_the_python_the_entrys_build_recorded(remote_dbx, monke
     monkeypatch.setattr(dbx.BuildJournal, "read_entries", lambda paths, **kw: [
         type("E", (dict,), {"trueinst": lambda self, **kw: object(), "read": lambda self, *a, **k: None})(
             python="/env/bin/python")])
-    dbxpipelines.read_text({"entry_path": "ssh://host/lake/e.parquet", "id": "e1"}, ("n",))
+    dbxpipelines.read_text({"journal_entry_path": "ssh://host/lake/e.parquet", "id": "e1"}, ("n",))
     assert remote_dbx["session"] == [("host", "/env/bin/python")]
 
 
@@ -470,18 +470,18 @@ def test_an_override_beats_the_recorded_python_and_python3_stands_in_for_none():
 
 
 def test_a_local_datalake_instantiates_here(remote_dbx):
-    text = dbxpipelines.read_text({"entry_path": "/data/lake/e.parquet", "id": "e1"}, ("n",))
+    text = dbxpipelines.read_text({"journal_entry_path": "/data/lake/e.parquet", "id": "e1"}, ("n",))
     assert text.splitlines()[0].endswith("trueinst() on here")
     assert remote_dbx["trueinst"] == [{}] and remote_dbx["session"] == []
 
 
 def test_a_long_read_is_cut_short(remote_dbx):
-    text = dbxpipelines.read_text({"entry_path": "/e.parquet", "id": "e1"}, ("long",), limit=10)
+    text = dbxpipelines.read_text({"journal_entry_path": "/e.parquet", "id": "e1"}, ("long",), limit=10)
     assert "its first 10 of 52 characters" in text.splitlines()[1]
 
 
 def test_a_failed_read_shows_its_traceback(remote_dbx):
-    text = dbxpipelines.read_text({"entry_path": "/e.parquet", "id": "e1"}, ("nope",))
+    text = dbxpipelines.read_text({"journal_entry_path": "/e.parquet", "id": "e1"}, ("nope",))
     assert "KeyError: 'nope'" in text
 
 
@@ -537,7 +537,7 @@ def test_note_follows_slices_and_dfn_follows_cite_deslashed(tmp_path):
            "topics": "{'done': DATAFILE('done')}", "paths": "{'done': '/x/done'}",
            "slices": "{'features': None, 'labels': None}", "note": str(tmp_path / "note.txt"),
            "session": "s1", "cite": str(tmp_path / "cite.txt"), "dfn": str(tmp_path / "dfn.txt"),
-           "spec": str(tmp_path / "spec.yaml"), "entry_path": str(tmp_path / "e.parquet")}
+           "spec": str(tmp_path / "spec.yaml"), "journal_entry_path": str(tmp_path / "e.parquet")}
     lines = dbxpipelines.entry(row).text.split("\n")
     at = {ln.split()[0]: i for i, ln in enumerate(lines) if ln and not ln.startswith(" ")}
     assert at["slices"] < at["note"] < at["session"], "the note right after what can be read"
@@ -662,7 +662,7 @@ def fake_table(monkeypatch):
     return FakeTable()
 
 
-SLICED_ROW = {"entry_path": "ssh://host/lake/e.parquet", "id": "e1", "anchorkeypath": "/lake/pkg.T/k",
+SLICED_ROW = {"journal_entry_path": "ssh://host/lake/e.parquet", "id": "e1", "anchorkeypath": "/lake/pkg.T/k",
               "datalake": "/lake",
               "slices": "{'features': {'final': 'ndarray:int8'}, 'bag_name': {'bag_name': 'str'}, 'tiles': None}"}
 
@@ -739,7 +739,7 @@ def test_tablets_and_workers_are_shown_dimmed_until_the_plan_is_read(pipelines_a
     app._slice_menus_(window)
     tablets, workers = window.slice_menus["tablets"], window.slice_menus["workers"]
     assert tablets.visible() and workers.visible() and not tablets.enabled() and not workers.enabled()
-    key = (str(SLICED_ROW.get("entry_path")), str(SLICED_ROW.get("id")))
+    key = (str(SLICED_ROW.get("journal_entry_path")), str(SLICED_ROW.get("id")))
     app.slice_info[key] = {"tablets": 532, "rows0": {}}
     assert tablets.enabled() and workers.enabled()
     app.slice_info[key] = {"tablets": 1, "rows0": {}}
@@ -873,7 +873,7 @@ def test_ece_is_the_short_of_extra_construction_events_and_is_for_pipejournal(mo
 def test_a_pipelines_window_lists_its_sessions_blocks_and_opens_them(pipelines_app, monkeypatch):
     app = pipelines_app
     app.snap.positions = np.array([0.2 + 0j])
-    row = {**app.snap.points[0]["row"], "session": "s1", "entry_path": "/lake/.pipelines/x/e.parquet"}
+    row = {**app.snap.points[0]["row"], "session": "s1", "journal_entry_path": "/lake/.pipelines/x/e.parquet"}
     app.snap.points[0]["row"] = row
     app.sessions["s1"] = [("/lake/pkg.Model/v1", "build:end"), ("/lake/pkg.Data/d1", "build:end")]
     dbxpipelines.HypDbxJournal.__open_point__(app, 0)
@@ -889,13 +889,13 @@ def test_a_pipelines_window_lists_its_sessions_blocks_and_opens_them(pipelines_a
 
 JOURNAL_ROWS = [
     {"anchor": "pkg.Model", "anchorkeypath": "/lake/pkg.Model/v1", "datetime": "2026-10-12 10:00:00", "event": "build:start",
-     "entry_path": "ssh://host/lake/pkg.Model/v1/.journal/e2.parquet", "datalake": "/lake", "tag": "pkg.models:FIRST"},
+     "journal_entry_path": "ssh://host/lake/pkg.Model/v1/.journal/e2.parquet", "datalake": "/lake", "tag": "pkg.models:FIRST"},
     {"anchor": "pkg.Model", "anchorkeypath": "/lake/pkg.Model/v1", "datetime": "2026-10-11 10:00:00", "event": "build:end",
-     "entry_path": "ssh://host/lake/pkg.Model/v1/.journal/e1.parquet", "datalake": "/lake", "tag": "pkg.models:FIRST"},
+     "journal_entry_path": "ssh://host/lake/pkg.Model/v1/.journal/e1.parquet", "datalake": "/lake", "tag": "pkg.models:FIRST"},
     {"anchor": "pkg.Model", "anchorkeypath": "/lake/pkg.Model/v2", "datetime": "2026-10-13 10:00:00", "event": "build:end",
-     "entry_path": "ssh://host/lake/pkg.Model/v2/.journal/e3.parquet", "datalake": "/lake", "tag": "pkg.models:SECOND"},
+     "journal_entry_path": "ssh://host/lake/pkg.Model/v2/.journal/e3.parquet", "datalake": "/lake", "tag": "pkg.models:SECOND"},
     {"anchor": "pkg.Model", "anchorkeypath": "/lake/.pipelines/pkg.Model/p", "datetime": "2026-10-13 11:00:00", "event": "create",
-     "entry_path": "ssh://host/lake/.pipelines/pkg.Model/p/.journal/e4.parquet", "datalake": "/lake", "tag": "pkg.models:PIPE"},
+     "journal_entry_path": "ssh://host/lake/.pipelines/pkg.Model/p/.journal/e4.parquet", "datalake": "/lake", "tag": "pkg.models:PIPE"},
 ]
 
 
@@ -1058,7 +1058,7 @@ def test_the_quote_and_cite_buttons_follow_the_entry_shown_and_open_the_line(jou
     quote, cite = [m for m in window.menus if getattr(m, "label", None) in ("quote", "cite")]
     window.row = {"quote": "None"}
     assert not quote.visible() and not cite.visible()
-    window.row = {"quote": str(tmp_path / "quote.txt"), "entry_path": str(tmp_path / "e.parquet"), "datetime": "2026-10-13 10:00:00",
+    window.row = {"quote": str(tmp_path / "quote.txt"), "journal_entry_path": str(tmp_path / "e.parquet"), "datetime": "2026-10-13 10:00:00",
                   "revision": "aaaaaaaaaaaa:bbbbbbbbbbbb"}
     assert quote.visible() and cite.visible()
     cite.on_click()
@@ -1366,7 +1366,7 @@ def test_a_datablock_window_diffs_against_its_anchors_build_journal(pipelines_ap
     app = pipelines_app
     app.run_async = lambda fn, then, failed=None: then(fn())
     row = dict(diffed[diffed["hash"] == "hbbbb"].iloc[0])
-    key = (str(row.get("datalake", "")), str(row.get("entry_path", "")), str(row.get("anchor", "")))
+    key = (str(row.get("datalake", "")), str(row.get("journal_entry_path", "")), str(row.get("anchor", "")))
     app.anchor_journals[key] = diffed                  # as read, once, for every window of the anchor
     window = SimpleNamespace(row=row)
     app.viewers = [window]
@@ -1401,7 +1401,7 @@ def test_ops_are_shown_as_a_dict_under_their_name(column):
     text = dbxpipelines.entry(row).text
     assert "── ops ──\n{\n    'n_workers': 4\n}" in text
     assert "── kwargs ──" not in text
-    assert text.index("── spec ──") < text.index("── ops ──")
+    assert text.index("── ops ──") < text.index("── spec ──"), "ops after the cite, before the quote and spec"
 
 
 # The exec journal: --journal exec --------------------------------------------
@@ -1420,7 +1420,7 @@ def test_the_exec_journal_is_its_commands_newest_first_labeled_by_their_comments
     assert found[1].embed.startswith("two\n1 + 1  # two")
     assert found[1].key == found[1].extra["row"]["id"] and found[0].key != found[1].key
     row = found[1].extra["row"]
-    assert row["datalake"] == str(tmp_path) and row["entry_path"] == f"{tmp_path}/.exec/.journal"
+    assert row["datalake"] == str(tmp_path) and row["journal_entry_path"] == f"{tmp_path}/.exec/.journal"
     assert dbxpipelines.has_output(row) and row["log"].endswith(".log"), "its master capture"
     assert not dbxpipelines.has_output(found[0].extra["row"]), "nothing captured"
     assert [e.extra["row"]["exec"] for e in dbxpipelines.execs(quiet, filters={"comment": "^two$"})] == ["1 + 1  # two"]
@@ -1452,7 +1452,7 @@ def test_journal_exec_is_the_exec_journal_kept_apart(anchor_journal, monkeypatch
 
 EXEC_ROW = {"exec": "dbx.Apple().build()  # apples", "comment": "apples", "id": "e1", "session": "s1",
             "datetime": "2026-12-01T10-00-00.000000", "success": "True", "datalake": "/lake",
-            "entry_path": "/lake/.journal/exec", "log": "/lake/.journal/sessions/s1/output/master.log"}
+            "journal_entry_path": "/lake/.journal/exec", "log": "/lake/.journal/sessions/s1/output/master.log"}
 
 
 @pytest.fixture
@@ -1565,12 +1565,24 @@ def test_a_filter_keeps_the_journals_corpus_open_and_reads_only_the_journal(swit
     assert opened[-1] == "ssh://host/lake/.hyp" and read == [1], "another journal: its own corpus"
 
 
-def test_a_window_shows_cite_quote_spec_ops_signature_type_repr_in_that_order():
+def test_a_window_shows_cite_ops_quote_spec_signature_type_repr_in_that_order():
     row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00",
            **{c: f"{c} text" for c in ("repr", "type", "signature", "ops", "spec", "quote", "cite")}}
     text = dbxpipelines.entry(row).text
     heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
-    assert heads == ["cite", "quote", "spec", "ops", "signature", "type", "repr"]
+    assert heads == ["cite", "ops", "quote", "spec", "signature", "type", "repr"]
+
+
+def test_a_quote_is_shown_laid_out_as_its_cite_and_embedded_as_recorded(tmp_path, monkeypatch):
+    from tests.test_journal_compact import Entry
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    dblk = Entry(spec={"n": 1}, tag="pkg.a:one").create()
+    quote, cite = dblk.quote(), dblk.cite()
+    shown, compact = dbxpipelines._side_file_("quote", quote, "")
+    assert compact == quote and "\n" not in quote
+    # A quote has every keyword, a cite the spec and tag: the same layout, the quote longer.
+    assert shown.split("\n")[:4] == cite.split("\n")[:4] and shown.endswith("\n)")
 
 
 def test_a_compacted_datablocks_window_shows_its_entries_from_its_anchors_compacted_journal(tmp_path, monkeypatch):
@@ -1584,7 +1596,7 @@ def test_a_compacted_datablocks_window_shows_its_entries_from_its_anchors_compac
     dblk.build()
     dblk.note("noted")
     Leaf(spec={"n": 8}).build()
-    row = {"datalake": str(tmp_path), "entry_path": str(tmp_path)}
+    row = {"datalake": str(tmp_path), "journal_entry_path": str(tmp_path)}
     before, newest = dbxpipelines.entrypoint_text(dblk.anchorkeypath, row, n_workers=2)
     dbx.BuildJournal.UNSAFE_compact([dblk.anchor], OVERRIDE=True)
     own = os.path.relpath(dblk.anchorkeypath, str(tmp_path))
@@ -1605,7 +1617,7 @@ def test_session_blocks_read_a_commands_references_even_compacted(tmp_path, monk
     (command,) = pd.DataFrame(dbx.execjournal(index=None)).to_dict("records")
     refs = dbx.BuildJournal.session_entries(command["session"], datalake=str(tmp_path))
     assert refs and all(r.startswith("{") for r in refs), "references, not paths"
-    row = {"session": command["session"], "datalake": str(tmp_path), "entry_path": str(tmp_path)}
+    row = {"session": command["session"], "datalake": str(tmp_path), "journal_entry_path": str(tmp_path)}
     path = Leaf(spec={"n": 5}).anchorkeypath
     assert dbxpipelines.session_blocks(row) == [(path, "build:end")]
     dbx.BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
@@ -1674,3 +1686,39 @@ def test_the_equivalent_line_follows_the_choices_and_a_click_on_it_copies_it(mon
     assert not app._copy_equivalent_(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, strip.y - 5)))
     assert app._copy_equivalent_(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, strip.y + 2)))
     assert copied == ["dbx.pipejournal()"] and app.status == "copied: dbx.pipejournal()"
+
+
+def test_an_entry_shows_its_datalake_as_read_from_here_and_its_host_and_python_last():
+    row = {"anchor": "pkg.A", "datalake": "/mnt/lake", "gitrepo": "/g", "python": "/venv/bin/python", "host": "head",
+           "journal_entry_path": "ssh://lake-host/mnt/lake/pkg.A/.journal/x.parquet", "event": "build:end"}
+    text = dbxpipelines.entry(row).text
+    assert re.search(r"\ndatalake +ssh://lake-host/mnt/lake\n +recorded as /mnt/lake\n", text)
+    assert re.search(r"\n\npython +/venv/bin/python\nhost +head\ngitrepo +/g\njournal_entry_path +ssh://lake-host/", text)
+    assert re.search(r"\ndatalake +/mnt/lake\n", dbxpipelines.entry({**row, "journal_entry_path": "/mnt/lake/x"}).text)
+
+
+def test_a_compacted_entry_is_read_through_a_url_that_keeps_its_ssh_host(tmp_path, monkeypatch):
+    import dbx
+    from tests.test_journal_compact import Leaf
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    dblk = Leaf(spec={"n": 7})
+    dblk.build()
+    dbx.BuildJournal.UNSAFE_compact([dblk.anchor], OVERRIDE=True)
+    monkeypatch.setattr(dbx, "fs_full_path", lambda fs, path: "ssh://lake-host" + path)  # as an sftp filesystem names it
+    df = dbxpipelines.compacted_entries(dblk.anchorkeypath, dblk.anchor, str(tmp_path))
+    assert len(df) and all(str(u).startswith("ssh://lake-host/") for u in df["journal_entry_path"])
+
+
+def test_the_status_line_starts_with_the_datalake(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace as NS
+
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    from hyp.app import Worker
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
+    app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker(), args=NS(journal="pkg.Model", n_workers=2))
+    assert app.__where__() == f"DBX_DATALAKE={tmp_path}"
+    app.statusline(0)

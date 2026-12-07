@@ -225,6 +225,18 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
   cite. Run it as is: only `dbx.eval` reads the nested datablocks back as they
   were. `[ ] --revision=` pins it to the commits the run was made at.
 
+### What an entry shows
+
+An entry's recorded texts come in this order: **cite**, **ops**, **quote**
+(laid out as the cite is, a keyword a line), **spec**, **signature**,
+**type**, **repr**, **env**. Then where it ran and was read from: `python`
+and `host`, the interpreter and machine that wrote it; `gitrepo` and
+`wrkrepo`; and `journal_entry_path`, the journal file the entry was read
+from (an `ssh://` url for a datalake on another host). Its `datalake` is
+shown as that url too, with the path its host recorded under it: on
+the datalake's host the datalake is a local path, which means nothing here.
+The status line starts with `DBX_DATALAKE=...`, the datalake hyp reads.
+
 ### A datablock's window
 
 Its journal's events, then its newest entry as a pipeline's is shown, with

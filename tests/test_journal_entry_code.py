@@ -145,7 +145,7 @@ class TestEveryWriteKeepsItsEntry:
     def test_an_entry_is_filed_by_its_id(self, tmp_path):
         b = block(tmp_path)
         code = b.write_journal_entry(event='note')
-        assert block(tmp_path).buildjournal(id=code, loc=0)['entry_path'].endswith(f'-{code}.parquet')
+        assert block(tmp_path).buildjournal(id=code, loc=0)['journal_entry_path'].endswith(f'-{code}.parquet')
 
 
 class TestLegacyJournals:

@@ -50,7 +50,7 @@ def _entry_files(lake, anchor):
 
 
 def _rows(frame):
-    return sorted(map(tuple, frame.drop(columns=['entry_path']).astype(str).values.tolist()))
+    return sorted(map(tuple, frame.drop(columns=['journal_entry_path']).astype(str).values.tolist()))
 
 
 def test_compact_rewrites_an_anchors_entries_as_one_file(lake):

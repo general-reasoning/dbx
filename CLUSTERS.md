@@ -68,7 +68,7 @@ that host accepts a key from itself.
 
 An entry written on the datalake's host records its paths as that host's
 local paths. Read from elsewhere over ssh, they are put on the filesystem of
-the entry's `entry_path`, so they are read from the host they were written on.
+the entry's `journal_entry_path`, so they are read from the host they were written on.
 
 When it fails:
 

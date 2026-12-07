@@ -1232,6 +1232,10 @@ class Hyp:
         click -- or None for none: here, none."""
         return None
 
+    def __where__(self):
+        """What the paths shown are relative to -- first in the status line -- or None for nothing: here, nothing."""
+        return None
+
     def __context_empty__(self, pos):
         """A right click on empty disk, at screen *pos*: here, a box to type a text in, at *pos* (`__submit_text__`)."""
         self.box = TextBox(pos, self.BOX_HINT)
@@ -2075,7 +2079,8 @@ class Hyp:
         if self.error and now - self.error_at > ERROR_S:
             self.error = None
         msg = f"error: {self.error}" if self.error else self.status
-        left = self.small.render(f"{n} texts · zoom {self.view.k:.2f} · {msg}", True, (240, 120, 110) if self.error else STATUS)
+        where = self.__where__()
+        left = self.small.render(f"{where + ' · ' if where else ''}{n} texts · zoom {self.view.k:.2f} · {msg}", True, (240, 120, 110) if self.error else STATUS)
         x = 10
         if self.busy():
             self.spinner((x + 8, h - 20 + left.get_height() // 2), now)

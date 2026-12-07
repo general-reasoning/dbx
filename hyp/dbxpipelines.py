@@ -16,7 +16,7 @@ under `{datalake}/.hyp`. It may be any fsspec url; over `ssh://host/path`,
 sshfs connects through asyncssh, which resolves `host` from
 `~/.ssh/config`. Side file paths are recorded as the host wrote them,
 without a protocol, and are read through the protocol and host of the row's
-`entry_path`.
+`journal_entry_path`.
 """
 
 import ast
@@ -43,7 +43,7 @@ from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
 HEAD_COLUMNS = ("anchor", "tag", "key", "event", "datetime", "entrypaths")
-TAIL_COLUMNS = ("gitrepo", "entry_path", "wrkrepo")
+TAIL_COLUMNS = ("python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
 # Columns holding what the block recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
 # below the table -- cite first, and dfn, which only entries from before
@@ -53,7 +53,7 @@ TAIL_COLUMNS = ("gitrepo", "entry_path", "wrkrepo")
 # read from the block: NOTE_AFTER.
 # In the order a window shows them: what it is and how to make it again, then its configuration, then the forms it
 # is hashed and diffed by. A dfn, from before November 2026, is a quote of its own; kwargs, ops' old name.
-SIDE_FILES = ("cite", "quote", "dfn", "spec", "ops", "kwargs", "signature", "type", "repr", "env")
+SIDE_FILES = ("cite", "ops", "kwargs", "quote", "dfn", "spec", "signature", "type", "repr", "env")
 # The note follows the first of these the row has: as dbx records it.
 NOTE_AFTER = ("slices", "paths", "topics")
 # Side files shown deslashed: a dfn's speclines are dumped with their quotes escaped.
@@ -148,7 +148,7 @@ class Entry:
 def rebase(path, url):
     """*path*, as the datalake's host recorded it, as a url readable from here.
 
-    *url* is any url on the datalake's filesystem: dbx's `entry_path`, the
+    *url* is any url on the datalake's filesystem: dbx's `journal_entry_path`, the
     journal file a row was read from, names it in full.
     """
     m = re.match(r"^([a-z0-9+]+://[^/]+)/", str(url))
@@ -305,7 +305,10 @@ def _side_file_(column, value, url):
     For DICT_FILES, *shown* is the dict one key per line, a level per four
     spaces -- so that a viewer folds it by level -- and *compact* the dict
     pretty-printed, as points have always been embedded from: a change to
-    how it is shown must not move every point. Otherwise both are the text.
+    how it is shown must not move every point. A quote is shown laid out as
+    a cite is -- a keyword a line, each nested block indented
+    (`dbx.journals.cite_specline`) -- and embedded as recorded. Otherwise
+    both are the text.
     A note recorded in the entry is not read here: it is shown as it is.
     """
     from dbx.journals import side_file
@@ -325,6 +328,13 @@ def _side_file_(column, value, url):
             compact = pprint.pformat(data, width=100, sort_dicts=False)
         except yaml.YAMLError:
             pass  # shown as the yaml it is
+    elif column == "quote":
+        from dbx.journals import cite_specline
+
+        try:
+            shown = cite_specline(text)
+        except Exception:
+            pass  # shown as recorded: a quote cite_specline cannot lay out
 
     def limited(text):
         return text if len(text) <= SIDE_FILE_LIMIT else text[:SIDE_FILE_LIMIT] + "\n…"
@@ -339,7 +349,7 @@ def var_name(row):
     if not isinstance(value, str):
         return None
     try:
-        text = recorded(value, row.get("entry_path", ""))
+        text = recorded(value, row.get("journal_entry_path", ""))
         spec = load_dump(text) if text is not None else None
     except yaml.YAMLError:
         return None
@@ -352,7 +362,7 @@ def entry(row):
     row = {k: v for k, v in dict(row).items() if not _is_blank_(v)}
     if "kwargs" in row and "ops" not in row:  # as dbx reads an entry from before the rename
         row["ops"] = row.pop("kwargs")
-    url = row.get("entry_path", "")
+    url = row.get("journal_entry_path", "")
     read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url))}
     sides = {c: shown.replace("\\", "") if c in DESLASHED else shown for c, (shown, _) in read.items()}
     # The note, inline or in a side file of its own: shown as its text.
@@ -364,6 +374,8 @@ def entry(row):
 
     def shown(c):
         v = row[c]
+        if c == "datalake" and (here := rebase(v, url)) != v:  # as its host recorded it: a path only there
+            return [here, f"recorded as {v}"]
         if c in LAKE_PATHS:
             paths = [v] if isinstance(v, str) else list(v)
             return [p[len(lake) :].lstrip("/") if lake and str(p).startswith(lake) else str(p) for p in paths]
@@ -537,8 +549,8 @@ def blocks(anchor, progress=print, n_workers=16, filters=None):
                                              progress=lambda desc, done, total: progress(reading, done, total), **filters))
     if not len(df):
         return []
-    if "entry_path" in df.columns:
-        df = df[~df["entry_path"].astype(str).str.contains("/.pipelines/", regex=False)]
+    if "journal_entry_path" in df.columns:
+        df = df[~df["journal_entry_path"].astype(str).str.contains("/.pipelines/", regex=False)]
     if "datetime" in df.columns:
         df = df.sort_values("datetime", ascending=False, kind="stable")
     if "anchorkeypath" in df.columns:
@@ -567,7 +579,7 @@ def exec_entry(row, lake):
     """One exec journal row -- a `dbx.exec` command -- as an Entry: labeled by its comment, embedded by it and the command.
 
     Its row carries what a journal entry's does for the windows: `datalake`
-    *lake*, an `entry_path` on its filesystem -- through which the session
+    *lake*, an `journal_entry_path` on its filesystem -- through which the session
     index and the captures are read -- and `log`, its master capture.
     """
     command = {k: v for k, v in dict(row).items() if not _is_blank_(v)}
@@ -575,7 +587,7 @@ def exec_entry(row, lake):
     captures = [captures] if isinstance(captures, str) else [str(c) for c in captures]
     text = exec_text(command)
     stored = {k: (str(list(v)) if isinstance(v, (list, tuple, np.ndarray)) else str(v)) for k, v in command.items()}
-    stored.update(datalake=str(lake), entry_path=_dbx_().ExecJournal.dirpath(str(lake).rstrip('/')))
+    stored.update(datalake=str(lake), journal_entry_path=_dbx_().ExecJournal.dirpath(str(lake).rstrip('/')))
     if captures:
         stored["log"] = captures[0]
     said = str(command.get("exec", ""))
@@ -716,8 +728,8 @@ def has_quote(row):
 
 
 def quote_text(row):
-    """The quote *row*'s entry recorded, in full: in the entry, or -- before 2026-11-03 -- in a side file, read through the protocol and host of its `entry_path`."""
-    text = recorded(row["quote"], row.get("entry_path", ""))
+    """The quote *row*'s entry recorded, in full: in the entry, or -- before 2026-11-03 -- in a side file, read through the protocol and host of its `journal_entry_path`."""
+    text = recorded(row["quote"], row.get("journal_entry_path", ""))
     if text is None:
         raise FileNotFoundError(f"the quote's side file is gone: {row['quote']}")
     return text.strip()
@@ -753,13 +765,13 @@ def output_text(row, limit=OUTPUT_LIMIT):
 
     `log` is recorded as the datalake's host wrote it and is read, as the
     side files are, through the protocol and host of the row's
-    `entry_path`. A capture is uploaded when its command ends, so one not
+    `journal_entry_path`. A capture is uploaded when its command ends, so one not
     there yet may be of a command still running. Escape codes are dropped,
     and a line redrawn with carriage returns -- a progress bar -- is shown as
     it was last drawn.
     """
 
-    path = rebase(row["log"], row.get("entry_path", ""))
+    path = rebase(row["log"], row.get("journal_entry_path", ""))
     fs, p = fsspec.url_to_fs(path, **_dbx_().default_storage_options())
     try:
         size = fs.size(p)
@@ -782,7 +794,7 @@ def session_blocks(row, n_workers=16):
     its session, by any process -- `BuildJournal.session_entries` -- under
     `{datalake}/.sessions/{session}/`. The index and the entries it
     lists are recorded as the datalake's host wrote them, and are read, as the
-    side files are, through the row's `entry_path`. A session outside
+    side files are, through the row's `journal_entry_path`. A session outside
     `dbx.exec` is indexed too, under its blocks' datalake, since 2026-11-03;
     one from before has no index, and no blocks.
     A pipeline's entries are left out: they are its creations, filed in the
@@ -790,7 +802,7 @@ def session_blocks(row, n_workers=16):
     """
 
     dbx = _dbx_()
-    session, lake, url = row.get("session"), str(row.get("datalake", "")), row.get("entry_path", "")
+    session, lake, url = row.get("session"), str(row.get("datalake", "")), row.get("journal_entry_path", "")
     if _is_blank_(session) or not lake:
         return []
     options = dbx.default_storage_options()
@@ -803,7 +815,7 @@ def session_blocks(row, n_workers=16):
     df = pd.DataFrame(dbx.BuildJournal.read_refs(refs, storage_options=options, n_workers=n_workers, read_from=here))
     blocks = {}
     for _, r in df.iterrows():
-        if not _is_blank_(r.get("anchorkeypath")) and "/.pipelines/" not in str(r.get("entry_path", "")):
+        if not _is_blank_(r.get("anchorkeypath")) and "/.pipelines/" not in str(r.get("journal_entry_path", "")):
             blocks[str(r["anchorkeypath"])] = str(r.get("event", ""))
     return list(blocks.items())
 
@@ -816,7 +828,7 @@ EXEC_SHOWN = ("exec", "datetime", "exec:start:datetime", "exec:end:datetime", "s
 def session_execs(lake, url, n_workers=16):
     """The exec journal of the datalake *lake* as `{session: [command]}`: each `dbx.exec` command a dict of its columns, newest first.
 
-    Read, as the side files are, through *url* -- an entry's `entry_path`.
+    Read, as the side files are, through *url* -- an entry's `journal_entry_path`.
     The whole journal, once: it is read whole even to filter it.
     """
 
@@ -840,7 +852,7 @@ def pipeline_sessions(row, journal, n_workers=16):
     """
 
     dbx = _dbx_()
-    key, lake, url = str(row.get("anchorkeypath", "")), str(row.get("datalake", "")), row.get("entry_path", "")
+    key, lake, url = str(row.get("anchorkeypath", "")), str(row.get("datalake", "")), row.get("journal_entry_path", "")
     mine = pd.DataFrame(journal) if journal is not None else pd.DataFrame()
     if len(mine) and "anchorkeypath" in mine.columns:
         mine = mine[mine["anchorkeypath"].astype(str) == key]
@@ -971,7 +983,7 @@ def _entry_(row):
     """*row* -- a block's journal row, as a window keeps one -- as a `BuildJournalEntry` whose filesystem is the datalake's, over ssh if it is remote."""
 
     dbx = _dbx_()
-    lake = rebase(str(row.get("datalake", "")), row.get("entry_path", ""))
+    lake = rebase(str(row.get("datalake", "")), row.get("journal_entry_path", ""))
     return dbx.BuildJournalEntry(pd.Series({**row, "datalake": lake}), storage_options=dbx.default_storage_options())
 
 
@@ -1023,8 +1035,8 @@ _REMOTE_LOCK_ = threading.Lock()
 
 
 def _where_(row):
-    """The host *row*'s entry is on -- as its entry_path names it -- or None for this one."""
-    m = re.match(r"^(?:ssh|sftp)://([^/:]+)(?::\d+)?/", str(row.get("entry_path", "")))
+    """The host *row*'s entry is on -- as its journal_entry_path names it -- or None for this one."""
+    m = re.match(r"^(?:ssh|sftp)://([^/:]+)(?::\d+)?/", str(row.get("journal_entry_path", "")))
     return m[1] if m else None
 
 
@@ -1039,7 +1051,7 @@ def remote_python(entry, python=None):
 def _remote_block_(row, python):
     """*row*'s block, by `trueinst()` where its data are: kept for the next call. Called holding `_REMOTE_LOCK_`."""
     dbx = _dbx_()
-    url = str(row.get("entry_path", ""))
+    url = str(row.get("journal_entry_path", ""))
     key = (url, str(row.get("id")))
     if _REMOTE_["key"] != key:
         entry = dbx.BuildJournal.read_entries([url])[0]
@@ -1336,7 +1348,7 @@ def read_text(row, topic, python=REMOTE_PYTHON, limit=READ_LIMIT):
 def entrypoint_text(entrypath, row, n_workers=16):
     """The journal of the block at *entrypath*: its events, then its newest entry as `entry` shows one.
 
-    *row* is a pipeline's journal row: its `datalake` and `entry_path` say
+    *row* is a pipeline's journal row: its `datalake` and `journal_entry_path` say
     where *entrypath*, recorded as the host wrote it, is read from. Returns
     `(text, newest)`: *newest* the newest entry's row, as `entry` keeps
     one, or None where there is no entry.
@@ -1349,7 +1361,7 @@ def entrypoint_text(entrypath, row, n_workers=16):
     # The block's directory as an anchor of its own: its journal, and nothing
     # else in the anchor, is read -- as PipeJournal reads .pipelines.
     under = entrypath[len(lake) :].strip("/")
-    here = rebase(lake, row.get("entry_path", ""))
+    here = rebase(lake, row.get("journal_entry_path", ""))
     df = pd.DataFrame(dbx.BuildJournal.read(under, datalake=here, n_workers=n_workers, index=None))
     if "anchorkeypath" in df.columns:
         df = df[df["anchorkeypath"].astype(str) == entrypath]
@@ -1378,8 +1390,8 @@ def compacted_entries(entrypath, anchor, lake):
     if "anchorkeypath" not in whole.columns:
         return pd.DataFrame()
     df = whole[whole["anchorkeypath"].astype(str) == entrypath].copy()
-    if "entry_path" not in df.columns:  # what side files and sessions are read through: the compacted file's url
-        df["entry_path"] = fs.unstrip_protocol(path)
+    if "journal_entry_path" not in df.columns:  # what side files and sessions are read through: the compacted file's url
+        df["journal_entry_path"] = dbx.fs_full_path(fs, path)  # unstrip_protocol would drop an ssh host
     df = dbx.BuildJournal._normalize_columns_(df.reset_index(drop=True))
     return df.sort_values("datetime", ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
 
@@ -1469,8 +1481,8 @@ class HypDbxJournal(Hyp):
         self.sessions = {}  # {session: [(anchorkeypath, last event)]}; None while read
         self.execs = {}  # {datalake: {session: [dbx.exec command]}}; None while read
         self.touched = {}  # {pipeline anchorkeypath: [session that touched it]}; None while read
-        self.slice_info = {}  # {(entry_path, id): {slice: (rows, {column: kind})}}; None while read
-        self.anchor_journals = {}  # {(datalake, entry_path, anchor): the anchor's build journal}; None while read
+        self.slice_info = {}  # {(journal_entry_path, id): {slice: (rows, {column: kind})}}; None while read
+        self.anchor_journals = {}  # {(datalake, journal_entry_path, anchor): the anchor's build journal}; None while read
         self._read_journals_()
         self.run_async(lambda: _dbx_().anchors(datalake()), lambda a: setattr(self, "anchors", a))
 
@@ -1593,6 +1605,15 @@ class HypDbxJournal(Hyp):
     def __equivalent__(self):
         """The dbx call that reads what is shown, as it is chosen now: `journal_call`."""
         return journal_call(self.anchor, self.filters, self.entrypoints, self.extra_events)
+
+    def __where__(self):
+        """`DBX_DATALAKE=...`: the datalake every path shown is in, and every `datalake` and `anchorkeypath` is on."""
+        if not hasattr(self, "_lake_"):
+            try:
+                self._lake_ = datalake()
+            except SystemExit:
+                self._lake_ = None
+        return f"DBX_DATALAKE={self._lake_}" if self._lake_ else "DBX_DATALAKE unset"
 
     def __point_label__(self, i):
         """A point's label: its tag, in full or cut as `tail` cuts it, as the qualified-names setting says; a command's, its own."""
@@ -1862,13 +1883,13 @@ class HypDbxJournal(Hyp):
         """The `dbx.exec` commands run under the session of the entry *window* shows, as dropdown items; None while the exec journal is read, the first time asked."""
         shown = window.row
         lake = str(shown.get("datalake", ""))
-        return self._exec_items_(lake, self._execs_(lake, shown.get("entry_path", "")), [str(shown.get("session"))])
+        return self._exec_items_(lake, self._execs_(lake, shown.get("journal_entry_path", "")), [str(shown.get("session"))])
 
     def _pipeline_execs_(self, viewer):
         """The `dbx.exec` commands of every session that touched the pipeline *viewer* shows, as dropdown items; None while any of it is read."""
         row = viewer.row
         lake, key = str(row.get("datalake", "")), str(row.get("anchorkeypath", ""))
-        execs = self._execs_(lake, row.get("entry_path", ""))
+        execs = self._execs_(lake, row.get("journal_entry_path", ""))
         if key not in self.touched:
             self.touched[key] = None
 
@@ -1972,12 +1993,12 @@ class HypDbxJournal(Hyp):
     def _known_plan_(self, window):
         """The plan of the block *window* shows, if read -- reading none."""
         row = window.row or {}
-        return self.slice_info.get((str(row.get("entry_path")), str(row.get("id"))))
+        return self.slice_info.get((str(row.get("journal_entry_path")), str(row.get("id"))))
 
     def _slice_info_(self, window):
         """What a sample of the block *window* shows is planned by -- `slice_plan` -- or None while read, the first time asked."""
         row = window.row
-        key = (str(row.get("entry_path")), str(row.get("id")))
+        key = (str(row.get("journal_entry_path")), str(row.get("id")))
         if key not in self.slice_info:
             self.slice_info[key] = None
 
@@ -2157,7 +2178,7 @@ class HypDbxJournal(Hyp):
 
     def _anchor_journal_(self, row):
         """The build journal of the datablock *row*'s anchor, every entry, newest first; None while read, the first time asked."""
-        lake, home, anchor = str(row.get("datalake", "")), str(row.get("entry_path", "")), str(row.get("anchor", ""))
+        lake, home, anchor = str(row.get("datalake", "")), str(row.get("journal_entry_path", "")), str(row.get("anchor", ""))
         key = (lake, home, anchor)
         if key not in self.anchor_journals:
             self.anchor_journals[key] = None

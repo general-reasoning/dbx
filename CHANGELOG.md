@@ -74,6 +74,15 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **`entry_path` is now `journal_entry_path`**: the journal file a row was read from, added on read, never
+  stored. Its old name read as the entrypoint's path. A frame that still has `entry_path` is read under the new
+  name.
+- Journal frames put `python` and `host` beside `env`, `gitrepo` and `wrkrepo`, at the back.
+- hyp: an entry shows cite, ops, quote, spec, signature, type, repr, env; the quote laid out as its cite is
+  (embedded as recorded, so no point moves); then `python`, `host`, `gitrepo`, `wrkrepo`, `journal_entry_path`.
+  Its `datalake` shows as the url it is read through, with the path its host recorded under it; the status line
+  starts with `DBX_DATALAKE=...`.
+
 - hyp `--journal pipelines`: `--filter` matches every `create` entry before
   the runs are folded, as `dbx.pipejournal(**filters)` does, rather than each
   pipeline's newest run. A pipeline shows with its matching runs only.
@@ -172,6 +181,9 @@ All notable changes to this project will be documented in this file.
   `subsignature` or `norm` column.
 
 ### Fixed
+
+- hyp: a datablock's entries read from its anchor's compacted journal named the file `ssh:///...`, without the
+  host; they are read through `dbx.fs_full_path`, which keeps it.
 - **hyp: a window's session datablocks, from a `dbx.exec` session's index of references.** The index has held
   references to entries (anchor, hash, id) since they replaced paths, and hyp read them as files' paths: every one
   was skipped, and no session datablock was listed. They are read with `BuildJournal.read_refs`, which finds an entry

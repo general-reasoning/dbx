@@ -96,7 +96,7 @@ class TestNoteKeepsItsEntry:
         b = _make(tmp_path)
         b.note("saved", event="checkpoint")
         entry = b.buildjournal(event='checkpoint', iloc=0)
-        assert entry['entry_path'].endswith(f"-{entry['id']}.parquet")
+        assert entry['journal_entry_path'].endswith(f"-{entry['id']}.parquet")
 
 
 class TestNoteMessageNotInline:

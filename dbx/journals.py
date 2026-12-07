@@ -1631,7 +1631,7 @@ def _on_fs_of_(path, url):
 
     An entry written on a datalake's host records its side files, its
     `datalake` and its paths as that host's local paths -- no protocol. Read
-    from elsewhere, over ssh, its `entry_path` is the one thing that names
+    from elsewhere, over ssh, its `journal_entry_path` is the one thing that names
     the filesystem in full; a bare absolute *path* is put on it.
 
     Only a HOST's filesystem -- `ssh://`, `sftp://` -- is one a bare path
@@ -2414,7 +2414,7 @@ class Pretty:
     @staticmethod
     def _fs_(entry):
         url = BuildJournalEntry.column(entry, 'datalake') or entry.get('root')  # legacy fallback
-        fs, _ = fsspec.url_to_fs(_on_fs_of_(url, entry.get('entry_path')), **entry.storage_options)
+        fs, _ = fsspec.url_to_fs(_on_fs_of_(url, entry.get('journal_entry_path')), **entry.storage_options)
         return fs
 
     @staticmethod
@@ -2684,7 +2684,7 @@ class BuildJournalEntry(pd.Series):
             elif val is not None and not (isinstance(val, float) and pd.isna(val)):
                 # An entry from before: the column names a side file. Where the entry
                 # was read from: a host's own path, read over ssh.
-                path = _on_fs_of_(str(val), self.get('entry_path'))
+                path = _on_fs_of_(str(val), self.get('journal_entry_path'))
                 _, _ext = os.path.splitext(path)
                 ext = _ext[1:] if _ext else ''
                 try:
@@ -3540,7 +3540,7 @@ class BuildJournal:
 
         One row per path, in the order given, and read exactly as `read`
         reads a journal: the same legacy columns resolved, the same
-        `entry_path` recorded, and *index*, *unnormalized* and
+        `journal_entry_path` recorded, and *index*, *unnormalized* and
         *filter_kwargs* taken as it takes them. With no *index* the rows are
         numbered 0..N-1. A path that cannot be read -- cleared since, say --
         is skipped with a warning, as `read` skips one. *progress* is
@@ -3559,7 +3559,7 @@ class BuildJournal:
         for order, (path, d) in enumerate(zip(paths, BuildJournal._read_files_(
                 fs, paths, n_workers=n_workers, log=log, progress=progress))):
             if d is not None:
-                d['entry_path'] = path
+                d['journal_entry_path'] = path
                 d['__order__'] = order
                 dfs.append(d)
         if not dfs:
@@ -4349,7 +4349,7 @@ class BuildJournal:
         df = whole[whole['hash'] == hash].reset_index(drop=True) if 'hash' in whole.columns else whole.iloc[:0]
         if df.empty:
             return None
-        df['entry_path'] = fs_full_path(fs, path)
+        df['journal_entry_path'] = fs_full_path(fs, path)
         return df
 
     # The compacted journals this process has read, whole, by their file -- path, size,
@@ -4473,7 +4473,7 @@ class BuildJournal:
     def _read_table_(cls, fs, files, *, where, log) -> tuple:
         """*files* read into one table for compaction: `(read, unreadable, table)`, the files read, those that would not be -- left as they are -- and their rows.
 
-        Each file's frame is let go once concatenated, and `entry_path`,
+        Each file's frame is let go once concatenated, and `journal_entry_path`,
         which `_read_files_` adds, is dropped in place: no second table.
         """
         frames = cls._read_files_(fs, files, n_workers=8, log=log, progress=True,
@@ -4483,7 +4483,7 @@ class BuildJournal:
         frames = [df for df in frames if df is not None]
         table = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
         del frames
-        table.drop(columns=['entry_path'], errors='ignore', inplace=True)
+        table.drop(columns=['journal_entry_path'], errors='ignore', inplace=True)
         return read, unreadable, table
 
     @classmethod
@@ -4821,7 +4821,7 @@ class BuildJournal:
                     i = futures[future]
                     try:
                         _df = future.result()
-                        _df['entry_path'] = fs_full_path(fs, files[i])
+                        _df['journal_entry_path'] = fs_full_path(fs, files[i])
                     except Exception as e:
                         log.warning(f"Skipping unreadable journal file {files[i]}: {e}")
                     else:
@@ -4862,7 +4862,8 @@ class BuildJournal:
         # absent -- a journal spanning the rename has both, and the
         # new one is the one that was written deliberately.
         for legacy, current in (('entry_code', 'id'),
-                                ('subhash', 'code')):
+                                ('subhash', 'code'),
+                                ('entry_path', 'journal_entry_path')):
             if legacy in df.columns and current not in df.columns:
                 df = df.rename(columns={legacy: current})
             elif legacy in df.columns:
@@ -5257,7 +5258,7 @@ class PipeJournal(BuildJournal):
             if whole is not None and 'anchorkeypath' in whole.columns:
                 rows = whole[whole['anchorkeypath'] == root].reset_index(drop=True)
                 if len(rows):
-                    rows['entry_path'] = fs_full_path(fs, path)
+                    rows['journal_entry_path'] = fs_full_path(fs, path)
                     dfs.insert(0, rows)
         return pd.concat(dfs, ignore_index=True) if dfs else None
 

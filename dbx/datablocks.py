@@ -2504,6 +2504,13 @@ class Datablock:
     # following a chain costs nothing beyond reading the entry -- and cannot
     # loop, since nothing is followed.
     SPECIALIZATION_EVENTS = ('build:end', 'UNSAFE_copy_from:END', 'UNSAFE_redirect')
+    # The events that count as "this hash has data" for SOME of its topics: a copy that brought only part of a
+    # build -- one stopped where it ran, before its last topics. A specialization adopts from one only the topics
+    # it copied (`_copied_topics_`), and only when it names no others.
+    PARTIAL_SPECIALIZATION_EVENTS = ('UNSAFE_copy_from:PARTIAL',)
+    # How a copy's note names the topics it skipped, after the source: what `_copied_topics_` reads back from a
+    # partial copy journaled before its entries named the topics copied.
+    _COPY_SKIPPED_ = '; skipped, not at the source: '
 
     ### anchorage: begin
     # The anchor every instance of this class is stored under, unless it is
@@ -4808,7 +4815,10 @@ class Datablock:
             source is skipped, and when the copy is not valid it is journaled
             `UNSAFE_copy_from:PARTIAL`, not `:END`, which says the block is
             built (`SPECIALIZATION_EVENTS`, and tools such as hyp). Either
-            note is the source; a skipped topic is named after it.
+            note is the source; a skipped topic is named after it. A partial
+            copy's entry names the topics it brought whole, `copied`: a
+            specialization naming only those adopts them from it
+            (`PARTIAL_SPECIALIZATION_EVENTS`).
         always_copy_whole_dirpath : bool, default False
             If False (default), copies individual topic files via
             `self.path(topic)`.  If True, copies entire topic
@@ -4866,9 +4876,14 @@ class Datablock:
                 valid = self.validate()
                 if validate:
                     assert valid, f"Invalid Datablock after copy: {self}"
-                note = f"{anchorkeypath}; skipped, not at the source: {', '.join(skipped)}" if skipped else anchorkeypath
-                event = "UNSAFE_copy_from:END" if valid else "UNSAFE_copy_from:PARTIAL"
-                self.write_journal_entry(event=event, note=note, inline_note=True)
+                note = f"{anchorkeypath}{self._COPY_SKIPPED_}{', '.join(skipped)}" if skipped else anchorkeypath
+                if valid:
+                    self.write_journal_entry(event="UNSAFE_copy_from:END", note=note, inline_note=True)
+                else:
+                    # The topics it did bring, whole: what a specialization may adopt from it.
+                    copied = [t for t in topics if t not in skipped and self.valid_topic(t)]
+                    self.write_journal_entry(event="UNSAFE_copy_from:PARTIAL", note=note, inline_note=True,
+                                             columns={'copied': ', '.join(copied)})
             except Exception as e:
                 self.log.error(f"UNSAFE_copy_from: Error when trying to copy files from {anchorkeypath}")
                 self.log.error(f"EXCEPTION: {e}")
@@ -8712,7 +8727,11 @@ class Datablock:
         candidates = 0
         for i in range(len(j)):
             entry = BuildJournalEntry(j.iloc[i].dropna(), storage_options=self.storage_options)
-            if entry.get('event') not in self.SPECIALIZATION_EVENTS:
+            if entry.get('event') in self.SPECIALIZATION_EVENTS:
+                copied = None
+            elif entry.get('event') in self.PARTIAL_SPECIALIZATION_EVENTS:
+                copied = self._copied_topics_(entry)
+            else:
                 continue
             candidates += 1
             recorded = entry.pretty.paths()
@@ -8738,6 +8757,11 @@ class Datablock:
                 note(f"entry {entry.pretty.id} records no path for {missing} -- a "
                  f"specialization is all of its topics or none of them")
                 continue
+            uncopied = sorted(set(wanted) - copied) if copied is not None else []
+            if uncopied:
+                note(f"entry {entry.pretty.id} is a partial copy, of {sorted(copied)} only, not of {uncopied} -- "
+                     f"a specialization adopts from it only when it names none but those")
+                continue
             paths = self._chase_redirected_paths_(paths)
             gone = sorted(t for t, p in paths.items() if not self.valid_path(p))
             if gone:
@@ -8751,8 +8775,19 @@ class Datablock:
             return paths, entry
         if not candidates:
             note(f"the {len(j)} journal entries for hash {h} are all of other events; "
-                 f"none is a {' or '.join(self.SPECIALIZATION_EVENTS)}")
+                 f"none is a {' or '.join(self.SPECIALIZATION_EVENTS + self.PARTIAL_SPECIALIZATION_EVENTS)}")
         return None
+
+    def _copied_topics_(self, entry) -> set:
+        """The topics partial copy *entry* brought whole: its `copied`, else -- an entry from before it named them --
+        the topics it records paths for but those its note says it skipped."""
+        copied = entry.get('copied')
+        if isinstance(copied, str):
+            return {t for t in copied.split(', ') if t}
+        recorded = entry.pretty.paths()
+        note = str(BuildJournalEntry.column(entry, 'note') or '')
+        _, _, skipped = note.partition(self._COPY_SKIPPED_)
+        return set(recorded if isinstance(recorded, dict) else ()) - {t for t in skipped.split(', ') if t}
 
     def _type_entries_(self, specialization=None, *, with_block: bool = True) -> dict:
         """Entries of this block's type beyond its signature, version and topics: `{name: text}`.

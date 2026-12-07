@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A partial copy is adopted for what it copied.** An `UNSAFE_copy_from:PARTIAL` entry now names the topics it
+  brought whole, `copied`, and a specialization naming only those -- its `redirect_topics`, or its topics -- adopts
+  them from it (`Datablock.PARTIAL_SPECIALIZATION_EVENTS`). A specialization naming any topic the copy did not bring
+  does not, and says why. An entry from before is read as its recorded topics but those its note says it skipped. So
+  an evaluation copied back without its videos stays reachable after a VERSION bump.
 - hyp: **diff entry datablocks**, in a pipeline's window with two or more: how they differ, each picked in or out,
   whatever their classes.
 - hyp: a **session datablocks** menu ends with disks of their own: the session's datablocks, this pipeline's (its

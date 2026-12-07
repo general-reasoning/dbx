@@ -1219,3 +1219,77 @@ def test_specialization_reconstructs_legacy_list_topics():
     assert old.hash == new.get_hash(ModernListBlock.SPECIALIZATIONS[0])
     assert old.hash in new.specialization_hashes()
 
+
+
+class Three(Datablock):
+    """A class of three topics, as built before its VERSION 2."""
+
+    ANCHOR = 'Three'
+    TOPICS = {'a': 'a.txt', 'b': 'b.txt', 'c': 'c.txt'}
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        n: int = 1
+
+    def __build__(self):
+        for topic in self.ownedtopics():
+            with open(self.path(topic, ensure_dirpath=True), 'w') as f:
+                f.write(f"{topic}-{self.var.n}-v{getattr(self, 'VERSION', None)}")
+
+    def __read__(self, topic):
+        with open(self.path(topic)) as f:
+            return f.read()
+
+
+class ThreeTwoOf(Three):
+    """VERSION 2, whose `a` and `b` are VERSION 1's: those two adopted, `c` built afresh."""
+
+    VERSION = 2
+    SPECIALIZATIONS = [Datablock.Specialization(spec={}, topics=Three.TOPICS, version=None, redirect_topics=('a', 'b'))]
+
+
+class ThreeAll(Three):
+    """VERSION 2, whose every topic is VERSION 1's."""
+
+    VERSION = 2
+    SPECIALIZATIONS = [Datablock.Specialization(spec={}, topics=Three.TOPICS, version=None)]
+
+
+class TestAPartialCopyIsAdoptedForWhatItCopied:
+    """A build copied in only in part -- stopped where it ran before its last topic -- is journaled
+    `UNSAFE_copy_from:PARTIAL`, naming the topics it brought. A specialization naming only those adopts them from it;
+    one naming a topic it did not bring does not."""
+
+    @pytest.fixture
+    def partial(self, tmp_path):
+        there = Three(datalake=str(tmp_path / 'there'))
+        there.build()
+        os.remove(there.path('c'))
+        here = Three(datalake=str(tmp_path / 'here'))
+        here.UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, validate=False)
+        assert not here.valid()
+        return here
+
+    def test_its_entry_names_what_it_copied(self, partial):
+        j = partial.buildjournal(event='UNSAFE_copy_from:PARTIAL')
+        assert j.get(0)['copied'] == 'a, b'
+
+    def test_a_specialization_naming_only_what_it_copied_adopts_it(self, tmp_path, partial):
+        dblk = ThreeTwoOf(datalake=str(tmp_path / 'here'))
+        assert dblk.hash != partial.hash
+        assert dblk.find_specialization() is not None
+        dblk.build()
+        assert dblk.valid()
+        assert dblk.path('a') == partial.path('a') and dblk.read('a') == 'a-1-vNone'
+        assert dblk.read('c') == 'c-1-v2', "the topic it did not copy is built afresh"
+
+    def test_a_specialization_naming_a_topic_it_did_not_copy_does_not(self, tmp_path, partial):
+        dblk = ThreeAll(datalake=str(tmp_path / 'here'))
+        assert dblk.find_specialization() is None
+        assert 'partial copy' in dblk.specializations()[0]['why']
+
+    def test_a_partial_copy_from_before_entries_named_it_is_read_by_its_note(self, tmp_path):
+        entry = {'event': 'UNSAFE_copy_from:PARTIAL', 'note': '/there/x; skipped, not at the source: c',
+                 'paths': str({'a': '/here/a.txt', 'b': '/here/b.txt', 'c': '/here/c.txt'})}
+        from dbx.journals import BuildJournalEntry
+        assert ThreeAll(datalake=str(tmp_path))._copied_topics_(BuildJournalEntry(entry)) == {'a', 'b'}

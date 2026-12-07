@@ -77,10 +77,15 @@ bump before this rule. It still does.
    - `p.entry.try_specialize_tree()` adopts it, and `valid()` is True afterwards.
 
    A build copied in only in part -- say, a Lambda evaluation stopped before its
-   videos -- is journaled `UNSAFE_copy_from:PARTIAL`, which is not among
-   `SPECIALIZATION_EVENTS`. No specialization adopts it, not even for the topics
-   that were copied. Bump only after such builds are finished. Otherwise they
-   become unreachable, and a build at the new VERSION redoes their work.
+   videos -- is journaled `UNSAFE_copy_from:PARTIAL`. A specialization adopts
+   from it only the topics it copied, and only when it names no others: give
+   such builds a specialization whose `redirect_topics` leaves out what was not
+   copied (the videos), and the build at the new VERSION writes those afresh. A
+   specialization that also names an uncopied topic does not adopt it, and its
+   `why` in `specializations()` says "a partial copy". The entry's `copied`
+   column names what it brought (since dbx 2026-12-07); an older entry is read
+   as every topic but those its note says were skipped, and a topic whose path
+   is not there is never adopted.
 5. **Commit** the VAR change, the bump and the specialization together.
 
 ## Nesting

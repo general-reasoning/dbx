@@ -252,9 +252,11 @@ itself; `read('env')` reads either.
 
 `dj.diff(hashes, mode='signature')` puts datablocks side by side: a column per
 hash, matched as a [filter](#filters) on `hash` is, so a prefix will do, and a
-row per difference. The first rows are always `tag`, `VERSION` and `TOPICS`;
-then each spec leaf that differs (`spec.n`, `spec.up.spec.y`), or each op with
-`mode='ops'`. `N/A` is a key one hash lacks.
+row per difference. The first rows are always `tag`, `VERSION` and `TOPICS`,
+the topics' names; then each spec leaf that differs (`spec.n`,
+`spec.up.spec.y`); with `mode='ops'`, each op; with `mode='topics'`, each
+topic whose declaration differs, as recorded: its marker, file, columns or
+schema, children, `over=` and `doc=`. `N/A` is a key one hash lacks.
 
 ```python
 dbx.buildjournal(Apple).diff(['2e3ec8ff', '3c293846'])

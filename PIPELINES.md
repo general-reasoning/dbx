@@ -119,7 +119,7 @@ entrypath. The entrypoint's own journal then says how far it got:
 | the entrypoint is | when its own journal has | `dbx.pipejournal(...)` | hyp |
 |---|---|---|---|
 | **journaled** | any build journal entry, whatever its event: a build begun, failed or finished, a note, a clear, a ship | `journaled_entrypoints_only=True` | `--pipelines-with-journaled-entrypoints-only` |
-| **constructed** | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | `constructed_entrypoints_only=True` | `--pipelines-with-constructed-entrypoints-only` |
+| **constructed** | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | `constructed_entrypoints_only=True` | the default; `--pipelines-all` shows every pipeline |
 
 A pipeline whose entrypoint is not even journaled only had its tree computed.
 Constructed does not mean *valid*: whether the data are there now is

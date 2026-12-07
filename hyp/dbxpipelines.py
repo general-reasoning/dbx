@@ -731,12 +731,13 @@ def journal_source(anchor=None, filters=None, n_workers=16, entrypoints="all", e
 
 
 def entrypoints_of(args):
-    """`ENTRYPOINTS`' choice of the command line: --pipelines-with-journaled-entrypoints-only, --pipelines-with-constructed-entrypoints-only, or neither."""
+    """`ENTRYPOINTS`' choice of the command line: --pipelines-all, --pipelines-with-journaled-entrypoints-only, or else
+    -- --pipelines-with-constructed-entrypoints-only, or no flag -- the pipelines with a constructed entry datablock."""
+    if getattr(args, "pipelines_all", False):
+        return "all"
     if getattr(args, "pipelines_with_journaled_entrypoints_only", False):
         return "journaled"
-    if getattr(args, "pipelines_with_constructed_entrypoints_only", False):
-        return "constructed"
-    return "all"
+    return "constructed"
 
 
 def parse_filters(text):
@@ -985,7 +986,8 @@ def tail_text(text, n):
 
 # What a diff window compares, as its mode menu offers it: BuildJournalFrame.DIFF_MODES, each said.
 DIFF_MODES = (("signature", "signature: the leaves of the recorded signature"),
-              ("ops", "ops: the operational kwargs"))
+              ("ops", "ops: the operational kwargs"),
+              ("topics", "topics: each topic's declaration, as recorded"))
 # The rows BuildJournalFrame.diff puts first, in every mode, whether or not they differ.
 DIFF_HEADERS = ("tag", "VERSION", "TOPICS")
 # The last item of a window's diff menu: not a second hash, but the diff window with its tag's every hash picked.
@@ -1043,7 +1045,10 @@ def diff_text(diff, legend, mode):
     for key, values in diff.iterrows():
         lines.append(str(key))
         for h, v in values.items():
-            shown = "N/A" if isinstance(v, str) and v == na else (repr(v) if isinstance(v, str) else str(v))
+            # A topic's declaration is code, shown as it reads; any other string quoted, so `'1'` reads apart from `1`.
+            declared = mode == "topics" and key not in DIFF_HEADERS
+            shown = ("N/A" if isinstance(v, str) and v == na
+                     else str(v) if declared or not isinstance(v, str) else repr(v))
             lines.append(f"    {str(h)[:8]}   {shown}")
         lines.append("")
     if all(key in DIFF_HEADERS for key in diff.index):
@@ -1457,8 +1462,11 @@ def entrypoint_entries(entrypaths, row, n_workers=16):
 
 
 def entrypoint_rows(entrypaths, row, n_workers=16):
-    """The newest entry of each block at *entrypaths* -- a pipeline's entry datablocks -- as one frame, newest first (`entrypoint_entries`)."""
-    df = pd.DataFrame([e.extra["row"] for e in entrypoint_entries(entrypaths, row, n_workers)])
+    """The newest entry of each block at *entrypaths* -- a pipeline's entry datablocks -- as one frame, newest first (`entrypoint_entries`).
+
+    Its rows as read, with their datetimes and the rest as the journal holds them, for `diff_frame` to read again.
+    """
+    df = pd.DataFrame([e.extra["read"] for e in entrypoint_entries(entrypaths, row, n_workers)])
     return df.sort_values("datetime", ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
 
 
@@ -1495,6 +1503,7 @@ def _entrypoint_(entrypath, row, n_workers=16):
         return f"No journal entries for {entrypath}", None
     events = [f"{when(r.get('datetime'), seconds=True)}  {r.get('event', '')}" for _, r in df.iterrows()]
     newest = entry(df.iloc[0])
+    newest.extra["read"] = dict(df.iloc[0])  # as read: `extra["row"]` is the window's, every value a string
     return "\n".join(["── events ──", *events, "", newest.text]), newest
 
 
@@ -1578,7 +1587,7 @@ class HypDbxJournal(Hyp):
         self.anchor = anchor_of(getattr(args, "journal", None))
         self.filters = parse_filters(getattr(args, "filter", None))
         # Which pipelines, by their entry datablocks (ENTRYPOINTS): the pipelines menu, and
-        # --pipelines-with-journaled-entrypoints-only or --pipelines-with-constructed-entrypoints-only.
+        # --pipelines-all, --pipelines-with-journaled-entrypoints-only, or else, by default, --pipelines-with-constructed-entrypoints-only.
         self.entrypoints = entrypoints_of(args)
         super().__init__(engine, worker, args)
         self.anchors = None  # every anchor of the datalake, for the journal menu; None until read

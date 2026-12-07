@@ -210,7 +210,14 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
 - **the title** -- a menu of every run with that tag, to switch to;
 - **constructed entry datablocks** -- each opens that datablock's window;
 - **session datablocks** -- every datablock journaled by the same `dbx.exec`
-  command (`BuildJournal.session_entries`); none for one run outside it;
+  command (`BuildJournal.session_entries`); none for one run outside it. Its
+  last items put a group of them **on a disk of their own**, colored by
+  class: the session's; this pipeline's, those whose entries record its
+  `pipeline` id; and this tree's, those one `build_tree` wrote, sharing a
+  `tree` id. A group of fewer than two has no disk. A click on a point opens
+  that datablock's window;
+- **diff entry datablocks** -- with two or more constructed: how they differ,
+  in a diff window whose **hashes** menu picks each in or out;
 - **diff** -- a menu of the other hashes of the same pipeline class in the
   journal, this tag's first, newest first: pick one, and a window shows how
   it and this run differ, side by side (`BuildJournalFrame.diff`). Its last
@@ -224,6 +231,22 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
   `dbx.pprint "dbx.eval(\"\$myproj.Model(spec={...}, ...)\")"`, or prints its
   cite. Run it as is: only `dbx.eval` reads the nested datablocks back as they
   were. `[ ] --revision=` pins it to the commits the run was made at.
+
+### What an entry shows
+
+An entry's recorded texts come in this order: **cite**, **ops**, **quote**
+(laid out as the cite is, a keyword a line), **spec**, **signature**,
+**type**, **repr**, **env**. Then where it ran and was read from: `python`
+and `host`, the interpreter and machine that wrote it; `gitrepo` and
+`wrkrepo`; and `journal_entry_path`, the journal file the entry was read
+from (an `ssh://` url for a datalake on another host). Its `datalake` is
+shown as that url too, with the path its host recorded under it: on
+the datalake's host the datalake is a local path, which means nothing here.
+The status line starts with `DBX_DATALAKE=...`, the datalake hyp reads.
+`topics` shows each marker's `doc=` -- commentary, in no hash -- only with
+**topic docs** on, in **settings**; `over=`, the range of a placeholder, is
+always shown. `redirection` and `topics` fold
+by level, as dicts do.
 
 ### A datablock's window
 

@@ -127,7 +127,7 @@ class TestOnFsOf:
         seen = []
         monkeypatch.setattr(journals_mod, 'read_str', lambda path, **kw: seen.append(path) or 'Q')
         entry = BuildJournalEntry(pd.Series({'anchor': 'a', 'hash': 'h', 'quote': '/data/lake/q.txt',
-                                            'entry_path': self.SSH}))
+                                            'journal_entry_path': self.SSH}))
         assert entry.read('quote', raw=True) == 'Q'
         assert seen == ['ssh://host/data/lake/q.txt']
 

@@ -152,7 +152,7 @@ def test_create_is_journaled_under_pipelines(lake):
     assert entry['event'] == 'create'
     assert entry['entrypath'] == p.entrypath
     assert entry['hash'] == p.hash
-    assert entry['entry_path'].startswith(os.path.join(lake, PipeJournal.ANCHOR, p.anchorkey, '.journal'))
+    assert entry['journal_entry_path'].startswith(os.path.join(lake, PipeJournal.ANCHOR, p.anchorkey, '.journal'))
     # ... and not in the pipeline's own journal.
     assert not os.path.exists(os.path.join(p.anchorkeypath, '.journal'))
 

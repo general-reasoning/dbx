@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- hyp: **diff entry datablocks**, in a pipeline's window with two or more: how they differ, each picked in or out,
+  whatever their classes.
+- hyp: a **session datablocks** menu ends with disks of their own: the session's datablocks, this pipeline's (its
+  `pipeline` id) and this tree's (its `tree` id), each of two or more. Their newest entries are embedded and laid
+  out as the main disk's points, colored by class; a click on a point opens its datablock's window.
+- hyp: a **topic docs** setting, off at first: a window's `topics` without each marker's `doc=` -- commentary, in no
+  hash -- unless it is on; `over=`, the range of a placeholder, is always shown. It changes only what is drawn.
 - **`description=`: what a datablock is, in words.** Every Datablock takes it, `None` by default; operational, as
   `tag` is -- out of the hash, the path and `ops`, and out of `quote()` while `None` -- and recorded in every journal
   entry, in the `description` column (`entry.description`). A pipeline preset carries one, which the entrypoint
@@ -80,6 +87,15 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+
+- **`entry_path` is now `journal_entry_path`**: the journal file a row was read from, added on read, never
+  stored. Its old name read as the entrypoint's path. A frame that still has `entry_path` is read under the new
+  name.
+- Journal frames put `python` and `host` beside `env`, `gitrepo` and `wrkrepo`, at the back.
+- hyp: an entry shows cite, ops, quote, spec, signature, type, repr, env; the quote laid out as its cite is
+  (embedded as recorded, so no point moves); then `python`, `host`, `gitrepo`, `wrkrepo`, `journal_entry_path`.
+  Its `datalake` shows as the url it is read through, with the path its host recorded under it; the status line
+  starts with `DBX_DATALAKE=...`.
 
 - hyp `--journal pipelines`: `--filter` matches every `create` entry before
   the runs are folded, as `dbx.pipejournal(**filters)` does, rather than each
@@ -179,6 +195,18 @@ All notable changes to this project will be documented in this file.
   `subsignature` or `norm` column.
 
 ### Fixed
+
+- **By-hash journal reads on an ssh datalake found nothing.** sshfs's `ls` and `cat_file` take no `ssh://host/...`,
+  the form dbx has kept paths in since 2026-10-12, and raised FileNotFoundError: every `BuildJournal.read_hash`
+  then read the anchor's whole journal. Listed and read by their bare paths now; `fs_full_path` leaves a path
+  already in full as it is. `read_refs` reads its blocks in parallel, and the compacted-journal cache is
+  thread-safe. A 141-entry session's datablocks: 154 s before, 20 s after.
+- hyp: **session datablocks** no longer read a session's pipeline `create` entries, each one compaction dropped
+  sought through its pipeline's whole journal; the status line says what is being read. A `redirection` is
+  laid out a key a line, so it folds.
+
+- hyp: a datablock's entries read from its anchor's compacted journal named the file `ssh:///...`, without the
+  host; they are read through `dbx.fs_full_path`, which keeps it.
 - **hyp: a window's session datablocks, from a `dbx.exec` session's index of references.** The index has held
   references to entries (anchor, hash, id) since they replaced paths, and hyp read them as files' paths: every one
   was skipped, and no session datablock was listed. They are read with `BuildJournal.read_refs`, which finds an entry

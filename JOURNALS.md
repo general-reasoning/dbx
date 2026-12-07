@@ -413,7 +413,7 @@ dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"
 | `ej.get(id)`, `ej(id)` | frame | the entry, by id or a prefix of one; `ej(id)` drops null columns |
 | `ej.show(width=, max_colwidth=, full=False)` | frame | prints it wider, or with `full=True` every value as held |
 | `x.dataentries()` | both | a list of `BuildJournalEntry`, every entry written, in order |
-| `x.buildjournal()` | both | the same entries as a `BuildJournalFrame`; an entry's adds `entry_path`, the file each was read from |
+| `x.buildjournal()` | both | the same entries as a `BuildJournalFrame`; an entry's adds `journal_entry_path`, the journal file each was read from (`entry_path` until 2026-12-07; a frame with the old name is read under the new one) |
 | `x.anchors()` | both | the anchors written to |
 | `x.constructed(anchor=None, **filters)` | both | `{anchor: BuildJournalFrame}` of the constructed entries, or one anchor's frame; `event=None` for every entry |
 | `e.rerun(**names)` | entry | runs `exec` again through `dbx.exec`, as a new command, with *names* bound |

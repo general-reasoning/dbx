@@ -1751,8 +1751,8 @@ class Datablock:
         'version', 'dbx_version', 'revision',
         'datalake', 'anchor', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
         'topics', 'paths', 'slices', 'note',
-        'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'type', 'env',
-        'gitrepo', 'entry_path', 'event',
+        'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'type',
+        'env', 'python', 'host', 'gitrepo', 'wrkrepo', 'journal_entry_path', 'event',
     ]
 
     LEGACY_NORM = False

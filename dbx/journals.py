@@ -1631,7 +1631,7 @@ def _on_fs_of_(path, url):
 
     An entry written on a datalake's host records its side files, its
     `datalake` and its paths as that host's local paths -- no protocol. Read
-    from elsewhere, over ssh, its `entry_path` is the one thing that names
+    from elsewhere, over ssh, its `journal_entry_path` is the one thing that names
     the filesystem in full; a bare absolute *path* is put on it.
 
     Only a HOST's filesystem -- `ssh://`, `sftp://` -- is one a bare path
@@ -2419,7 +2419,7 @@ class Pretty:
     @staticmethod
     def _fs_(entry):
         url = BuildJournalEntry.column(entry, 'datalake') or entry.get('root')  # legacy fallback
-        fs, _ = fsspec.url_to_fs(_on_fs_of_(url, entry.get('entry_path')), **entry.storage_options)
+        fs, _ = fsspec.url_to_fs(_on_fs_of_(url, entry.get('journal_entry_path')), **entry.storage_options)
         return fs
 
     @staticmethod
@@ -2689,7 +2689,7 @@ class BuildJournalEntry(pd.Series):
             elif val is not None and not (isinstance(val, float) and pd.isna(val)):
                 # An entry from before: the column names a side file. Where the entry
                 # was read from: a host's own path, read over ssh.
-                path = _on_fs_of_(str(val), self.get('entry_path'))
+                path = _on_fs_of_(str(val), self.get('journal_entry_path'))
                 _, _ext = os.path.splitext(path)
                 ext = _ext[1:] if _ext else ''
                 try:
@@ -3545,7 +3545,7 @@ class BuildJournal:
 
         One row per path, in the order given, and read exactly as `read`
         reads a journal: the same legacy columns resolved, the same
-        `entry_path` recorded, and *index*, *unnormalized* and
+        `journal_entry_path` recorded, and *index*, *unnormalized* and
         *filter_kwargs* taken as it takes them. With no *index* the rows are
         numbered 0..N-1. A path that cannot be read -- cleared since, say --
         is skipped with a warning, as `read` skips one. *progress* is
@@ -3564,7 +3564,7 @@ class BuildJournal:
         for order, (path, d) in enumerate(zip(paths, BuildJournal._read_files_(
                 fs, paths, n_workers=n_workers, log=log, progress=progress))):
             if d is not None:
-                d['entry_path'] = path
+                d['journal_entry_path'] = path
                 d['__order__'] = order
                 dfs.append(d)
         if not dfs:
@@ -3641,21 +3641,21 @@ class BuildJournal:
         for ref in parsed:
             if isinstance(ref, dict):
                 blocks.setdefault(tuple(str(ref.get(k)) for k in keys), ref)
-        entries = {}
-        for key, ref in blocks.items():
+        def read_block(ref):
             # Where its journal keeps the anchor: said, or -- a reference from before it was -- a block's, then a pipeline's.
             places = ([os.path.join(ref['journal'], ref['anchor'])] if ref.get('journal')
                       else [ref['anchor'], os.path.join(PipeJournal.ANCHOR, ref['anchor'])])
-            found = None
             for lake in _datalakes_seen_(ref.get('datalake'), read_from):
                 for anchor in places:
                     found = cls._read_block_({**ref, 'datalake': lake}, anchor, storage_options=storage_options,
-                                             log=log, n_workers=n_workers)
+                                             log=log, n_workers=1)  # the blocks are read in parallel: not their files too
                     if found is not None:
-                        break
-                if found is not None:
-                    break
-            entries[key] = found
+                        return found
+            return None
+
+        # The blocks at once, *n_workers* at a time: each is a few round trips to the datalake, over ssh seconds each.
+        with ThreadPoolExecutor(max_workers=max(1, min(n_workers or 8, len(blocks)))) as pool:
+            entries = dict(zip(blocks, pool.map(read_block, blocks.values())))
         dfs = []
         for ref in parsed:
             if isinstance(ref, str):
@@ -4355,13 +4355,17 @@ class BuildJournal:
         df = whole[whole['hash'] == hash].reset_index(drop=True) if 'hash' in whole.columns else whole.iloc[:0]
         if df.empty:
             return None
-        df['entry_path'] = fs_full_path(fs, path)
+        df['journal_entry_path'] = fs_full_path(fs, path)
         return df
 
     # The compacted journals this process has read, whole, by their file -- path, size,
     # modification time -- the most recent `_COMPACTED_KEPT_` of them. See `_compacted_frame_`.
     _COMPACTED_FRAMES_: 'collections.OrderedDict' = collections.OrderedDict()
     _COMPACTED_KEPT_ = 16
+    # Guards `_COMPACTED_FRAMES_` and `_COMPACTED_READING_`: `read_refs` reads blocks from several threads at once.
+    _COMPACTED_LOCK_ = threading.Lock()
+    # {key: lock} of the files being read: a second thread asking for one waits for the first's read, not reads it again.
+    _COMPACTED_READING_: dict = {}
 
     @classmethod
     def _compacted_frame_(cls, fs, path) -> pd.DataFrame:
@@ -4376,18 +4380,29 @@ class BuildJournal:
         of an open file through it once waited forever on a task no pool
         thread held, in one worker of a stack's specialization pass.
         Callers filter it -- a new frame -- and never change it.
+        Safe across threads: each file is read by one of them, and the others
+        asking for it meanwhile wait for that read.
         """
         info = fs.info(path)
         key = (fs_full_path(fs, path), info.get('size'), info.get('mtime', info.get('last_modified')))
         frames = cls._COMPACTED_FRAMES_
-        if key in frames:
-            frames.move_to_end(key)
-        else:
+        with cls._COMPACTED_LOCK_:
+            if key in frames:
+                frames.move_to_end(key)
+                return frames[key]
+            reading = cls._COMPACTED_READING_.setdefault(key, threading.Lock())
+        with reading:
+            with cls._COMPACTED_LOCK_:
+                if key in frames:
+                    return frames[key]
             with fs.open(path, 'rb') as f:
-                frames[key] = pd.read_parquet(f, engine='pyarrow', use_threads=False)
-            while len(frames) > cls._COMPACTED_KEPT_:
-                frames.popitem(last=False)
-        return frames[key]
+                df = pd.read_parquet(f, engine='pyarrow', use_threads=False)
+            with cls._COMPACTED_LOCK_:
+                frames[key] = df
+                while len(frames) > cls._COMPACTED_KEPT_:
+                    frames.popitem(last=False)
+                cls._COMPACTED_READING_.pop(key, None)
+        return df
 
     @classmethod
     def UNSAFE_compact(cls,
@@ -4479,7 +4494,7 @@ class BuildJournal:
     def _read_table_(cls, fs, files, *, where, log) -> tuple:
         """*files* read into one table for compaction: `(read, unreadable, table)`, the files read, those that would not be -- left as they are -- and their rows.
 
-        Each file's frame is let go once concatenated, and `entry_path`,
+        Each file's frame is let go once concatenated, and `journal_entry_path`,
         which `_read_files_` adds, is dropped in place: no second table.
         """
         frames = cls._read_files_(fs, files, n_workers=8, log=log, progress=True,
@@ -4489,7 +4504,7 @@ class BuildJournal:
         frames = [df for df in frames if df is not None]
         table = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
         del frames
-        table.drop(columns=['entry_path'], errors='ignore', inplace=True)
+        table.drop(columns=['journal_entry_path'], errors='ignore', inplace=True)
         return read, unreadable, table
 
     @classmethod
@@ -4810,7 +4825,8 @@ class BuildJournal:
             # the journal came back empty rather than failing.
             # The whole file at once: one open, read and close, where reading
             # through a file object pays a round trip per seek and read over ssh.
-            return pd.read_parquet(io.BytesIO(fs.cat_file(file)), engine='pyarrow', use_threads=False)
+            # By its bare path: sshfs's `cat_file` takes no `ssh://host/...` (see `_expand_levels_`).
+            return pd.read_parquet(io.BytesIO(fs.cat_file(fs._strip_protocol(file))), engine='pyarrow', use_threads=False)
 
         desc = desc or 'Reading journal files'
         report = progress if callable(progress) else None
@@ -4827,7 +4843,7 @@ class BuildJournal:
                     i = futures[future]
                     try:
                         _df = future.result()
-                        _df['entry_path'] = fs_full_path(fs, files[i])
+                        _df['journal_entry_path'] = fs_full_path(fs, files[i])
                     except Exception as e:
                         log.warning(f"Skipping unreadable journal file {files[i]}: {e}")
                     else:
@@ -4868,7 +4884,8 @@ class BuildJournal:
         # absent -- a journal spanning the rename has both, and the
         # new one is the one that was written deliberately.
         for legacy, current in (('entry_code', 'id'),
-                                ('subhash', 'code')):
+                                ('subhash', 'code'),
+                                ('entry_path', 'journal_entry_path')):
             if legacy in df.columns and current not in df.columns:
                 df = df.rename(columns={legacy: current})
             elif legacy in df.columns:
@@ -5263,7 +5280,7 @@ class PipeJournal(BuildJournal):
             if whole is not None and 'anchorkeypath' in whole.columns:
                 rows = whole[whole['anchorkeypath'] == root].reset_index(drop=True)
                 if len(rows):
-                    rows['entry_path'] = fs_full_path(fs, path)
+                    rows['journal_entry_path'] = fs_full_path(fs, path)
                     dfs.insert(0, rows)
         return pd.concat(dfs, ignore_index=True) if dfs else None
 
@@ -5888,11 +5905,16 @@ def _expand_levels_(fs, prefix: str, levels: list[str]) -> list[str]:
         nxt = []
         for path in paths:
             if any(c in level for c in '*?['):
+                # Listed by its bare path, and named under *path* as given: sshfs's `ls` takes no
+                # `ssh://host/...` -- it raised FileNotFoundError, as for a missing directory, so
+                # every ssh `read_hash` found nothing and read the anchor's whole journal -- where
+                # its `exists` does, and a path keeps its host, as `fs_full_path` gives it.
                 try:
-                    entries = fs.ls(path, detail=False)
+                    entries = fs.ls(fs._strip_protocol(path), detail=False)
                 except (FileNotFoundError, NotADirectoryError):
                     continue
-                nxt.extend(e for e in entries if fnmatch.fnmatchcase(os.path.basename(e.rstrip('/')), level))
+                names = (os.path.basename(e.rstrip('/')) for e in entries)
+                nxt.extend(os.path.join(path, n) for n in names if fnmatch.fnmatchcase(n, level))
             else:
                 candidate = os.path.join(path, level)
                 if fs.exists(candidate):

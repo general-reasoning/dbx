@@ -43,6 +43,7 @@ dbx.pprint "dbx.buildjournal('demo_datablocks.Apple', hash='2e3e', iloc=0).prett
 dbx.pprint "dbx.buildjournal('demo_datablocks.Apple', hash='2e3e', iloc=0).read('spec')"     # {'n': 2}
 dbx.pprint "dbx.buildjournal('demo_datablocks.Apple').diff(['2e3e', '3c29'])"                # two hashes side by side
 dbx.pprint "dbx.buildjournal.UNSAFE_compact('demo_datablocks.Apple', dry_run=True)"           # compact: the anchor's files into one
+dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"                       # ... every anchor, 32 at a time
 ```
 
 - **Compacting** rewrites a journal's many small entry files as one, which
@@ -282,8 +283,26 @@ journal is. The same calls are `ExecJournal`'s, `PipeJournal`'s and
   for pipelines, drops the `create` entries that have piled up again.
 
 Each returns a frame of what it did: one row per anchor, with `verified` among
-its columns (the exec journal's, a dict). They run on `parallelization=` with
-`n_workers=`, `'multithreading'` by default.
+its columns (the exec journal's, a dict). They run on `parallelization=`,
+`'multithreading'` by default, with `n_workers=`, 8 by default: anchors at a
+time, or the exec journal's files read at a time.
+
+To compact the whole datalake -- every anchor's journal, the pipelines', the
+exec journal -- check first, then run:
+
+```bash
+dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"   # every anchor, checked, nothing changed
+dbx.pprint "dbx.buildjournal.UNSAFE_compact(n_workers=32)"                 # asks once, then compacts them all
+dbx.pprint "dbx.pipejournal.UNSAFE_compact()"
+dbx.pprint "dbx.execjournal.UNSAFE_compact()"
+```
+
+"Every anchor" is `dbx.anchors()`: the datalake's top-level directories, but
+those starting with a dot, so `.pipelines` and `.journal` -- the pipelines' and
+the exec journal -- are left to their own calls. Pass `datalake='ssh://...'`
+for another datalake, and `OVERRIDE=True` to skip the question, in a script.
+Before running for real, check that `verified` is True on every row of the
+dry run.
 
 ## Appendix: the exec journal
 

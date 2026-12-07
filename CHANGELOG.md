@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp: view a datablock's DATADICTs.** A **view** menu in a datablock's window lays out each `DATADICT` -- a topic,
+  or a file in a `DATADIR` -- read from its recorded path: scalars and small dicts as a key/value table, a list of
+  dicts as a table, a large dict as its yaml; 1-D arrays plotted against their `<prefix>_step`, 2-D ones as a line per
+  column labelled by the matching string array (a training's loss and per-question accuracy curves). Inferred from
+  names and shapes, never declared, since a schema hint would be in the hash. Markdown documents in hyp draw an image
+  alone in its paragraph from the images they are given (`MarkdownDoc(images=)`); `docview.DocViewer` puts a document
+  window among a `Hyp`'s viewers. matplotlib joins the `hyp` extra.
 - **A `topics` diff mode**: `BuildJournalFrame.diff(hashes, mode='topics')`, and `BuildJournal.diff`, compare each
   topic's declaration as recorded -- marker, file, columns or schema, children, `over=`, `doc=` -- a row per topic
   that differs; the `TOPICS` header row names them only. hyp's diff windows offer it.

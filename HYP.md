@@ -87,7 +87,7 @@ The first two side by side:
 | Labeled | the tag without its module, `qualname:name`; its description, below it; the spec's `VAR.name` where the tag does not end with it; the version; the datetime | the tag without its module; the full tag; the description, below it; the datetime |
 | `--filter` matches | each `create` entry, before the runs are folded | each journal entry, before the newest is taken -- so `event=build:end` shows each datablock's last finished build |
 | Narrow by entrypoint | the **pipelines** menu: constructed entry datablocks (the default), journaled, or all | -- |
-| Left click | the pipeline's window: its spec, its runs, its entry datablocks, **diff** against other runs | the datablock's window: its journal events, newest entry, and its data (**ls**, **read**, slices) |
+| Left click | the pipeline's window: its spec, its runs, its entry datablocks, **diff** against other runs | the datablock's window: its journal events, newest entry, and its data (**ls**, **read**, **view**, slices) |
 | Right click | its entry datablocks, to open | the other datablocks its `dbx.exec` session journaled |
 
 The two connect: a pipeline's window opens its entry datablocks' windows,
@@ -263,6 +263,19 @@ the anchor's build journal the first time it is opened; and its data:
   the datablock there at the commits its entry records, through `trueinst()`.
   The first read takes about a minute, later ones seconds. Ray must be the
   same version here and there.
+- **view** -- a `DATADICT` of the datablock's -- a topic of its own, or a
+  file in a `DATADIR` -- or all of them, read from its recorded path (yaml,
+  json or npz) and laid out by what it holds, keys in the order its schema
+  declares them. Scalars, short lists and small nested dicts make a table of
+  key and value (`val.first.loss`); a list of dicts, a table with a column
+  per key, the one naming each row first; a dict too large to table, its
+  yaml, last. A 1-D numeric array, or a list of more than 16 numbers, is
+  plotted against `<prefix>_step` when the file has one of its length
+  (`train_loss` against `train_step`); a 2-D one, a line per column against
+  its prefix's step, labelled by the 1-D string array of as many entries
+  (`val_accuracy_by_question` by `questions`), or a heatmap past 24 columns.
+  All of it is inferred from names and shapes: a hint in the schema would be
+  in the datablock's hash. Nothing is instantiated.
 - **data**, **labels**, **rows**, **tablets**, **workers** -- where the entry
   records `slices` (`DATASLICE(...)` columns): pick a column as data and one
   as labels, and **hyp** samples the table on the datalake's host (64 tablets

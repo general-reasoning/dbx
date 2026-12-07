@@ -37,8 +37,9 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from . import layout, store
+from . import layout, store, summaries
 from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
+from .docview import DocViewer, MarkdownDoc, Message
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
@@ -1961,6 +1962,13 @@ class HypDbxJournal(Hyp):
                 visible=lambda: bool(window.row) and not _is_blank_(window.row.get("topics")),
             ),
             Dropdown(
+                "view",
+                lambda: self._datadict_items_(window),
+                lambda names: self._open_datadicts_(window.row, names),
+                empty="no DATADICTs",
+                visible=lambda: bool(window.row) and not _is_blank_(window.row.get("topics")),
+            ),
+            Dropdown(
                 "ls",
                 lambda: self._topic_items_(window, stored_only=True),
                 lambda t: self._open_topic_(window.row, t, "ls"),
@@ -2167,6 +2175,23 @@ class HypDbxJournal(Hyp):
     def _topic_items_(window, stored_only):
         """The topics of the block *window* shows, as dropdown items: only those with a location, for ls."""
         return [("/".join(t), t) for t, stored in topics(window.row) if stored or not stored_only]
+
+    def _datadict_items_(self, window):
+        """The DATADICTs of the block *window* shows, as dropdown items -- each alone, then all of them -- for `view`."""
+        try:
+            names = [name for name, _, _ in summaries.datadicts(_entry_(window.row))]
+        except Exception:
+            return []
+        return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
+
+    def _open_datadicts_(self, row, names):
+        """Open the DATADICTs *names* of *row*'s block, laid out -- keys as tables, arrays as plots -- in a window over the one it was asked from."""
+        window = DocViewer(f"view {', '.join(names)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                           "keys as tables; arrays plotted against their <prefix>_step")
+        self.push_viewer(window)
+        self.run_async(lambda: summaries.document(_entry_(row), names),
+                       lambda got: window.set_doc(MarkdownDoc(got[0], images=got[1])),
+                       failed=lambda line: window.set_doc(Message(line)))
 
     def _open_topic_(self, row, topic, how):
         """Open `ls` or `read` of *row*'s block's *topic* in a window over the one it was asked from, run off the UI thread."""

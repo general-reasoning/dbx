@@ -12,6 +12,7 @@ no `mmdc`, a diagram is shown as its source. Nothing is sent anywhere.
 
 import bisect
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -70,7 +71,7 @@ FONTS = Fonts()
 
 @dataclass
 class Block:
-    """One block of a markdown: a heading, paragraph, code, mermaid diagram, rule or table."""
+    """One block of a markdown: a heading, paragraph, code, mermaid diagram, rule, table or image."""
 
     kind: str
     spans: list = field(default_factory=list)  # [(text, (bold, italic, code, link))]
@@ -149,7 +150,13 @@ def parse_markdown(text):
             i += 3
             continue
         if t.type == "paragraph_open":
-            blocks.append(Block("para", spans_of(tokens[i + 1]), prefix=hung(), **where))
+            children = tokens[i + 1].children or []
+            if len(children) == 1 and children[0].type == "image":
+                # An image alone in its paragraph: its source, for the document to resolve; its alt, if it cannot.
+                blocks.append(Block("image", spans_of(tokens[i + 1]), text=children[0].attrGet("src") or "",
+                                    prefix=hung(), **where))
+            else:
+                blocks.append(Block("para", spans_of(tokens[i + 1]), prefix=hung(), **where))
             i += 3
             continue
         if t.type in ("bullet_list_open", "ordered_list_open"):
@@ -332,14 +339,21 @@ def flow(laid, spans, x0, y, width, size, bold=False, color=TEXT):
 
 
 class MarkdownDoc:
-    """A markdown, laid out with its headings, lists, quotes, code, tables and mermaid diagrams."""
+    """A markdown, laid out with its headings, lists, quotes, code, tables, mermaid diagrams and images.
 
-    def __init__(self, text, mermaid=None):
+    An image alone in its paragraph, `![caption](name)`, is drawn from *images*, `{name: png bytes}`, at half its
+    pixels at zoom 1 -- rendered at twice the size, for a sharp zoom -- and no wider than the window; one not there
+    is shown as its caption. Nothing is fetched.
+    """
+
+    def __init__(self, text, mermaid=None, images=None):
         cut = len(text) > MARKDOWN_LIMIT
         self.blocks = parse_markdown(text[:MARKDOWN_LIMIT])
         if cut:
             self.blocks.append(Block("para", [(f"… cut short: the first {MARKDOWN_LIMIT:,} of {len(text):,} characters", (False, True, False, False))]))
         self.mermaid = mermaid if mermaid is not None else Mermaid.shared()
+        self.images = dict(images or {})
+        self._surfaces = {}  # an image's name -> its pygame surface, loaded at its first layout
         self.version = 0  # bumped when a diagram arrives: lay out again
         self._laid = None
 
@@ -359,7 +373,7 @@ class MarkdownDoc:
         m = round(16 * zoom)
         y = m
         for n, b in enumerate(self.blocks):
-            laid.block, laid.hard = n, b.kind in ("code", "mermaid", "table")
+            laid.block, laid.hard = n, b.kind in ("code", "mermaid", "table", "image")
             x0 = m + round(24 * zoom) * b.indent + round(16 * zoom) * b.quote
             avail = max(80, width - x0 - m)
             top = y
@@ -385,6 +399,8 @@ class MarkdownDoc:
                 y += round(size * 1.2)
             elif b.kind == "table":
                 y = self._table_(laid, b.rows, x0, y, size) + round(size * 0.6)
+            elif b.kind == "image":
+                y = self._image_(laid, b, x0, y, avail, zoom, size) + round(size * 0.6)
             for q in range(b.quote):
                 laid.rect(m + round(16 * zoom) * q + round(4 * zoom), top, max(2, round(3 * zoom)), y - top - round(size * 0.4), QUOTE)
         laid.height = y + m
@@ -424,6 +440,17 @@ class MarkdownDoc:
                 "unavailable": "mermaid: install the mermaid CLI to see this as a diagram -- npm install -g @mermaid-js/mermaid-cli"
                 }.get(state, f"mermaid: could not render: {self.mermaid.error(source)}")
         return self._code_(laid, source, x0, y, avail, zoom, note=note)
+
+    def _image_(self, laid, block, x0, y, avail, zoom, size):
+        if block.text not in self.images:
+            return flow(laid, block.spans, x0, y, avail, size)
+        if block.text not in self._surfaces:
+            self._surfaces[block.text] = pygame.image.load(io.BytesIO(self.images[block.text]), "image.png")
+        img = self._surfaces[block.text]
+        s = min(0.5 * zoom, avail / max(1, img.get_width()))
+        img = pygame.transform.smoothscale(img, (max(1, round(img.get_width() * s)), max(1, round(img.get_height() * s))))
+        laid.surf(img, x0, y)
+        return y + img.get_height()
 
     def _table_(self, laid, rows, x0, y, size):
         if not rows:
@@ -1304,6 +1331,43 @@ class DocWindow:
             tw = max(20, b.width * b.width // cw)
             tx = b.x + (b.width - tw) * self.sx / max(1, cw - b.width)
             pygame.draw.rect(surf, BAR, (tx, b.bottom - 6, tw, 4), border_radius=2)
+
+
+
+class DocViewer:
+    """A `DocWindow` among a `Hyp`'s viewers: placed as a `TextViewer` is, below the header of the one it was opened over.
+
+    What `Hyp.push_viewer` and its event and draw loops ask of a viewer -- `inset`, `over`, `header_bottom`,
+    `handle`, `draw`, `animating` -- over a window that lays out a document: a summary's tables and plots, say.
+    """
+
+    def __init__(self, title, sub=""):
+        self.window = DocWindow(title, sub)
+        self.inset = 0
+        self.over = None
+        self.header_bottom = 0  # where the header ends, as last drawn: a viewer opened over this one opens below it
+        self.rect = pygame.Rect(0, 0, 0, 0)
+
+    def set_doc(self, doc):
+        self.window.set_doc(doc)
+
+    def handle(self, ev):
+        """Returns "close" or None."""
+        return self.window.handle(ev)
+
+    def animating(self):
+        return self.window.animating()
+
+    def draw(self, surf, font, mono, numbers=False):
+        w, h = surf.get_size()
+        self.rect = pygame.Rect(0, 0, int(w * 0.8) - 2 * self.inset, int(h * 0.82) - 2 * self.inset)
+        self.rect.center = (w // 2, (h - 24) // 2)
+        if self.over is not None:
+            bottom = self.rect.bottom
+            self.rect.top = self.over.header_bottom + 6
+            self.rect.height = max(160, bottom - self.rect.top)
+        self.window.draw(surf, self.rect, font, FONTS.get(12))
+        self.header_bottom = self.window.body.top
 
 
 def _gap_(v, lo, hi):

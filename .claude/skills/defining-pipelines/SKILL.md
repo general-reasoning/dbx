@@ -396,5 +396,13 @@ That puts two requirements on the definition:
   module's dict of them is a `dbx.clusters` entry point in the project's
   packaging. A pipeline module never defines or names a cluster.
 
+## Surveys and hash checks
+
+A script that asks many pipelines for their trees and builds none -- a hash
+check, a preset survey, a rename check -- passes the operational
+`journal=False` to every pipeline, and, when it only computes hashes, runs with
+`DBX_DATALAKE` on a scratch datalake. Otherwise every `.entry` writes a `create`
+entry into the real journal. See the surveying-pipelines skill.
+
 *This skill is meant to grow: record new conventions here as the pipelines
 that use it settle them.*

@@ -99,7 +99,7 @@ works on it.
 `dbx.exec` and `dbx.pprint` -- from Python or the shell -- record every
 command they run, whether it returns or raises, with its comment, its timing,
 its exception, its session and the journal entries it wrote. They are kept in
-`<datalake>/.journal/exec/`, where `datalake` is `DBX_DATALAKE`, whatever
+`<datalake>/.exec/.journal/`, where `datalake` is `DBX_DATALAKE`, whatever
 datalake the command's datablocks use.
 
 ```python
@@ -166,7 +166,12 @@ its build. `created_only` counts every event already. Given both,
 
 **Reading a pipeline's `entrypoint`, `entry` or `entrypath` writes an entry**,
 since each creates the tree: the entry's `datetime` moves to the read, and the
-pipeline becomes the newest.
+pipeline becomes the newest. A script that only computes entrypoints or hashes
+-- of every preset, say -- passes the operational `journal=False`
+(`sc_x(name, journal=False).entry.hash`, `Train(spec=..., journal=False)`): its
+creations write no entry, and its hashes are the same. Run it with
+`DBX_DATALAKE` on a scratch datalake too: one such survey wrote 60,000 entries
+of 47,000 pipelines, which compaction then spent a quarter of an hour removing.
 
 A pipeline's entries are laid out as a datablock's are, but under
 `<datalake>/.pipelines/<anchor>/<key>/.journal/`, so every pipeline in a
@@ -232,6 +237,14 @@ anchor's journal as one file; no entry is dropped. See
 changed since, its hash and paths differ from the recorded ones; `rinst()`
 gives the datablock as it was.
 
+**The environment an entry was written in** -- every variable, a secret's
+value withheld -- is `entry.read('env')`. It is the same for every entry a
+process writes, and about 17 KB: kept in each entry it was most of a journal's
+bytes. So a session writes it once, to
+`<datalake>/.sessions/<session>/env/env-<sha>.yaml`, named by its content, and
+`entry['env']` is that file's path. An entry from before holds the YAML
+itself; `read('env')` reads either.
+
 ### Comparing hashes
 
 `dj.diff(hashes, mode='signature')` puts datablocks side by side: a column per
@@ -293,7 +306,7 @@ it replaced:
 
 | | compacts | into |
 |---|---|---|
-| `dbx.execjournal.UNSAFE_compact()` | the exec journal | `<datalake>/.journal/exec/exec-compacted.parquet` |
+| `dbx.execjournal.UNSAFE_compact()` | the exec journal | `<datalake>/.exec/.journal/exec-compacted.parquet` |
 | `dbx.pipejournal.UNSAFE_compact(anchors=None)` | each pipeline class's journal, every class by default | one file per class, under `.pipelines` |
 | `dbx.buildjournal.UNSAFE_compact(anchors=None)` | each anchor's journal -- an anchor, a class or a datablock, or a list -- every anchor by default | one file under the anchor, `.journal/<anchor>/journal/<anchor>-journal-compacted.parquet` |
 
@@ -311,16 +324,28 @@ journal is. The same calls are `ExecJournal`'s, `PipeJournal`'s and
   `job:*` entry stays. `unjournaled=True` also removes the `create` entries of
   classes whose `JOURNAL` is now False, but those named in `spare=`.
 - **It is checked before anything goes.** The file is written aside, read
-  back and compared with the rows in memory; a mismatch raises and leaves the
-  journal as it was. Then it replaces the old compacted file in one move.
+  back and compared with the rows in memory, 10,000 rows at a time; a mismatch
+  raises and leaves the journal as it was. Then it replaces the old compacted
+  file in one move.
+- **One large journal at a time.** An anchor or pipeline class of more than
+  5,000 entry files compacts alone, whatever `n_workers`; smaller ones go on
+  beside it. Its table and the copies compacting makes can be gigabytes.
+- **Removing is shown and threaded.** Each journal shows `READING`, `REMOVING
+  N file(s)` and `REMOVING N dir(s) if emptied`, with its path. The emptied
+  directories go a level at a time, deepest first, on 16 threads; each is
+  removed only if empty, so a file written meanwhile keeps its directory.
 - **`dry_run=True`** writes and checks the file, then removes it, and
   removes nothing else. Otherwise, without `OVERRIDE=True`, it asks first.
 - **Compact again whenever you like.** The compacted file is read as one more
   entry file, so the next compaction folds in what was written since -- and,
   for pipelines, drops the `create` entries that have piled up again.
 
+- **An unreadable entry file** -- empty, say -- is left as it is, as reading
+  skips it, and counted in `unreadable`.
+
 Each returns a frame of what it did: one row per anchor, with `verified` among
-its columns (the exec journal's, a dict). They run on `parallelization=`,
+its columns (the exec journal's, a dict) and `unreadable`, the files left as
+they are. They run on `parallelization=`,
 `'multithreading'` by default, with `n_workers=`, 8 by default: anchors at a
 time, or the exec journal's files read at a time.
 
@@ -335,7 +360,7 @@ dbx.pprint "dbx.execjournal.UNSAFE_compact()"
 ```
 
 "Every anchor" is `dbx.anchors()`: the datalake's top-level directories, but
-those starting with a dot, so `.pipelines` and `.journal` -- the pipelines' and
+those starting with a dot, so `.pipelines` and `.exec` -- the pipelines' and
 the exec journal -- are left to their own calls. `OVERRIDE=True` skips the
 question, in a script. Before running for real, check that `verified` is
 True on every row of the dry run.
@@ -394,7 +419,9 @@ dbx.execjournal(date='2026-09-28').constructed()     # {anchor: frame} built tha
 ### What a command's entries include
 
 Its entries are read **live**, from the session index under
-`<datalake>/.journal/sessions/<session>/`: what is in those files now, with a
+`<datalake>/.sessions/<session>/` -- where the session also keeps its captured
+output (`output/`) and the environment its entries were written in (`env/`,
+see below): what is in those files now, with a
 cleared path skipped with a warning. Whatever writes an entry also writes its
 index marker, so the command lists:
 
@@ -426,7 +453,7 @@ dbx.exec("my.Stack(spec={'n': 8}).build()", capture_output=True)
 
 The command's stdout and stderr -- file descriptors 1 and 2, so C extensions
 and subprocesses too -- are copied to files under
-`<datalake>/.journal/sessions/<session>/output/`, and still reach the
+`<datalake>/.sessions/<session>/output/`, and still reach the
 terminal:
 
 - **the master capture**, `output_captures[0]` (`master-<host>-<pid>-<datetime>.log`):

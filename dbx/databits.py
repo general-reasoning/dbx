@@ -1712,23 +1712,7 @@ class _CallableExecutorBase_(_CarriesBuildJournal_):
             self.log.debug(f"Done executing {len(items)} callables on {worker_label}")
         else:
             self.log.debug(f"Abandoning callables on {worker_label} due to exception")
-        self.log.debug(f"Waiting on done_queue on {worker_label}")
-        # Use a timeout to avoid blocking forever if the main process
-        # is stuck (e.g. because it never received all expected results).
-        _timeout = getattr(self, 'worker_done_timeout_sec', 1000)
-        while True:
-            try:
-                sentinel = done_queue.get(timeout=_timeout)
-            except Exception:
-                # Timed out or queue broken — exit gracefully
-                self.log.info(
-                    f"done_queue timeout ({_timeout}s) on {worker_label}, "
-                    f"exiting without sentinel"
-                )
-                break
-            if sentinel is None:
-                self.log.debug(f"Done signal received on {worker_label}")
-                break
+        self._await_done_(done_queue, worker_label, failed=exception is not None)
 
     def _after_item_(self, item):
         """Hook called after each item is processed (e.g. to del block and gc)."""
@@ -1803,23 +1787,35 @@ class _CallableExecutorBase_(_CarriesBuildJournal_):
             self.log.debug(f"Done executing {n_executed} callables (work-stealing) on {worker_label}")
         else:
             self.log.debug(f"Abandoning work-stealing on {worker_label} due to exception")
-        self.log.debug(f"Waiting on done_queue on {worker_label}")
-        _timeout = getattr(self, 'worker_done_timeout_sec', 1000)
-        while True:
-            try:
-                sentinel = done_queue.get(timeout=_timeout)
-            except Exception:
-                self.log.info(
-                    f"done_queue timeout ({_timeout}s) on {worker_label}, "
-                    f"exiting without sentinel"
-                )
-                break
-            if sentinel is None:
-                self.log.debug(f"Done signal received on {worker_label}")
-                break
+        self._await_done_(done_queue, worker_label, failed=exception is not None)
 
     def _worker_label_(self, worker_idx) -> str:
         return f"worker {worker_idx}"
+
+    def _await_done_(self, done_queue, worker_label, *, failed: bool) -> None:
+        """Wait, up to `worker_done_timeout_sec`, for the main loop's stop signal on *done_queue*, then return.
+
+        A worker waits here only once its callables are done and their results
+        -- or its error -- are on the result queue, so leaving without the signal
+        loses nothing: the wait is there so a worker whose main process died or
+        hung does not wait forever. A run whose other workers are still busy
+        reaches the timeout as a matter of course -- a compaction's idle threads
+        waited on two pipeline classes for half an hour -- so it is said at
+        VERBOSE, as what it is, not as a fault.
+        """
+        self.log.debug(f"Waiting on done_queue on {worker_label}")
+        timeout = getattr(self, 'worker_done_timeout_sec', 1000)
+        while True:
+            try:
+                sentinel = done_queue.get(timeout=timeout)
+            except Exception:   # timed out, or the queue is gone with the main process
+                done = 'stopped by an error, reported' if failed else 'its callables done and delivered'
+                self.log.verbose(f"{worker_label}: {done}; no stop signal after {timeout}s -- others still running, "
+                                 f"or the main process gone -- exiting")
+                return
+            if sentinel is None:
+                self.log.debug(f"Done signal received on {worker_label}")
+                return
 
     # -- Reused workers (reuse_workers=True) ------------------------------------
 
@@ -2706,20 +2702,7 @@ class _TorchCallableExecutorMixin_:
             self.log.debug(f"Done executing {len(items)} callables on {worker_label}")
         else:
             self.log.debug(f"Abandoning callables on {worker_label} due to exception")
-        self.log.debug(f"Waiting on done_queue on {worker_label}")
-        _timeout = getattr(self, 'worker_done_timeout_sec', 1000)
-        while True:
-            try:
-                sentinel = done_queue.get(timeout=_timeout)
-            except Exception:
-                self.log.info(
-                    f"done_queue timeout ({_timeout}s) on {worker_label}, "
-                    f"exiting without sentinel"
-                )
-                break
-            if sentinel is None:
-                self.log.debug(f"Done signal received on {worker_label}")
-                break
+        self._await_done_(done_queue, worker_label, failed=exception is not None)
 
     def _run_items_stealing_(self,
                              work_queue,
@@ -2789,20 +2772,7 @@ class _TorchCallableExecutorMixin_:
             self.log.debug(f"Done executing {n_executed} callables (work-stealing) on {worker_label}")
         else:
             self.log.debug(f"Abandoning work-stealing on {worker_label} due to exception")
-        self.log.debug(f"Waiting on done_queue on {worker_label}")
-        _timeout = getattr(self, 'worker_done_timeout_sec', 1000)
-        while True:
-            try:
-                sentinel = done_queue.get(timeout=_timeout)
-            except Exception:
-                self.log.info(
-                    f"done_queue timeout ({_timeout}s) on {worker_label}, "
-                    f"exiting without sentinel"
-                )
-                break
-            if sentinel is None:
-                self.log.debug(f"Done signal received on {worker_label}")
-                break
+        self._await_done_(done_queue, worker_label, failed=exception is not None)
 
 
 class TorchMultithreadingCallableExecutor(_TorchCallableExecutorMixin_,

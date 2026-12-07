@@ -47,6 +47,7 @@ from typing import Optional, Sequence
 
 import fsspec
 import fsspec.asyn
+import fsspec.implementations.local
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
@@ -508,7 +509,7 @@ def write_exec_journal(s: str,
                        success: bool | None = None,
                        exception: str | None = None,
                        traceback: str | None = None) -> dict:
-    """Record an exec expression string in the <datalake>/.journal/exec/ journal.
+    """Record an exec expression string in the <datalake>/.exec/.journal/ journal.
 
     `exec` holds *s* VERBATIM -- the string as it was typed, comment and all,
     so that a journal row can be re-run as it stands. `comment` holds the
@@ -535,8 +536,7 @@ def write_exec_journal(s: str,
     and `traceback` where, as Python prints it. Both are None for a command
     that succeeded. Returns the row as written.
     """
-    dbx_url = datalake or default_datalake() or './dbx'
-    exec_dir = os.path.join(dbx_url, '.journal', 'exec')
+    exec_dir = ExecJournal.dirpath(datalake)
     # DBX_STORAGE_OPTIONS by default, as the build journal's: an ssh datalake may be reachable only through them.
     if storage_options is None:
         storage_options = default_storage_options()
@@ -1301,7 +1301,7 @@ def read_exec_journal(datalake: str | None = None,
                       n_workers: int = 8,
                       index: str | None = None,
                       **filter_kwargs):
-    """Read recorded dbx.exec() entries from the <datalake>/.journal/exec/ journal.
+    """Read recorded dbx.exec() entries from the <datalake>/.exec/.journal/ journal.
 
     Returns an `ExecJournalFrame`, or the one `ExecJournalEntry` at *loc* or *iloc*.
     """
@@ -1311,7 +1311,7 @@ def read_exec_journal(datalake: str | None = None,
         n_workers = 8
 
     dbx_url = datalake or default_datalake() or './dbx'
-    exec_dir = os.path.join(dbx_url, '.journal', 'exec')
+    exec_dir = ExecJournal.dirpath(dbx_url)
     # DBX_STORAGE_OPTIONS by default, as the build journal's: an ssh datalake may be reachable only through them.
     if storage_options is None:
         storage_options = default_storage_options()
@@ -1371,19 +1371,23 @@ def read_exec_journal(datalake: str | None = None,
 
 
 class ExecJournal:
-    """The exec journal: one entry per `dbx.exec` command, under `{datalake}/.journal/exec/`.
+    """The exec journal: one entry per `dbx.exec` command, under `{datalake}/.exec/.journal/`.
 
     Written by `write_exec_journal`, read by `read_exec_journal` -- every `*.parquet`
     file there, each row an entry -- and compacted by `UNSAFE_compact`.
     """
+
+    # The directory under the datalake the journal is kept in, as `PipeJournal.ANCHOR` is the pipelines': a
+    # dot-directory, so `dbx.anchors` does not take it for an anchor. Its entries are in its `.journal/`.
+    ANCHOR = '.exec'
 
     # Where the compacted journal is, under the exec journal's directory.
     COMPACTED = 'exec-compacted.parquet'
 
     @classmethod
     def dirpath(cls, datalake=None) -> str:
-        """`{datalake}/.journal/exec`: *datalake* defaults to `DBX_DATALAKE`."""
-        return os.path.join(datalake or default_datalake() or './dbx', '.journal', 'exec')
+        """`{datalake}/.exec/.journal`: *datalake* defaults to `DBX_DATALAKE`."""
+        return os.path.join(datalake or default_datalake() or './dbx', cls.ANCHOR, '.journal')
 
     @classmethod
     def UNSAFE_compact(cls,
@@ -1402,7 +1406,9 @@ class ExecJournal:
         as they are, to `COMPACTED`, and the files read are removed. As in
         `BuildJournal.UNSAFE_compact`, the file is written aside and checked
         against the rows in memory first; *dry_run* writes and checks it,
-        then removes it. Returns what was done, `verified` among it.
+        then removes it. An unreadable file -- empty, say -- is left as it
+        is. Returns what was done: the `files` found, the `entries` read, the
+        files `removed` and those left `unreadable`, and `verified`.
         """
         log = log or Datalog()
         if storage_options is None:
@@ -1411,13 +1417,13 @@ class ExecJournal:
         fs, _ = fsspec.url_to_fs(exec_dir, **storage_options)
         compacted = os.path.join(fs._strip_protocol(exec_dir), cls.COMPACTED)
         files = sorted(fs.glob(os.path.join(exec_dir, '*.parquet'))) if fs.exists(exec_dir) else []
-        result = {'files': len(files), 'entries': 0, 'removed': 0, 'kept': 0, 'compacted': compacted}
+        result = {'files': len(files), 'entries': 0, 'removed': 0, 'unreadable': 0, 'compacted': compacted}
         if not files or files == [compacted]:
             return result
         if not dry_run and not UNSAFE_allowed(f"ExecJournal.UNSAFE_compact of {len(files)} file(s) in {exec_dir}",
                                               OVERRIDE=OVERRIDE):
             return None
-        executor = callable_executor(parallelization, n_workers=n_workers or 8,
+        executor = callable_executor(parallelization, n_workers=n_workers or 8, work_stealing=True,
                                      tag=f"READING {len(files)} exec journal files")
         frames = executor.exec_callables([_ReadParquetCallable(fs, file) for file in files])
         # An unreadable file -- empty, say -- is left as it is, as read_exec_journal skips it.
@@ -1426,12 +1432,12 @@ class ExecJournal:
             log.warning(f"ExecJournal.UNSAFE_compact: leaving unreadable {file}: {err}")
         table = pd.concat([df for _, df in read], ignore_index=True)
         removed = [f for f, _ in read if f != compacted]
-        result.update(entries=len(table), removed=len(removed), kept=len(files) - len(read))
+        result.update(entries=len(table), removed=len(removed), unreadable=len(files) - len(read))
         BuildJournal._write_compacted_(fs, table, compacted, dry_run=dry_run)
         result['verified'] = True
         if dry_run:
             return result
-        fs.rm(removed)
+        BuildJournal._remove_files_(fs, removed, desc=f"REMOVING {len(removed)} file(s) [{exec_dir}]")
         log.info(f"ExecJournal.UNSAFE_compact: {len(table)} entries from {len(files)} file(s) into {compacted}")
         return result
 
@@ -3103,6 +3109,9 @@ class BuildJournalFrame(pd.DataFrame):
 # pool builds would otherwise write under another session -- silently.
 _PROCESS_BUILDJOURNALS = []
 
+# The session env files this process has written or found (`BuildJournal._env_`): each is looked for once.
+_SESSION_ENVS_ = {}
+
 
 # How a command session reaches a process dbx did not start -- a subprocess, a Slurm job, a cluster's
 # Job: `dbx.exec` exports it for as long as the command runs, and a process that finds it set at import
@@ -3156,7 +3165,7 @@ class BuildJournal:
     block's identity.
 
     Every session also indexes what is written under it, in storage: one
-    marker per entry, under `{datalake}/.journal/sessions/{session}/`. A
+    marker per entry, under `{datalake}/.sessions/{session}/`. A
     COMMAND session's -- the one a `dbx.exec` runs under, see
     `command_session` -- is under the datalake its exec journal is in; any
     other's -- a process's default, outside `dbx.exec` -- under the datalake
@@ -3165,6 +3174,19 @@ class BuildJournal:
     never returned -- killed, or started by something other than a dbx
     executor -- and `session_entries` reads it back.
     """
+
+    # The directory under a datalake the sessions are kept in, as `.pipelines` and `.exec` keep theirs: a
+    # dot-directory, so `dbx.anchors` does not take it for an anchor.
+    SESSIONS = '.sessions'
+
+    # An anchor of more entry files than this is compacted one at a time, whatever `n_workers`
+    # (`_one_large_at_a_time_`): its table, and the copies compaction makes, can be gigabytes, and eight
+    # of them at once filled a 32 GiB container. Smaller ones go on alongside it.
+    _LARGE_FILES_ = 5000
+    _LARGE_LOCK_ = threading.Lock()
+
+    # The rows `_write_compacted_` checks at a time, against what it read back.
+    _CHECKED_ROWS_ = 10_000
 
     # What `diff` compares, and what it shows for a hash that lacks a row's key: `BuildJournalFrame`'s.
     DIFF_MODES = BuildJournalFrame.DIFF_MODES
@@ -3770,7 +3792,8 @@ class BuildJournal:
                                          'redirection': redirection_value,
                                          **{k: record[k] for k in ('spec', 'ops', 'quote', 'cite', 'signature',
                                                               'type', 'repr')},
-                                         'env': _yaml_text_(recorded_env()),
+                                         'env': dj._env_(getattr(block, 'datalake', None),
+                                                         getattr(block, 'storage_options', None)),
                                          'note': note_val,
                                          'gitrepo': databits.DBX_GIT_REPO,
                                          'wrkrepo': databits.DBX_USE_WORK_REPO,
@@ -3910,7 +3933,7 @@ class BuildJournal:
                     'event': event,
                     'redirection': redirection if (redirection is None or isinstance(redirection, str))
                     else str(redirection),
-                    'env': _yaml_text_(recorded_env()),
+                    'env': dj._env_(BuildJournalEntry.column(entry, 'datalake'), storage_options),
                     'gitrepo': databits.DBX_GIT_REPO,
                     'wrkrepo': databits.DBX_USE_WORK_REPO,
                     'python': sys.executable,
@@ -4279,7 +4302,14 @@ class BuildJournal:
             # object in memory, reads back as strings with NaN for None.
             def values(df):
                 return df.astype(object).where(df.notna(), None)
-            pd.testing.assert_frame_equal(values(back), values(table), check_dtype=False)
+            # A slice of rows at a time: the object copies `values` makes of a whole table were two
+            # more tables in memory, beside the table and what was read back.
+            if len(back) != len(table):
+                raise AssertionError(f"{aside}: {len(back)} rows read back, {len(table)} written")
+            for i in range(0, max(len(table), 1), BuildJournal._CHECKED_ROWS_):
+                pd.testing.assert_frame_equal(values(back.iloc[i:i + BuildJournal._CHECKED_ROWS_]),
+                                              values(table.iloc[i:i + BuildJournal._CHECKED_ROWS_]), check_dtype=False)
+            del back
         except BaseException:
             fs.rm(aside) if fs.exists(aside) else None
             raise
@@ -4365,14 +4395,16 @@ class BuildJournal:
         as they are, to `COMPACTED`; the entry files read are removed, with the
         directories under the anchor they leave empty -- an
         entry recording a redirection too, since a block finds its own by
-        hash (`read_hash`), compacted or not. Side files are not touched. *anchors* -- anchor names, Datablock classes or datablocks, one or several, as `buildjournal` takes them -- default to `dbx.anchors`, and the anchors are
+        hash (`read_hash`), compacted or not. An unreadable entry file -- empty,
+        say -- is left as it is. Side files are not touched. *anchors* -- anchor names, Datablock classes or datablocks, one or several, as `buildjournal` takes them -- default to `dbx.anchors`, and the anchors are
         compacted on a *parallelization* executor of *n_workers*.
 
         The compacted file is written aside, read back and checked against the
         rows in memory before it replaces the old one and the entry files are
         removed; a mismatch raises, the journal as it was. *dry_run* writes and
         checks it, then removes it, and touches nothing else. Returns one row
-        per anchor, `verified` among its columns.
+        per anchor: its `files`, the `entries` read, the files `removed` and
+        those left `unreadable`, and `verified`.
         """
         datalake = datalake or default_datalake()
         if datalake is None:
@@ -4385,12 +4417,12 @@ class BuildJournal:
         one = isinstance(anchors, (str, type)) or hasattr(anchors, 'anchor')
         anchors = [_anchor_of_(a) for a in ([anchors] if one else anchors)]
         if not anchors:
-            return pd.DataFrame(columns=['anchor', 'files', 'entries', 'kept', 'removed', 'compacted', 'dirs'])
+            return pd.DataFrame(columns=['anchor', 'files', 'entries', 'unreadable', 'removed', 'compacted', 'dirs'])
         if not dry_run and not UNSAFE_allowed(
                 f"{cls.__name__}.UNSAFE_compact of {len(anchors)} anchor(s) under {datalake}", OVERRIDE=OVERRIDE):
             return None
         n_workers = n_workers or 8
-        executor = callable_executor(parallelization, n_workers=n_workers,
+        executor = callable_executor(parallelization, n_workers=n_workers, work_stealing=True,
                                      tag=f"COMPACTING {len(anchors)} journal(s) [{cls.__name__}]")
         rows = executor.exec_callables([_CompactAnchorCallable(cls, anchor, datalake, storage_options, dry_run, **kwargs)
                                         for anchor in anchors])
@@ -4408,40 +4440,78 @@ class BuildJournal:
         fs, root = fsspec.url_to_fs(datalake, **storage_options)
         anchordirpath = os.path.join(root, anchor)
         compacted = os.path.join(anchordirpath, cls.COMPACTED.format(anchor=anchor))
+        # Its path in every bar and line: the one to look into when it holds things up.
+        where = fs_full_path(fs, anchordirpath)
+        log.info(f"{cls.__name__}.UNSAFE_compact: compacting {where}")
         files = cls._journal_files_(fs, anchordirpath, n_workers=8, log=log)
-        frames = cls._read_files_(fs, files, n_workers=8, log=log, desc=f"Reading {anchor} journal files")
-        kept, absorbed = [], []
-        for file, df in zip(files, frames):
-            if df is None:
-                kept.append(file)          # unreadable: left as it is
-            else:
-                absorbed.append((file, df.drop(columns=['entry_path'], errors='ignore')))
-        row = {'anchor': anchor, 'files': len(files), 'entries': sum(len(df) for _, df in absorbed),
-               'kept': len(kept), 'removed': 0, 'compacted': compacted}
-        if not absorbed or (len(absorbed) == 1 and fs_full_path(fs, absorbed[0][0]) == fs_full_path(fs, compacted)):
-            return row
-        table = pd.concat([df for _, df in absorbed], ignore_index=True)
-        removed = [f for f, _ in absorbed if fs_full_path(fs, f) != fs_full_path(fs, compacted)]
-        row['removed'] = len(removed)
-        cls._write_compacted_(fs, table, compacted, dry_run=dry_run)
+        with cls._one_large_at_a_time_(len(files)):
+            read, unreadable, table = cls._read_table_(fs, files, where=where, log=log)
+            row = {'anchor': anchor, 'files': len(files), 'entries': len(table),
+                   'unreadable': len(unreadable), 'removed': 0, 'compacted': compacted}
+            if not read or (len(read) == 1 and fs_full_path(fs, read[0]) == fs_full_path(fs, compacted)):
+                return row
+            removed = [f for f in read if fs_full_path(fs, f) != fs_full_path(fs, compacted)]
+            row['removed'] = len(removed)
+            cls._write_compacted_(fs, table, compacted, dry_run=dry_run)
+            del table
         row['verified'] = True
         if dry_run:
             return row
-        fs.rm(removed)
-        row['dirs'] = cls._remove_emptied_dirs_(fs, removed, anchordirpath)
-        log.info(f"{cls.__name__}.UNSAFE_compact: {anchor}: {row['entries']} entries from {len(absorbed)} file(s) "
-                 f"into {compacted}; {len(kept)} kept, {row['dirs']} emptied dir(s) removed")
+        cls._remove_files_(fs, removed, desc=f"REMOVING {len(removed)} file(s) [{where}]")
+        row['dirs'] = cls._remove_emptied_dirs_(fs, removed, anchordirpath, desc=where)
+        log.info(f"{cls.__name__}.UNSAFE_compact: {anchor}: {row['entries']} entries from {len(read)} file(s) "
+                 f"into {compacted}; {len(unreadable)} unreadable left, {row['dirs']} emptied dir(s) removed")
         return row
 
+    @classmethod
+    def _read_table_(cls, fs, files, *, where, log) -> tuple:
+        """*files* read into one table for compaction: `(read, unreadable, table)`, the files read, those that would not be -- left as they are -- and their rows.
+
+        Each file's frame is let go once concatenated, and `entry_path`,
+        which `_read_files_` adds, is dropped in place: no second table.
+        """
+        frames = cls._read_files_(fs, files, n_workers=8, log=log, progress=True,
+                                  desc=f"READING {len(files)} file(s) [{where}]")
+        read = [f for f, df in zip(files, frames) if df is not None]
+        unreadable = [f for f, df in zip(files, frames) if df is None]
+        frames = [df for df in frames if df is not None]
+        table = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        del frames
+        table.drop(columns=['entry_path'], errors='ignore', inplace=True)
+        return read, unreadable, table
+
+    @classmethod
+    def _one_large_at_a_time_(cls, n_files):
+        """A lock held while an anchor of more than `_LARGE_FILES_` entry files compacts, so only one such is in memory; none for a smaller one."""
+        return cls._LARGE_LOCK_ if n_files > cls._LARGE_FILES_ else contextlib.nullcontext()
+
     @staticmethod
-    def _remove_emptied_dirs_(fs, files, root) -> int:
+    def _remove_files_(fs, files, *, desc) -> None:
+        """Remove *files*, a hundred at a time, with a bar counting them: thousands take minutes on NFS."""
+        with tqdm.tqdm(total=len(files), desc=desc, disable=not files) as bar:
+            for i in range(0, len(files), 100):
+                fs.rm(files[i:i + 100])
+                bar.update(len(files[i:i + 100]))
+
+    @staticmethod
+    def _remove_emptied_dirs_(fs, files, root, *, desc=None, n_workers=16) -> int:
         """Remove the directories, strictly under *root*, that removing *files* left empty; return how many.
 
         Each removed file's directory, and its parents up to -- not including
         -- *root*, are removed deepest first while they are empty: a directory
         holding anything else -- a block's data, another entry -- stays, and so
         do its parents. One that is no longer there, or will not go -- a
-        writer's file landed in it, say -- is left as it is.
+        writer's file landed in it, say -- is left as it is. A bar, *desc*
+        the path of what is compacted, counts the directories as each is looked at.
+
+        A level at a time, deepest first, each on *n_workers* threads: one
+        pipeline's 129k emptied directories took 15 minutes one by one over NFS,
+        two round trips each. On a local filesystem -- NFS among them -- a
+        directory is removed outright: `rmdir` refuses one that is not empty,
+        so a file a writer lands meanwhile keeps it, and nothing need be listed
+        first. Elsewhere it is listed, and removed only when empty. Never a
+        subtree at once: that would take an entry written during compaction
+        with it.
         """
         root = os.path.normpath(fs._strip_protocol(root))
         dirs = set()
@@ -4450,15 +4520,30 @@ class BuildJournal:
             while d.startswith(root + os.sep):
                 dirs.add(d)
                 d = os.path.dirname(d)
-        count = 0
-        for d in sorted(dirs, key=lambda d: d.count(os.sep), reverse=True):
+        local = isinstance(fs, fsspec.implementations.local.LocalFileSystem)
+
+        def remove(d):
             try:
-                fs.invalidate_cache(d)
-                if not fs.ls(d, detail=False):
-                    fs.rmdir(d)
-                    count += 1
-            except OSError:   # FileNotFoundError among them
-                pass
+                if not local:
+                    fs.invalidate_cache(d)
+                    if fs.ls(d, detail=False):
+                        return 0
+                fs.rmdir(d)
+                return 1
+            except OSError:   # not empty, or gone: FileNotFoundError among them
+                return 0
+
+        levels = {}
+        for d in dirs:
+            levels.setdefault(d.count(os.sep), []).append(d)
+        count = 0
+        bar_desc = f"REMOVING {len(dirs)} dir(s) if emptied" + (f" [{desc}]" if desc else "")
+        with (tqdm.tqdm(total=len(dirs), desc=bar_desc, disable=not dirs) as bar,
+              ThreadPoolExecutor(max_workers=_threads_(fs, n_workers)) as ex):
+            for depth in sorted(levels, reverse=True):
+                for removed in ex.map(remove, levels[depth]):
+                    count += removed
+                    bar.update(1)
         return count
 
     _ENTRY_FILE_ = re.compile(r'^(?:\.dbx|(?:.*/)?\.journal)/[^/]+/journal/.*\.parquet$')
@@ -4646,9 +4731,45 @@ class BuildJournal:
         except Exception as exc:
             block.log.warning(f"Journal session index: could not write {marker}: {exc}")
 
-    @staticmethod
-    def _index_dirpath_(datalake, session):
-        return os.path.join(datalake, '.journal', 'sessions', session)
+    def _env_(self, datalake, storage_options) -> str:
+        """An entry's `env`: the path of this session's file of `recorded_env()`, written once; the yaml itself where there is none.
+
+        The environment is the same for every entry a process writes, and
+        about 17 KB of yaml: recorded in each entry, it was most of every
+        journal's bytes -- 1.05 of the 1.23 GB a pipeline's compacted journal
+        held in memory. So it is written once, beside the session's index (see
+        `_index_`, which picks the datalake the same way), as
+        `env/env-{sha}.yaml`, named by its content's sha256: a variable set
+        later in the process gets a file of its own, and the entry names the
+        one it was written under. `read('env')` reads it as it reads any side
+        file. Without a datalake, or where the file will not write, the entry
+        records the yaml, as all did before.
+        """
+        text = _yaml_text_(recorded_env())
+        if self._datalake is not None:
+            datalake, storage_options = self._datalake, default_storage_options()
+        if not datalake:
+            return text
+        name = hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
+        try:
+            fs, _ = fsspec.url_to_fs(datalake, **(storage_options or {}))
+            path = fs_full_path(fs, fs._strip_protocol(
+                os.path.join(self._index_dirpath_(datalake, self._session), 'env', f"env-{name}.yaml")))
+            if path not in _SESSION_ENVS_:
+                if not fs.exists(path):
+                    fs.makedirs(os.path.dirname(fs._strip_protocol(path)), exist_ok=True)
+                    with fs.open(path, 'w') as f:
+                        f.write(text)
+                _SESSION_ENVS_[path] = None
+            return path
+        except Exception as exc:
+            Datalog(name='BuildJournal').warning(f"Journal session env: could not write it under {datalake}, recording it in the entry: {exc}")
+            return text
+
+    @classmethod
+    def _index_dirpath_(cls, datalake, session):
+        """`{datalake}/.sessions/{session}`: the session's index, its output captures and its env files."""
+        return os.path.join(datalake, cls.SESSIONS, session)
 
     @staticmethod
     def _stack_() -> 'list':
@@ -4959,7 +5080,8 @@ class PipeJournal(BuildJournal):
         executor of *n_workers*, and *dry_run* writes and checks the compacted
         file, removes nothing, and says what would go. Returns one row per
         pipeline class: its `entries` and those `dropped`, its files
-        `before`, `removed` and `after`, what was done with it, and a `note`
+        `before`, `removed` and `after` -- an unreadable one, empty say, left
+        as it is and counted in `unreadable` -- what was done with it, and a `note`
         -- with *unjournaled*, that a class not importable here had its
         `JOURNAL` unchecked.
         """
@@ -5007,58 +5129,66 @@ class PipeJournal(BuildJournal):
                      for p in (side_file(v) for v in rows[c]) if p}
             return named | {os.path.splitext(p)[0] for p in named}
 
+        # Its path in every bar and line: the one to look into when it holds things up.
+        where = fs_full_path(fs, anchor_dir)
+        log.info(f"PipeJournal.UNSAFE_compact(): compacting {where}")
         files = fs.find(anchor_dir) if fs.exists(anchor_dir) else []
         on = journaled(anchor)
         # An unjournaled class's creations all go; its runs' entries stay, as every class's do.
         creations = not (unjournaled and on is False and anchor not in spare and anchor.rpartition('.')[2] not in spare)
         entry_files = cls._journal_files_(fs, anchor_dir, n_workers=8, log=log) if files else []
-        frames = cls._read_files_(fs, entry_files, n_workers=8, log=log, desc=f"Reading {anchor} journal files")
-        # An unreadable file -- empty, say -- is left as it is, as `read` skips it.
-        absorbed = [(file, df.drop(columns=['entry_path'], errors='ignore'))
-                    for file, df in zip(entry_files, frames) if df is not None]
-        table = (pd.concat([df for _, df in absorbed], ignore_index=True) if absorbed else pd.DataFrame())
-        # The newest create of each entrypath of each pipeline, by its own datetime, and every entry of another event.
-        event = table['event'].fillna('create') if 'event' in table.columns else pd.Series('create', index=table.index)
-        keep = event != 'create'
-        if creations and not table.empty:
-            created = table[~keep]
-            if 'datetime' in created.columns:
-                created = created.assign(_dt_=created['datetime'].astype(str)).sort_values('_dt_', ascending=False)
-            keys = [c for c in ('hash', 'entrypath') if c in created.columns]
-            newest = created.drop_duplicates(keys) if keys else created.iloc[:1]
-            keep |= table.index.isin(newest.index)
-        kept = table[keep].reset_index(drop=True)
-        dropped = table[~keep]
-        # A side file goes with the entries naming it, unless a kept entry names it too.
-        gone, staying = sides(dropped), sides(kept)
-        side_files = [f for f in files if (names := {norm(f), os.path.splitext(norm(f))[0]}) & gone
-                      and not names & staying]
-        merged = [f for f, _ in absorbed if norm(f) != norm(compacted)]
-        if dropped.empty and len(absorbed) <= 1:
-            # One file -- its compacted one, or a single entry -- or none: as compact as it gets.
-            removed, action = [], 'unchanged'
-        else:
-            # Without a kept row the compacted file holds nothing, and goes with the rest.
-            removed = merged + side_files + ([f for f, _ in absorbed if norm(f) == norm(compacted)] if kept.empty else [])
-            action = ('removed: not journaled' if not creations and not dropped.empty
-                      else 'compacted')
-            if not kept.empty:
-                cls._write_compacted_(fs, kept, compacted, dry_run=dry_run)
+        with cls._one_large_at_a_time_(len(entry_files)):
+            # An unreadable file -- empty, say -- is left as it is, as `read` skips it.
+            read, unreadable, table = cls._read_table_(fs, entry_files, where=where, log=log)
+            n_entries = len(table)
+            # The newest create of each entrypath of each pipeline, by its own datetime, and every entry of
+            # another event: found on the few columns that say it, not on copies of the whole table.
+            event = (table['event'].fillna('create') if 'event' in table.columns
+                     else pd.Series('create', index=table.index))
+            keep = (event != 'create').to_numpy(copy=True)
+            if creations and n_entries:
+                keys = [c for c in ('hash', 'entrypath') if c in table.columns]
+                created = table.loc[~keep, keys + [c for c in ('datetime',) if c in table.columns]]
+                if 'datetime' in created.columns:
+                    created = created.assign(_dt_=created['datetime'].astype(str)).sort_values('_dt_', ascending=False)
+                newest = created.drop_duplicates(keys) if keys else created.iloc[:1]
+                keep |= table.index.isin(newest.index)
+                del created, newest
+            n_dropped = int((~keep).sum())
+            # A side file goes with the entries naming it, unless a kept entry names it too.
+            side_columns = [c for c in cls._SIDE_COLUMNS_ if c in table.columns]
+            gone, staying = sides(table.loc[~keep, side_columns]), sides(table.loc[keep, side_columns])
+            kept = table[keep].reset_index(drop=True)
+            del table
+            side_files = [f for f in files if (names := {norm(f), os.path.splitext(norm(f))[0]}) & gone
+                          and not names & staying]
+            merged = [f for f in read if norm(f) != norm(compacted)]
+            if not n_dropped and len(read) <= 1:
+                # One file -- its compacted one, or a single entry -- or none: as compact as it gets.
+                removed, action = [], 'unchanged'
+            else:
+                # Without a kept row the compacted file holds nothing, and goes with the rest.
+                removed = merged + side_files + ([f for f in read if norm(f) == norm(compacted)] if kept.empty else [])
+                action = 'removed: not journaled' if not creations and n_dropped else 'compacted'
+                if not kept.empty:
+                    cls._write_compacted_(fs, kept, compacted, dry_run=dry_run)
+            n_kept = len(kept)
+            del kept
         # The files, then the directories they leave empty -- but the pipeline's own, kept even with no entries.
         dirs = 0
         if removed and not dry_run:
-            fs.rm(removed)
-            dirs = cls._remove_emptied_dirs_(fs, removed, anchor_dir)
-        written = not kept.empty and bool(removed) and norm(compacted) not in {norm(f) for f in files}
+            cls._remove_files_(fs, removed, desc=f"REMOVING {len(removed)} file(s) [{where}]")
+            dirs = cls._remove_emptied_dirs_(fs, removed, anchor_dir, desc=where)
+        written = n_kept > 0 and bool(removed) and norm(compacted) not in {norm(f) for f in files}
         after = len(files) - len(removed) + written
         # Only *unjournaled* asks for `JOURNAL`; a class not importable here can't say it, and so keeps its creations.
         note = 'not importable here; JOURNAL unchecked' if unjournaled and on is None else ''
-        log.info(f"PipeJournal.UNSAFE_compact(): {anchor}: {action}, {len(dropped)} of {len(table)} entries dropped, "
-                 f"{len(removed)} of {len(files)} files, {dirs} emptied dir(s) removed{' (dry run)' if dry_run else ''}"
-                 f"{f' ({note})' if note else ''}")
-        return {'pipeline': anchor, 'journal': on, 'entries': len(table), 'dropped': len(dropped),
-                'before': len(files), 'removed': len(removed), 'after': after, 'dirs': dirs, 'action': action,
-                'note': note}
+        log.info(f"PipeJournal.UNSAFE_compact(): {anchor}: {action}, {n_dropped} of {n_entries} entries dropped, "
+                 f"{len(removed)} of {len(files)} files, {dirs} emptied dir(s) removed, {len(unreadable)} unreadable left"
+                 f"{' (dry run)' if dry_run else ''}{f' ({note})' if note else ''}")
+        return {'pipeline': anchor, 'journal': on, 'entries': n_entries, 'dropped': n_dropped,
+                'before': len(files), 'removed': len(removed), 'after': after, 'unreadable': len(unreadable), 'dirs': dirs,
+                'action': action, 'note': note}
 
     # 4. Helpers -----------------------------------------------------------
 
@@ -5449,7 +5579,7 @@ class OutputCapture:
     its capture is the only record.
 
     Every capture of a command is written under its session,
-    `{datalake}/.journal/sessions/{session}/output/`, named by its role, host
+    `{datalake}/.sessions/{session}/output/`, named by its role, host
     and pid: `master-{host}-{pid}-{dt}.log`, `worker-{host}-{pid}-{dt}.log`.
     `paths` is this one's path followed by every capture collected into
     it, in the order collected: what the exec journal records as

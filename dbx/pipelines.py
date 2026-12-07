@@ -57,7 +57,10 @@ class Pipeline(Datablock):
     pipeline whose `JOURNAL` is True records that creation in the
     `PipeJournal`, with the entrypoint's anchorkeypath as `entrypath` --
     which is how the pipelines that led to a block are found again
-    (`PipeJournal.collect`).
+    (`PipeJournal.collect`). The operational `journal=False` keeps an
+    instance's creation out of the journal whatever its class says: for a
+    script that only computes entrypoints or hashes, of many presets, and
+    looks for none of them again.
     """
 
     TOPICS = {'entrypoint': SYNTHETIC}
@@ -99,7 +102,7 @@ class Pipeline(Datablock):
             raise TypeError(f"{self.__class__.__name__}.__create__() returned a "
                             f"{type(entrypoint).__name__}, not the Datablock at the root of its tree")
         entrypoint._pipeline_ = self.id
-        if self.JOURNAL:
+        if self.JOURNAL and getattr(self, 'journal', True):
             PipeJournal.write(self, 'create', entrypath=entrypoint.anchorkeypath, id=self.id)
         return entrypoint
 
@@ -141,10 +144,11 @@ class Pipeline(Datablock):
 
         What `__create__` hands on to the blocks that run with them -- `n_workers`, `n_gpus`,
         ... -- as `Block(spec=..., **self.operational)`: a keyword a block does not declare stays
-        out of its hash too. The datalake is not among them: every block resolves its own.
+        out of its hash too. The datalake is not among them: every block resolves its own; nor is
+        `journal`, the pipeline's own say over its `create` entry.
         """
         explicit = set(self.__explicit_params__())
-        return {k: getattr(self, k) for k in self.parameters if k not in explicit and k != 'log'}
+        return {k: getattr(self, k) for k in self.parameters if k not in explicit and k not in ('log', 'journal')}
 
     def runner(self, cluster=None, *, mode: str | None = None, force: bool = False, **options) -> 'Runner':
         """This pipeline's runs on *cluster*: a `dbx.clusters.Runner` of the cluster's kind, which launches, lists, watches and cancels them.
@@ -259,7 +263,8 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     record in the `PipeJournal`. Within a function, another entrypoint's block is held as `g(...).entry`:
     a block held directly hashes as its quote does. A `**kwargs` of the function's is operational:
     passed through, never a VAR, and refusing a `var_*`. `datalake=` is every pipeline's -- where
-    it is journaled -- and passed to the function only when the function takes one.
+    it is journaled -- and passed to the function only when the function takes one; so is `journal=`,
+    the pipeline's own (`journal=False`: its creation is not journaled), which the function never gets.
 
     `@pipeline` or `@pipeline(tag=...)`: each pipeline is tagged *tag*, by default the function's
     fully qualified name, `module.qualname` -- several projects may write to one journal -- to filter
@@ -323,8 +328,9 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
         return cache[key]
 
     def arrange(*args, **kwargs):
-        # The pipeline's datalake, where it is journaled, given to fn only when fn takes one.
+        # The pipeline's datalake, where it is journaled, given to fn only when fn takes one; and journal=, never.
         datalake = None if 'datalake' in sig.parameters else kwargs.pop('datalake', None)
+        journal_op = {} if 'journal' in sig.parameters or 'journal' not in kwargs else {'journal': kwargs.pop('journal')}
         bound = sig.bind(*args, **kwargs)
         if leading and leading[0] == 'name' and bound.arguments.get('name', ...) is None:
             return fn(*args, **kwargs)
@@ -344,7 +350,7 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
                 ops[k] = v
         datalake = ops.pop('datalake', datalake)
         name = spec.get('name') if leading and leading[0] == 'name' else None
-        return cls(spec=spec, datalake=datalake, tag=f"{tag}:{name}" if isinstance(name, str) else tag, **ops)
+        return cls(spec=spec, datalake=datalake, tag=f"{tag}:{name}" if isinstance(name, str) else tag, **ops, **journal_op)
 
     entry.Pipeline = cls
     entry.function = fn

@@ -146,7 +146,7 @@ class TestExecJournalOverSsh:
         lake = host + '/mnt/lake'
         monkeypatch.setenv('DBX_DATALAKE', lake)
         b = dbx.exec("b = Built(datalake=lake, spec={'x': 1}); b.build(); b", Built=Built, lake=lake)
-        exec_dir = os.path.join(lake, '.journal', 'exec')
+        exec_dir = os.path.join(lake, '.exec', '.journal')
         [f] = os.listdir(exec_dir)
         row = pd.read_parquet(os.path.join(exec_dir, f))
         # As the host wrote it: its datalake a bare path, and no session index to fall back on.

@@ -1,12 +1,12 @@
 ---
 name: versioning-datablocks
-description: Every structural change to a Datablock's spec carries a VERSION bump in the same commit - adding, removing or renaming a VAR field, or changing a field's type or meaning - together with the Specialization (version= the old VERSION) that adopts the old builds when they stay valid, checked before committing; what does not count (a changed default, docstrings, operational args such as description=); what a nested datablock's bump does and does not move in its parents, and what to do about them; and the commit message, which names the old and the new VERSION. Load before adding, removing, renaming or retyping a VAR field, before changing what a field means or what __build__ computes from it, before bumping a VERSION, and when reviewing such a change, in dbx or a project on it (sctx).
+description: Every structural change to a Datablock's spec or TOPICS carries a VERSION bump in the same commit - adding, removing or renaming a VAR field, or changing a field's type or meaning; adding, removing or renaming a topic, or changing what a topic declares or what __build__ writes into it - together with the Specialization (version= the old VERSION; for TOPICS, the old declaration and redirect_topics of the unchanged topics) that adopts the old builds when they stay valid, checked before committing; what does not count (a changed default, docstrings, operational args such as description=); what a nested datablock's bump does and does not move in its parents, and what to do about them; and the commit message, which names the old and the new VERSION. Load before adding, removing, renaming or retyping a VAR field, before changing what a field means or what __build__ computes from it, before changing a TOPICS declaration or what a topic holds, before bumping a VERSION, and when reviewing such a change, in dbx or a project on it (sctx).
 ---
 
-# Versioning datablocks: a structural spec change bumps VERSION
+# Versioning datablocks: a structural change bumps VERSION
 
-**Every structural change to a Datablock's spec carries a VERSION bump, in the
-same commit.** The bump says, in the class itself, that what its hashes name
+**Every structural change to a Datablock's spec or its TOPICS carries a VERSION
+bump, in the same commit.** The bump says, in the class itself, that what its hashes name
 has changed. A reader of the class, a diff or a journal can then see the
 change, and attribute every moved hash to it at once (reaching-existing-builds,
 "When a hash moves").
@@ -21,14 +21,19 @@ could only be adopted through a specialization:
 - renaming a VAR field (`redirect_vars` in the specialization);
 - changing a field's type, its units, or what it means -- the same name and
   value now asking for a different computation. Here the hash may not move at
-  all, so the bump is the only signal there is.
+  all, so the bump is the only signal there is;
+- changing `TOPICS`: adding, removing or renaming a topic, or changing what a
+  topic declares -- a `DATADICT`'s keys, a `DATAFRAME`'s columns, a `DATADIR`'s
+  members;
+- changing what `__build__` writes into a topic while its declaration stays
+  the same.
 
 Not structural, and no bump:
 
 - **a changed default.** The hash of every datablock left at that default moves
   by itself, onto a new computation, and the old builds are still reached by
   passing the old value explicitly. Nothing about the class's structure changed;
-- docstrings, comments, topic `doc=` (out of the hash since dbx eac47cb);
+- docstrings, comments, a topic's `doc=` (out of the hash since dbx eac47cb);
 - operational arguments -- `n_workers`, `journal=`, `description=` -- which are
   outside every hash;
 - a Pipeline's VAR: a pipeline stores nothing, so there is nothing for a
@@ -55,11 +60,27 @@ bump before this rule. It still does.
    For a rename, use `redirect_vars={'new': 'old'}`. If the old builds are no
    longer right -- the field changes what is computed for every value -- declare
    none. The old builds are then unreachable, as they should be.
+
+   **For a TOPICS change**, give the old declaration explicitly: `topics=SAME`
+   means today's TOPICS, which no old build has. Name `version=` the old VERSION,
+   and list in `redirect_topics` only the topics whose content is unchanged. A
+   build then adopts those and writes the changed ones afresh; the `builds`
+   column of `dblk.specializations()` lists what it will still write.
+
+   Every specialization the class already had that says `topics=SAME` now means
+   the new TOPICS, so rewrite each with the old declaration too. A helper mapped
+   over the list is the usual way (see the example below).
 4. **Check that the old builds still reach their data** before committing:
    - the hash moved: new hash != old hash;
    - `dblk.find_specialization()` finds the old build, and `dblk.specializations()`
      says why for each one;
    - `p.entry.try_specialize_tree()` adopts it, and `valid()` is True afterwards.
+
+   A build copied in only in part -- say, a Lambda evaluation stopped before its
+   videos -- is journaled `UNSAFE_copy_from:PARTIAL`, which is not among
+   `SPECIALIZATION_EVENTS`. No specialization adopts it, not even for the topics
+   that were copied. Bump only after such builds are finished. Otherwise they
+   become unreachable, and a build at the new VERSION redoes their work.
 5. **Commit** the VAR change, the bump and the specialization together.
 
 ## Nesting
@@ -100,6 +121,22 @@ class Juice(Datablock):
         apples: Apples = None
         ratio: float = 0.5
         pulp: bool = False            # new
+```
+
+A TOPICS change, sctx b018209: SCVQAEval VERSION 7 -> 8, whose `summary`
+`DATADICT` gained `mean` and `table`, and each question's chance and label
+shares. `_before_summary_scores_` maps each existing specialization to VERSION
+7's TOPICS and VERSION, with `redirect_topics` naming every topic but `summary`
+and `config`. A rebuild adopts the responses and writes only those two:
+
+```python
+def _before_summary_scores_(sp):
+    return dataclasses.replace(sp,
+                               topics=_VQA_EVAL_7_TOPICS_ if sp.topics is SAME else sp.topics,
+                               version='7' if sp.version is ABSENT else sp.version,
+                               redirect_topics=('questions', 'responses', 'logs', 'viz'))
+
+VQA_EVAL_SPECIALIZATIONS = [_before_summary_scores_(sp) for sp in [...]]
 ```
 
 The case that prompted this rule: sctx 6988ac9 gave SCClips the field `command`

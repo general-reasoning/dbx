@@ -483,9 +483,9 @@ def pipelines(progress=print, n_workers=16, filters=None, entrypoints="all", ext
     """
     progress("dbx.pipejournal()")
     dbx = _dbx_()
-    df = dbx.pipejournal(n_workers=n_workers, progress=_counted_(progress, "dbx.pipejournal()"))
-    if filters:
-        df = dbx.journals.filter_journal_frame(pd.DataFrame(df), **filters)
+    # The filters are dbx.pipejournal's own: matched to every creation, before a pipeline's are folded into one row --
+    # as an anchor's are to every entry before a datablock's newest is taken -- so that `journal_call` reads the same.
+    df = dbx.pipejournal(n_workers=n_workers, progress=_counted_(progress, "dbx.pipejournal()"), **(filters or {}))
     if entrypoints not in ENTRYPOINTS:
         raise ValueError(f"entrypoints={entrypoints!r}: one of {ENTRYPOINTS}")
     if entrypoints != "all" and len(df):
@@ -610,6 +610,34 @@ def corpus_dir(anchor=None):
     if anchor is None:
         return f"{lake}/.hyp"
     return f"{lake}/.hyp/exec" if anchor == EXEC else f"{lake}/.hyp/anchors/{anchor}"
+
+
+def journal_call(anchor=None, filters=None, entrypoints="all", extra_events=()):
+    """The dbx call that reads what `--journal` shows with these choices, as a line of Python: one row per point.
+
+    The pipelines are `dbx.pipejournal(...)`, the exec journal `dbx.execjournal(...)`, and an anchor's datablocks
+    its `dbx.buildjournal(...)`, each datablock's newest entry -- the frame is newest first -- as its point is.
+    """
+
+    filters = dict(filters or {})
+    args = []
+    if anchor is None:
+        if entrypoints != "all":
+            args.append(f"{entrypoints}_entrypoints_only=True")
+            if entrypoints == "constructed" and extra_events:
+                args.append(f"extra_construction_events={tuple(extra_events)!r}")
+    elif anchor != EXEC:
+        args.append(repr(anchor))
+    plain = {k: v for k, v in filters.items() if k.isidentifier()}
+    args += [f"{k}={v!r}" for k, v in plain.items()]
+    if len(plain) < len(filters):  # a column named as no keyword can be: exec:start:datetime
+        args.append(f"**{ {k: v for k, v in filters.items() if k not in plain}!r}")
+    call = ", ".join(args)
+    if anchor is None:
+        return f"dbx.pipejournal({call})"
+    if anchor == EXEC:
+        return f"dbx.execjournal({call})"
+    return f"dbx.buildjournal({call}).drop_duplicates('anchorkeypath')"
 
 
 def journal_source(anchor=None, filters=None, n_workers=16, entrypoints="all", extra_events=()):
@@ -1561,6 +1589,10 @@ class HypDbxJournal(Hyp):
             return
         self.run_async(lambda: journal_entries(self.n_workers), lambda df: setattr(self, "journal", df))
         self.run_async(lambda: constructed_entrypaths(self.n_workers, self.extra_events), lambda d: setattr(self, "constructed", d))
+
+    def __equivalent__(self):
+        """The dbx call that reads what is shown, as it is chosen now: `journal_call`."""
+        return journal_call(self.anchor, self.filters, self.entrypoints, self.extra_events)
 
     def __point_label__(self, i):
         """A point's label: its tag, in full or cut as `tail` cuts it, as the qualified-names setting says; a command's, its own."""

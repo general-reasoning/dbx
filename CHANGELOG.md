@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+
+- hyp `--journal`: a line at the bottom of the window gives the dbx call
+  that reads what is shown, as a dataframe -- e.g.
+  `dbx.pipejournal(constructed_entrypoints_only=True, tag='...')` -- and
+  follows the journal, filter and pipelines menu. A click copies it.
 - **hyp: qualified names.** A toggle in the top bar, and in **settings**, labels each point by its full tag,
   `module.qualname:name` -- what a `tag=` filter matches -- rather than `qualname:name`. It changes only the labels
   drawn: nothing is re-embedded.
@@ -68,6 +73,10 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+
+- hyp `--journal pipelines`: `--filter` matches every `create` entry before
+  the runs are folded, as `dbx.pipejournal(**filters)` does, rather than each
+  pipeline's newest run. A pipeline shows with its matching runs only.
 - **A call's `journal=True` journals a pipeline its class does not.** `journal=`, when a call gives it, decides
   whether its creation is journaled, over the class's `JOURNAL` (still False by default) -- before, a class that did
   not journal ignored it. So a pipeline is defined plain, `@dbx.pipeline`, asking for a tree or a hash writes nothing,

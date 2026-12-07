@@ -86,7 +86,7 @@ The first two side by side:
 | Read from | the pipeline journal, `dbx.pipejournal()` | ANCHOR's build journal: ANCHOR is a Datablock class's full name (`myproj.models.Classifier`), the directory its datablocks are stored under |
 | One point per | pipeline -- every run of it with the same spec folded together, listing every entry datablock (entrypoint) it created | datablock -- its newest journal entry |
 | Labeled | the tag without its module, `qualname:name`; the spec's `VAR.name` where the tag does not end with it; the version; the datetime | the tag without its module; the full tag; the datetime |
-| `--filter` matches | the pipeline's row, after runs are folded | each journal entry, before the newest is taken -- so `event=build:end` shows each datablock's last finished build |
+| `--filter` matches | each `create` entry, before the runs are folded | each journal entry, before the newest is taken -- so `event=build:end` shows each datablock's last finished build |
 | Narrow by entrypoint | the **all pipelines** menu: journaled or constructed entry datablocks only | -- |
 | Left click | the pipeline's window: its spec, its runs, its entry datablocks, **diff** against other runs | the datablock's window: its journal events, newest entry, and its data (**ls**, **read**, slices) |
 | Right click | its entry datablocks, to open | the other datablocks its `dbx.exec` session journaled |
@@ -123,7 +123,7 @@ command's row; in the other two, as below.
 
 | Setting | **Pipelines** | **Datablocks** |
 |---|---|---|
-| `--filter`, the **filter** field | each pipeline's row -- its newest run -- is matched; the pipeline is shown or not | *every* journal entry is matched; each datablock is shown as of its newest entry that matches, or not at all |
+| `--filter`, the **filter** field | *every* `create` entry is matched; each pipeline is shown with the runs that match, or not at all | *every* journal entry is matched; each datablock is shown as of its newest entry that matches, or not at all |
 | the **all pipelines** menu, `--pipelines-*-entrypoints-only` | which pipelines, by their entry datablocks | -- (set it here, and it applies when you switch to the pipelines) |
 | `--ece EVENT ...` | adds events that count as *constructed* | -- |
 
@@ -131,6 +131,13 @@ All three apply before anything is embedded, so a narrow view of a big
 datalake comes up quickly; the whole journal is still read from the datalake
 each time. What they leave out is not embedded, and what was embedded before
 keeps its embedding for when it is shown again.
+
+The line at the bottom of the window is the dbx call that reads the same
+rows as a dataframe, one per point, and it follows every change to the three
+settings. A click copies it. For example,
+`hyp --journal pipelines --filter tag=sctx.dbx.pipelines.sc_vqa --pipelines-with-constructed-entrypoints-only`
+shows
+`dbx.pipejournal(constructed_entrypoints_only=True, tag='sctx.dbx.pipelines.sc_vqa')`.
 
 #### `--filter`
 
@@ -152,8 +159,10 @@ another `key=`.
 
 What that means in each journal:
 
-- **Pipelines.** A pipeline's row is its newest `create` entry, plus the
-  entrypaths of all its runs. Useful keys: `tag`, `anchor` (the pipeline
+- **Pipelines.** Every `create` entry is matched first, and then the runs
+  that match are folded into one row per pipeline: its newest matching run,
+  plus their entrypaths. So `session=...` shows the pipelines a session
+  created, with that session's runs only. Useful keys: `tag`, `anchor` (the pipeline
   class), `hash`, `version`, `spec`, `ops`, `session`, `revision`. `event`
   is `create` in every row, so it filters nothing.
 - **Datablocks.** Every build-journal entry is matched first, and then each
@@ -404,6 +413,7 @@ documents, a change of subject.
 | **reload** (top left) | read the source again and embed what changed |
 | **re-embed** | embed everything afresh, dropping points the source no longer has |
 | **journal**, **filter**, **all pipelines** (top bar) | see [Choosing what to show](#choosing-what-to-show) |
+| the line at the bottom | the dbx call that reads what is shown, as a dataframe -- `dbx.pipejournal(...)`, `dbx.buildjournal(...)` or `dbx.execjournal(...)` with the journal, filter and pipelines menu in effect; it changes with them, and a click copies it |
 | **qualified names** (top bar; also in **settings**) | label each point by its full tag, `module.qualname:name` -- what a `tag=` filter matches -- rather than `qualname:name`; it only changes the labels drawn, so nothing is re-embedded |
 | **points** (top right) | every point, alphabetically: pick one to center it |
 | **settings** (top right) | what shows under labels (tags, names, versions, datetimes); line numbers; window title colors; in `--docs`, handoff and web access |

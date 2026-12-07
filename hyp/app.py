@@ -1227,6 +1227,11 @@ class Hyp:
     def __setting_changed__(self, name):
         """What the specialization does as setting *name* is toggled in the settings menu: here, nothing."""
 
+    def __equivalent__(self):
+        """A line of code that reads what is shown, as it is chosen now -- drawn above the status line, copied by a
+        click -- or None for none: here, none."""
+        return None
+
     def __context_empty__(self, pos):
         """A right click on empty disk, at screen *pos*: here, a box to type a text in, at *pos* (`__submit_text__`)."""
         self.box = TextBox(pos, self.BOX_HINT)
@@ -1560,6 +1565,8 @@ class Hyp:
                 self.interrupt()
             return
         if any(c.handle(ev) for c in self.controls if c.visible()) and not self.viewers:
+            return
+        if self._copy_equivalent_(ev):
             return
         if self.settings_menu.handle(ev) or (not self.viewers and (self.reload_button.handle(ev) or self.reembed_button.handle(ev)
                                                                    or self.points_menu.handle(ev))):
@@ -1957,6 +1964,7 @@ class Hyp:
             self.popup.draw_list(surf, self.small)
         if self.loading():
             self.draw_loading(now)
+        self.equivalent_line()
         self.statusline(now)
         pygame.display.flip()
 
@@ -2035,6 +2043,31 @@ class Hyp:
             color = tuple(int(b + (s - b) * a) for b, s in zip(BG, LABEL))
             angle = 2 * math.pi * j / dots - math.pi / 2
             pygame.draw.circle(self.screen, color, (center[0] + radius * math.cos(angle), center[1] + radius * math.sin(angle)), 2)
+
+    def equivalent_line(self):
+        """`__equivalent__`'s line, above the status line, in a strip of its own; a click on it copies it."""
+        line = self.__equivalent__()
+        self._equivalent_ = (line, pygame.Rect(0, 0, 0, 0))
+        if not line:
+            return
+        w, h = self.screen.get_size()
+        shown = line if self.mono.size(line + "    click: copy")[0] <= w - 20 else line[: max(10, (w - 20) // self.mono.size("m")[0] - 16)] + "…"
+        img = self.mono.render(shown, True, LABEL)
+        hint = self.small.render("click: copy", True, STATUS)
+        strip = pygame.Rect(0, h - 26 - img.get_height() - 8, w, img.get_height() + 8)
+        pygame.draw.rect(self.screen, BG, strip)
+        pygame.draw.line(self.screen, STATUS, strip.topleft, strip.topright)
+        self.screen.blit(img, (10, strip.y + 4))
+        self.screen.blit(hint, (10 + img.get_width() + 16, strip.y + 4 + (img.get_height() - hint.get_height()) // 2))
+        self._equivalent_ = (line, strip)
+
+    def _copy_equivalent_(self, ev):
+        """Whether *ev* is a click on the equivalent line's strip -- the line copied, and said so."""
+        line, strip = getattr(self, "_equivalent_", (None, None))
+        if not line or ev.type != pygame.MOUSEBUTTONDOWN or ev.button != 1 or not strip.collidepoint(ev.pos):
+            return False
+        self.status = "copied: " + line if _copy_(line) else "could not copy"
+        return True
 
     def statusline(self, now):
         w, h = self.screen.get_size()

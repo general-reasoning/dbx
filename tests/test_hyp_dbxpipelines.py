@@ -1610,3 +1610,67 @@ def test_session_blocks_read_a_commands_references_even_compacted(tmp_path, monk
     assert dbxpipelines.session_blocks(row) == [(path, "build:end")]
     dbx.BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
     assert dbxpipelines.session_blocks(row) == [(path, "build:end")], "from the anchor's compacted journal"
+
+
+@pytest.mark.parametrize("anchor, filters, entrypoints, extra, line", [
+    (None, {}, "all", (), "dbx.pipejournal()"),
+    (None, {"tag": "sctx.dbx.pipelines.sc_vqa"}, "constructed", (),
+     "dbx.pipejournal(constructed_entrypoints_only=True, tag='sctx.dbx.pipelines.sc_vqa')"),
+    (None, {"var": "name=x"}, "constructed", ("ckpt",),
+     "dbx.pipejournal(constructed_entrypoints_only=True, extra_construction_events=('ckpt',), var='name=x')"),
+    (None, {}, "journaled", ("ckpt",), "dbx.pipejournal(journaled_entrypoints_only=True)"),
+    (".exec", {"success": "False", "exec:start:datetime": "2026"}, "constructed", (),
+     "dbx.execjournal(success='False', **{'exec:start:datetime': '2026'})"),
+    ("pkg.Model", {"event": "build:end"}, "all", (),
+     "dbx.buildjournal('pkg.Model', event='build:end').drop_duplicates('anchorkeypath')"),
+])
+def test_the_equivalent_line_names_the_dbx_call_with_the_choices(anchor, filters, entrypoints, extra, line):
+    assert dbxpipelines.journal_call(anchor, filters, entrypoints, extra) == line
+
+
+def test_the_equivalent_line_reads_what_hyp_shows(tmp_path, monkeypatch):
+    import dbx
+    from tests.test_journal_compact import Entry, Leaf
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    Entry(spec={"n": 1}, tag="pkg.a:one").create().build()
+    Entry(spec={"n": 2}, tag="pkg.a:two").create()
+    Entry(spec={"n": 3}, tag="pkg.b:three").create().note("noted")
+    Leaf(spec={"n": 9}).build()
+    for filters in ({}, {"tag": "pkg.a"}, {"var": "n=3"}):
+        for entrypoints in dbxpipelines.ENTRYPOINTS:
+            shown = [e.extra["row"]["hash"] for e in dbxpipelines.pipelines(quiet, n_workers=2, filters=filters, entrypoints=entrypoints)]
+            read = eval(dbxpipelines.journal_call(None, filters, entrypoints), {"dbx": dbx})
+            assert shown == [str(h) for h in read["hash"]], (filters, entrypoints)
+    anchor = Leaf().anchor
+    shown = [e.extra["row"]["anchorkeypath"] for e in dbxpipelines.blocks(anchor, quiet, n_workers=2, filters={"event": "build:end"})]
+    read = eval(dbxpipelines.journal_call(anchor, {"event": "build:end"}), {"dbx": dbx})
+    assert shown == list(read["anchorkeypath"]) and len(shown) == 2
+
+
+def test_the_equivalent_line_follows_the_choices_and_a_click_on_it_copies_it(monkeypatch):
+    import os
+
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    import pygame
+    from hyp import app as app_mod
+    from hyp.app import Worker
+
+    monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
+    args = SimpleNamespace(journal="pipelines", filter="tag=sctx.dbx.pipelines.sc_vqa", n_workers=4,
+                           extra_construction_events=None, remote_python=None,
+                           pipelines_with_journaled_entrypoints_only=False,
+                           pipelines_with_constructed_entrypoints_only=True)
+    app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker(), args=args)
+    assert app.__equivalent__() == "dbx.pipejournal(constructed_entrypoints_only=True, tag='sctx.dbx.pipelines.sc_vqa')"
+    app.filters = {}
+    app.entrypoints = "all"
+    assert app.__equivalent__() == "dbx.pipejournal()"
+    app.equivalent_line()
+    line, strip = app._equivalent_
+    assert line == "dbx.pipejournal()" and strip.height > 0
+    copied = []
+    monkeypatch.setattr(app_mod, "_copy_", lambda text: copied.append(text) or True)
+    assert not app._copy_equivalent_(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, strip.y - 5)))
+    assert app._copy_equivalent_(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, strip.y + 2)))
+    assert copied == ["dbx.pipejournal()"] and app.status == "copied: dbx.pipejournal()"

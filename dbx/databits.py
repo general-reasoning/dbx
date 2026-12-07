@@ -3351,7 +3351,7 @@ def pintrampoline(printer=None, log=None):
 
 
 def pinshimdir(log=None):
-    """Materialise `dbx._pinshim_` as an importable `dbxpinshim` module dir: `dbxpinshim.py` in it.
+    """Materialise `dbx._pin_` as an importable `dbxpinshim` module dir: `dbxpinshim.py` in it.
 
     `Ray.connect` ships that file to every worker as the job's
     `runtime_env['py_modules']`, which Ray uploads -- so unlike
@@ -3361,7 +3361,7 @@ def pinshimdir(log=None):
         log = _datalog_(name="pinshimdir")
     holder = tempfile.TemporaryDirectory(prefix='dbx-pinshim-')
     _DBX_PIN_ROOTS.append(holder)
-    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_pinshim_.py')
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_pin_.py')
     dst = os.path.join(holder.name, 'dbxpinshim.py')
     shutil.copyfile(src, dst)
     log.verbose(f"SHIM staged {src} -> {dst}")
@@ -4207,7 +4207,7 @@ def remote(*,
         requirement instead of relocating it.
     pin_mode:
         How the worker comes up pinned. `'pin_root'` clones here and hands the
-        worker paths; `'shim'` ships `dbx._pinshim_` and lets each worker
+        worker paths; `'shim'` ships `dbx._pin_` and lets each worker
         clone for itself. `'auto'` (default) picks `'shim'` when *pin_source*
         is given, `'pin_root'` when *pin_root* is -- a place on storage the
         workers share -- and otherwise `'shim'` wherever Ray supports the setup

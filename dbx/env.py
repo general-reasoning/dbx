@@ -11,7 +11,7 @@ The module is callable, as `dbx.env` was before it was a module:
 `dbx.databits.env` makes it.
 
 Writing one stays `os.environ[...] = ...`: what dbx sets there is meant for
-its child processes and workers as much as for itself. `dbx._pinshim_` reads
+its child processes and workers as much as for itself. `dbx._pin_` reads
 its own three (`DBX_PIN_*`) directly, as it must not import dbx.
 """
 import os
@@ -32,8 +32,8 @@ VARS = {
     'DBX_DIRTY_REPO_OK': "Set: do not refuse a repo with uncommitted changes.",
     'DBX_WORK_ROOT': "The work repo clone, as `gitwrkreposetup` set it up -- for child processes.",
     'DBX_PINNED_REVISION': "The revision this interpreter was pinned to before it started; it refuses another.",
-    'DBX_PIN_SOURCE': "The pin shim's clone sources, space-separated, dbx first (read by `dbx._pinshim_`).",
-    'DBX_PIN_REVISION': "The pin shim's revisions, `dbx_rev:project_rev` (read by `dbx._pinshim_`).",
+    'DBX_PIN_SOURCE': "The pin shim's clone sources, space-separated, dbx first (read by `dbx._pin_`).",
+    'DBX_PIN_REVISION': "The pin shim's revisions, `dbx_rev:project_rev` (read by `dbx._pin_`).",
     'DBX_PIN_NODE_ROOT': "Where the pin shim caches its clones on a node; `<tmp>/dbx-pins` by default.",
     # Where it runs.
     'DBX_RAY': "The Ray cluster `remote` connects to when no `address=` is passed: 'auto', or an address. "

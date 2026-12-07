@@ -19,7 +19,7 @@ import weakref
 
 import pytest
 
-import dbx._pinshim_  # noqa: F401  -- imported here only so the tests can reach it
+import dbx._pin_  # noqa: F401  -- imported here only so the tests can reach it
 
 import dbx.datablocks as dbxmod
 import dbx.databits as databits_mod
@@ -262,13 +262,13 @@ class TestRemotePinning:
 # ---------------------------------------------------------------------------
 
 class TestPinShim:
-    """dbx._pinshim_ runs in the worker BEFORE dbx is imported, so it may use
+    """dbx._pin_ runs in the worker BEFORE dbx is imported, so it may use
     nothing but the standard library. Verified against a live cluster too, where
     the hook reported `dbx_in_sys_modules_at_hook_entry: False`."""
 
     @pytest.fixture
     def shim(self):
-        import dbx._pinshim_ as shim
+        import dbx._pin_ as shim
         return shim
 
     @pytest.fixture

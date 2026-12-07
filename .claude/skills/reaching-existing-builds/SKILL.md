@@ -1,6 +1,6 @@
 ---
 name: reaching-existing-builds
-description: How a datablock reaches data that was built (or copied in) under another identity or anchor -- a class moved or renamed, a VAR or topic renamed, a build brought from another lake. The chain is specialize, then fix dbx if the miss is a generic pattern, then manual redirection; never anchoring. Load before moving or renaming a Datablock class, VAR field or topic, before copying builds between lakes, and whenever a datablock that should find old data rebuilds or reads as invalid instead.
+description: How a datablock reaches data that was built (or copied in) under another identity or anchor -- a class moved or renamed, a VAR or topic renamed, a build brought from another lake. The chain is specialize, then fix dbx if the miss is a generic pattern, then manual redirection; never anchoring. Also: every hash move must be attributable to a spec change or a VERSION bump, and how to bisect one from the journaled revision. Load before moving or renaming a Datablock class, VAR field or topic, before copying builds between lakes, and whenever a datablock that should find old data rebuilds or reads as invalid instead, and whenever a hash moved.
 ---
 
 # Reaching existing builds
@@ -59,6 +59,44 @@ succeed. That hides the move from the journal.
    the target. It only follows any further redirection on those paths. The
    redirection is still recorded (`.redirection/paths.yaml` and an
    `UNSAFE_redirect` journal entry), so the datablock stays traceable.
+
+## When a hash moves
+
+Every move of a datablock's hash must be attributable at once to one of two
+causes:
+- a **spec change**: a VAR field added, removed or renamed, or a default
+  changed, in this class or in a datablock nested in it; or
+- a **VERSION bump**.
+
+A code change that moves a hash with neither is a bug. Bump the VERSION in the
+same commit. If the old builds stay valid, declare the specialization that
+reaches them (`version=` the old VERSION).
+
+To find the commit that moved a hash, bound the search with the journal, not by
+guessing. The build's journal entry records its `revision`
+(`<dbx>:<project>`).
+1. Check that this revision reproduces the old hash. Use a scratch datalake and
+   `journal=False`, as the skill surveying-pipelines says.
+2. `git bisect` the project from that revision to now, with dbx held at the
+   journaled revision. Then bisect dbx with the project held, to rule dbx in or
+   out.
+3. The first bad commit must show the spec change or the VERSION bump. If it
+   shows neither, it is the bug above.
+
+A move caused by a nested datablock's spec change needs no specialization on
+the parent. dbx composes the nested datablock's own specializations into the
+parent's (`_specialization_variants_`). So before calling a build missing,
+check the parent's `find_specialization()` (or `_specialization_candidates_()`).
+`valid()` stays False until the build is adopted, by `try_specialize_tree()` or
+by `build_tree()`, which adopts before building.
+
+Example (2026-12-07): sctx 6988ac9 gave SCClips the VAR field `command`
+(default False). That moved every SCClips hash and, through them, the hash of
+every SCVQAEval and SCDetectionLabel built before it (eval 0b5759fa became
+f6528848, for one). The bisection ran from the builds' journaled revision
+(c7e53adc:c02ca11) to sctx main. It is a spec change, and SCClips declares
+`spec=dict(command=False)`. The evals resolve through composition, so their 55
+builds were adopted, not rerun.
 
 ## Who decides
 

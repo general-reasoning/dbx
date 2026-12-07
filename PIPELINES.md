@@ -35,8 +35,8 @@ dbx.pprint "orchard.juice('orchard_small', journal=True).entry.build_tree()"   #
 dbx.pprint "orchard.juice('orchard_small').entry.read('juice')"   # 2.0
 
 dbx.pprint "dbx.pipejournal()"                     # every journaled pipeline, newest first
-dbx.pprint "dbx.pipejournal(created_only=True)"    # ... whose entrypoint has a journal entry
-dbx.pprint "dbx.pipejournal(constructed_only=True, tag='orchard.juice')"   # ... or was built
+dbx.pprint "dbx.pipejournal(journaled_entrypoints_only=True)"    # ... whose entrypoint has a journal entry
+dbx.pprint "dbx.pipejournal(constructed_entrypoints_only=True, tag='orchard.juice')"   # ... or was built
 ```
 
 ## The name
@@ -110,7 +110,7 @@ the path, so tagging a datablock that is already built does not move it.
   entries, and any cluster run it launches. `dbx.execjournal()` leads from
   the command to all of it.
 
-## Created and constructed
+## Journaled and constructed entrypoints
 
 A journaled pipeline writes a `create` entry when something asks for its
 tree, whether or not anything is then built. That entry records the
@@ -118,10 +118,10 @@ entrypath. The entrypoint's own journal then says how far it got:
 
 | the entrypoint is | when its own journal has | `dbx.pipejournal(...)` | hyp |
 |---|---|---|---|
-| **created** | any entry: a build begun, failed or finished, a note, a clear, a ship | `created_only=True` | `--pipelines-with-created-entrypoints-only` |
-| **constructed** | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | `constructed_only=True` | `--pipelines-with-constructed-entrypoints-only` |
+| **journaled** | any build journal entry, whatever its event: a build begun, failed or finished, a note, a clear, a ship | `journaled_entrypoints_only=True` | `--pipelines-with-journaled-entrypoints-only` |
+| **constructed** | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | `constructed_entrypoints_only=True` | `--pipelines-with-constructed-entrypoints-only` |
 
-A pipeline whose entrypoint was not even created only had its tree computed.
+A pipeline whose entrypoint is not even journaled only had its tree computed.
 Constructed does not mean *valid*: whether the data are there now is
 `dblk.valid()`, which the journal cannot answer.
 `extra_construction_events=('ckpt',)` also counts a still that checkpointed

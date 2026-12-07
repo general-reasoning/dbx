@@ -26,10 +26,17 @@ import numpy as np
 
 
 class Store:
-    def __init__(self, root, storage_options=None):
+    # What a slim store keeps of a point with a key: what its embedding and its place are made of. Its source gives
+    # the rest -- text, summary, the journal row -- again at every load, so storing it only made a datalake's
+    # corpus hundreds of MB, read and written over ssh.
+    KEPT = ("key", "embed", "link", "added")
+
+    def __init__(self, root, storage_options=None, slim=False):
         self.root = str(root)
         self.fs, self._dir = fsspec.url_to_fs(self.root, **(storage_options or {}))
         self.fs.makedirs(self._dir, exist_ok=True)
+        self.slim = slim
+        self.fat = False  # a slim store whose files hold more than it keeps: written slim at the next save
         self.embedder = None
         self.points = []
         self.embeddings = np.zeros((0, 0), dtype=np.float32)
@@ -58,6 +65,7 @@ class Store:
         pts = self._read_("points.jsonl")
         if pts is not None:
             self.points = [json.loads(ln) for ln in pts.decode().splitlines() if ln.strip()]
+            self.fat = any(len(self._kept_(q)) < len(q) for q in self.points)
         emb = self._read_("embeddings.npy")
         if emb is not None:
             self.embeddings = np.load(io.BytesIO(emb))
@@ -96,10 +104,18 @@ class Store:
 
     def save(self):
         self._write_("meta.json", lambda f: f.write(json.dumps({"embedder": self.embedder}).encode()))
-        self._write_("points.jsonl", lambda f: f.write("".join(json.dumps(p, default=str) + "\n" for p in self.points).encode()))
+        self._write_("points.jsonl", lambda f: f.write("".join(json.dumps(self._kept_(p), default=str) + "\n"
+                                                                for p in self.points).encode()))
         self._write_("embeddings.npy", lambda f: np.save(f, self.embeddings))
         if self.layout is not None:
             self._write_("layout.npy", lambda f: np.save(f, self.layout))
+        self.fat = False
+
+    def _kept_(self, p):
+        """What is stored of point *p*: all of it, unless the store is slim and *p* has a key -- then only `KEPT`."""
+        if not self.slim or p.get("key") is None:
+            return p
+        return {k: p[k] for k in self.KEPT if k in p}
 
     def save_notes(self):
         """Write the arrows' lines."""

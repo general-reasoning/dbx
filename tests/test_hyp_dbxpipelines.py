@@ -192,9 +192,9 @@ def test_pipelines_by_their_entrypoints(tmp_path, monkeypatch):
         "pkg.TrainPipeline", "pkg.EvalPipeline", "pkg.TestPipeline", "pkg.IdlePipeline"}
     assert shown(entrypoints="constructed") == {"pkg.TrainPipeline": v1, "pkg.TestPipeline": v3}
     created = {"pkg.TrainPipeline": v1, "pkg.EvalPipeline": v2, "pkg.TestPipeline": v3}
-    assert shown(entrypoints="created") == created, "any entry: a build only started, too"
+    assert shown(entrypoints="journaled") == created, "any entry: a build only started, too"
     assert shown(entrypoints="constructed", extra_events=("build:start",)) == created
-    assert shown(entrypoints="created", extra_events=("ckpt",)) == created, "every entry counts already"
+    assert shown(entrypoints="journaled", extra_events=("ckpt",)) == created, "every entry counts already"
     for gone in ("valid", "built"):
         with pytest.raises(ValueError):
             shown(entrypoints=gone)
@@ -854,7 +854,7 @@ def test_extra_construction_events_reach_the_pipejournal(monkeypatch):
     seen = {}
     monkeypatch.setattr(dbx, "pipejournal", lambda **kw: seen.update(kw) or pd.DataFrame())
     assert dbxpipelines.constructed_entrypaths(4, ("ckpt",)) == {}
-    assert seen["constructed_only"] and seen["extra_construction_events"] == ("ckpt",)
+    assert seen["constructed_entrypoints_only"] and seen["extra_construction_events"] == ("ckpt",)
 
 
 def test_ece_is_the_short_of_extra_construction_events_and_is_for_pipejournal(monkeypatch):
@@ -933,14 +933,14 @@ def test_journal_without_an_anchor_is_the_pipelines_and_with_one_its_blocks(monk
     # An anchor's journal first, the pipelines picked later: what they are read with is given at the start.
     for argv in (["--journal", "pkg.Model", "--ece", "ckpt"],
                  ["--journal", "pkg.Model", "--pipelines-with-constructed-entrypoints-only"],
-                 ["--journal", "--pipelines-with-created-entrypoints-only"]):
+                 ["--journal", "--pipelines-with-journaled-entrypoints-only"]):
         with pytest.raises(RuntimeError, match="chosen"):
             app_mod.main(argv)
     for argv in (["--pipejournal"],
-                 ["--pipelines-with-created-entrypoints-only"],
+                 ["--pipelines-with-journaled-entrypoints-only"],
                  ["--journal", "--pipelines-valid-entrypoints-only"],
                  ["--journal", "--pipelines-constructed-entrypoints-only"],
-                 ["--journal", "--pipelines-with-created-entrypoints-only", "--pipelines-with-constructed-entrypoints-only"]):
+                 ["--journal", "--pipelines-with-journaled-entrypoints-only", "--pipelines-with-constructed-entrypoints-only"]):
         with pytest.raises(SystemExit):
             app_mod.main(argv)
     with pytest.raises(RuntimeError, match="chosen"):
@@ -1138,11 +1138,11 @@ def test_the_pipelines_menu_picks_them_by_their_entrypoints(switching, monkeypat
     monkeypatch.setattr(dbxpipelines, "journal_source", lambda *a: sources.append(a))
     menu = app.entrypoints_menu
     assert menu.label == "all pipelines" and menu.visible()
-    assert [v for _, v in menu.current()] == ["all", "created", "constructed"]
-    menu.select("created")
-    assert app.entrypoints == "created" and menu.label == "pipelines with created entrypoints"
-    assert len(jobs) == 1 and sources[-1][3] == "created", "the pipelines shown: read again"
-    menu.select("created")
+    assert [v for _, v in menu.current()] == ["all", "journaled", "constructed"]
+    menu.select("journaled")
+    assert app.entrypoints == "journaled" and menu.label == "pipelines with journaled entrypoints"
+    assert len(jobs) == 1 and sources[-1][3] == "journaled", "the pipelines shown: read again"
+    menu.select("journaled")
     assert len(jobs) == 1, "the same: nothing to read"
     app.anchors = ["pkg.Model"]
     app.journal_menu.select("pkg.Model")
@@ -1154,7 +1154,7 @@ def test_the_pipelines_menu_picks_them_by_their_entrypoints(switching, monkeypat
 
 @pytest.mark.parametrize("flags, entrypoints", [({}, "all"),
                                                 ({"pipelines_with_constructed_entrypoints_only": True}, "constructed"),
-                                                ({"pipelines_with_created_entrypoints_only": True}, "created")])
+                                                ({"pipelines_with_journaled_entrypoints_only": True}, "journaled")])
 def test_the_cli_flags_set_the_menu(monkeypatch, flags, entrypoints):
     import os
 
@@ -1200,7 +1200,7 @@ def test_a_switch_opens_the_journals_own_corpus_and_shows_it(switching, monkeypa
 
     app, jobs = switching
     opened = []
-    monkeypatch.setattr(store_mod, "Store", lambda data, options: opened.append(data) or "STORE")
+    monkeypatch.setattr(store_mod, "Store", lambda data, options, slim=False: opened.append(data) or "STORE")
     calls = []
     app.engine = SimpleNamespace(switch=lambda store, source: calls.append(("switch", store)),
                                  start=lambda progress: calls.append(("start",)), snapshot=lambda: "SNAP")
@@ -1541,7 +1541,7 @@ def test_a_filter_keeps_the_journals_corpus_open_and_reads_only_the_journal(swit
 
     app, jobs = switching
     opened = []
-    monkeypatch.setattr(store_mod, "Store", lambda data, options: opened.append(data) or SimpleNamespace(root=data))
+    monkeypatch.setattr(store_mod, "Store", lambda data, options, slim=False: opened.append(data) or SimpleNamespace(root=data))
     calls = []
     engine = SimpleNamespace(store=None, snapshot=lambda: "SNAP", start=lambda progress: None)
 
@@ -1593,3 +1593,20 @@ def test_a_compacted_datablocks_window_shows_its_entries_from_its_anchors_compac
     assert not after.startswith("No journal entries")
     assert after.split("\n\n")[0] == before.split("\n\n")[0], "the same events, newest first"
     assert compacted["hash"] == newest["hash"] and compacted["event"] == "note"
+
+
+def test_session_blocks_read_a_commands_references_even_compacted(tmp_path, monkeypatch):
+    import dbx
+    from tests.test_journal_compact import Leaf
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    monkeypatch.setenv("DBX_DIRTY_REPO_OK", "1")
+    dbx.exec("tests.test_journal_compact.Leaf(spec={'n': 5}).build()")
+    (command,) = pd.DataFrame(dbx.execjournal(index=None)).to_dict("records")
+    refs = dbx.BuildJournal.session_entries(command["session"], datalake=str(tmp_path))
+    assert refs and all(r.startswith("{") for r in refs), "references, not paths"
+    row = {"session": command["session"], "datalake": str(tmp_path), "entry_path": str(tmp_path)}
+    path = Leaf(spec={"n": 5}).anchorkeypath
+    assert dbxpipelines.session_blocks(row) == [(path, "build:end")]
+    dbx.BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    assert dbxpipelines.session_blocks(row) == [(path, "build:end")], "from the anchor's compacted journal"

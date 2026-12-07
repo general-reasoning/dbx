@@ -238,3 +238,68 @@ def test_the_points_shown_are_laid_out_from_where_they_were_not_afresh(tmp_path,
     keys.append("k10")
     engine.refresh(quiet)
     assert len(seen[-1]) == 9 and len(engine.snapshot().positions) == 10, "the new one beside its nearest, the rest from where they were"
+
+
+def test_a_corpus_is_written_only_when_its_points_change(tmp_path):
+    """A filter changes only what is shown: the corpus -- hundreds of MB for a datalake's -- is not written again."""
+    every = {f"k{i}": f"topic {i % 3} text {i}" for i in range(12)}
+    given = set(every)
+    source = lambda progress: [NS(key=k, text=v, embed=v, summary=k, extra={}) for k, v in every.items() if k in given]  # noqa: E731
+    store = Store(str(tmp_path))
+    engine = Engine(store, TopicEmbedder(), EchoSummarizer(), source=source)
+    saves = []
+    save = store.save
+    store.save = lambda: saves.append(1) or save()
+    said = []
+    engine.start(lambda msg, *a: said.append(msg))
+    assert len(saves) == 1 and "saving the corpus" in said, "the first load embeds: written"
+
+    given -= {"k0", "k1", "k2", "k3"}                  # a filter
+    said.clear()
+    engine.switch(store, source)
+    engine.start(lambda msg, *a: said.append(msg))
+    assert len(saves) == 1 and "saving the corpus" not in said, "nothing new: not written"
+
+    every["k20"] = "topic 1 text 20"                   # a new entry, shown
+    given.add("k20")
+    engine.start(quiet)
+    assert len(saves) == 2, "a point embedded: written"
+    engine.start(quiet)
+    assert len(saves) == 2
+
+
+def test_a_slim_store_keeps_of_a_keyed_point_only_what_its_embedding_and_place_are_made_of(tmp_path):
+    store = Store(str(tmp_path), slim=True)
+    store.reset("m")
+    store.add(["the text", "typed in"], ["a summary", "typed"], np.ones((2, 3)),
+              [{"key": "k", "embed": "embedded", "link": None, "row": {"tag": "t"}}, {}])
+    store.save()
+    stored = Store(str(tmp_path), slim=True).points
+    assert set(stored[0]) == {"key", "embed", "link", "added"}, "its source gives the rest again"
+    assert stored[1]["text"] == "typed in", "a point without a key, which no source gives again, is kept whole"
+    assert Store(str(tmp_path)).points[0].get("text") is None and not Store(str(tmp_path), slim=True).fat
+
+
+def test_a_fat_corpus_is_written_slim_once_and_a_slim_one_reloads_its_text_from_its_source(tmp_path):
+    every = {f"k{i}": f"topic {i % 3} text {i}" for i in range(12)}
+    shown = {k: f"shown {v} " + "a journal row's text, long " * 20 for k, v in every.items()}
+    source = lambda progress: [NS(key=k, text=shown[k], embed=v, summary=k, extra={"row": {"k": k}})  # noqa: E731
+                               for k, v in every.items()]
+    Engine(Store(str(tmp_path)), TopicEmbedder(), EchoSummarizer(), source=source).start(quiet)  # as before: whole
+    fat = (tmp_path / "points.jsonl").stat().st_size
+    store = Store(str(tmp_path), slim=True)
+    assert store.fat
+    saves = []
+    save = store.save
+    store.save = lambda: saves.append(1) or save()
+    engine = Engine(store, TopicEmbedder(), EchoSummarizer(), source=source)
+    engine.start(quiet)
+    assert len(saves) == 1 and (tmp_path / "points.jsonl").stat().st_size < fat / 2, "written slim, once"
+
+    store = Store(str(tmp_path), slim=True)
+    store.save = lambda: saves.append(1) or save()
+    engine = Engine(store, TopicEmbedder(), EchoSummarizer(), source=source)
+    engine.start(quiet)
+    assert len(saves) == 1, "the text, given again, is no change to what is stored"
+    snap = engine.snapshot()
+    assert set(snap.texts) == set(shown.values()) and snap.points[0]["row"] == {"k": snap.points[0]["key"]}

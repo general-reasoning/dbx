@@ -1184,6 +1184,9 @@ class Hyp:
 
     # Where corpora are kept unless --data says otherwise: one directory each.
     HOME = os.path.join(os.path.expanduser("~"), ".hyp")
+    # Whether the corpus keeps of each keyed point only what its embedding and place are made of (`Store.KEPT`):
+    # for a source that gives every point's text again at each load.
+    SLIM = False
 
     # 1. Hooks ------------------------------------------------------------------
 
@@ -2257,9 +2260,10 @@ def main(argv=None):
                               "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; "
                               "the filter field in the top bar changes it")
     which = journal.add_mutually_exclusive_group()
-    which.add_argument("--pipelines-with-created-entrypoints-only", action="store_true",
-                       help="only the pipelines with an entry datablock that was created: one with any entry at all in "
-                            "its own journal -- checked before any is embedded; the pipelines menu in the top bar changes it")
+    which.add_argument("--pipelines-with-journaled-entrypoints-only", action="store_true",
+                       help="only the pipelines with an entry datablock that has written a build journal entry -- any "
+                            "event: a build begun, failed or finished, a note, a clear, a ship (dbx.pipejournal(journaled_entrypoints_only=True)) "
+                            "-- checked before any is embedded; the pipelines menu in the top bar changes it")
     which.add_argument("--pipelines-with-constructed-entrypoints-only", action="store_true",
                        help="only the pipelines with an entry datablock that was constructed -- built, redirected, copied "
                             "in, updated, touched or noted, or with an --extra-construction-events event")
@@ -2288,8 +2292,8 @@ def main(argv=None):
     cls = Hyp
     if args.journal is not None and args.docs:
         ap.error("--journal and --docs are two corpora: one at a time")
-    if (args.pipelines_with_created_entrypoints_only or args.pipelines_with_constructed_entrypoints_only) and args.journal is None:
-        ap.error("--pipelines-with-created-entrypoints-only and --pipelines-with-constructed-entrypoints-only pick the pipelines of --journal")
+    if (args.pipelines_with_journaled_entrypoints_only or args.pipelines_with_constructed_entrypoints_only) and args.journal is None:
+        ap.error("--pipelines-with-journaled-entrypoints-only and --pipelines-with-constructed-entrypoints-only pick the pipelines of --journal")
     if args.extra_construction_events and args.journal is None:
         ap.error("--extra-construction-events is for the entry datablocks of --journal's pipelines")
     if args.dir is not None and not args.docs:
@@ -2332,7 +2336,7 @@ def main(argv=None):
     if args.data is None:
         args.data = cls.__default_data__(args)
     try:
-        store = Store(args.data, cls.__storage_options__(args))
+        store = Store(args.data, cls.__storage_options__(args), slim=cls.SLIM)
     except _connection_errors_() as e:
         # The error alone -- "No route to host" -- names neither the corpus nor what chose it.
         # A timeout says nothing at all: its type is all there is.

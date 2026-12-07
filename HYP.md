@@ -6,7 +6,7 @@ pipeline runs, or a directory's notes, can be browsed as clusters instead of
 lists. It has two main modes:
 
 - **`--journal`**: a dbx datalake, read from its journals -- every pipeline
-  created in it, or every datablock of one class.
+  created in it, every datablock of one class, or every `dbx.exec` command.
 - **`--docs`**: a directory's markdowns and pdfs, and the Claude conversations
   you have about them.
 
@@ -20,7 +20,10 @@ brew install ollama          # once: the local model server hyp embeds with; hyp
 
 hyp --journal                                   # every pipeline in DBX_DATALAKE
 hyp --journal --filter 'tag=^myproj\.'          #   only those whose tag starts with myproj.
-hyp --journal --pipelines-with-created-entrypoints-only   #   only those whose entry datablock did anything
+hyp --journal --pipelines-with-journaled-entrypoints-only     #   only those with an entry datablock that wrote any build journal entry
+hyp --journal --pipelines-with-constructed-entrypoints-only   #   only those with an entry datablock built, redirected or copied in
+hyp --journal --pipelines-with-constructed-entrypoints-only --filter 'tag=^myproj\.' --ece ckpt
+                                                #   both, a checkpointed still counting as built
 hyp --journal myproj.models.Classifier          # every datablock of a Datablock class (its full class name)
 hyp --journal myproj.models.Classifier --filter 'event=build:end'
 hyp --journal exec                              # every dbx.exec command, labeled by its # comment
@@ -41,7 +44,7 @@ to throw away what hyp stored and start over.
 | left click | open the point's window (a pipeline, datablock or document); in the demo, center it |
 | right click | a pipeline's entry datablocks, a datablock's session-mates, a document's placement; on empty disk, type something new |
 | drag; scroll; the Home key (fn+← on a Mac), or a double click off the disk | move around; zoom; back to the starting view, centered and unzoomed |
-| top bar: **journal**, **filter**, **all pipelines**, **qualified names** | switch journal, filter it, show only pipelines whose entry datablocks were created or constructed; label points by their full tags |
+| top bar: **journal**, **filter**, **all pipelines**, **qualified names** | switch journal, filter it, show only pipelines whose entry datablocks were journaled or constructed; label points by their full tags |
 | top left: **reload**, **re-embed** | read the source again; embed everything afresh |
 | Esc while loading | stop the load |
 
@@ -66,9 +69,16 @@ so whoever opens it next reuses them. `--reset` discards a corpus;
 ## `--journal`: a datalake
 
 hyp reads the datalake dbx uses, `DBX_DATALAKE` (and `DBX_STORAGE_OPTIONS`),
-as every datablock resolves it. There are two journals to look at, `pipelines` and `datablocks`, both
-built from dbx's journal rows and drawn the same way, but they answer
-different questions:
+as every datablock resolves it. There are three journals to look at, all
+built from dbx's journal rows and drawn the same way, but each answering a
+different question:
+
+- **pipelines**, `hyp --journal`: what have we run, across every project?
+- **datablocks**, `hyp --journal ANCHOR`: what has been built of this one class?
+- **exec**, `hyp --journal exec`: what commands were run, and what did each do?
+  See [below](#the-dbxexec-commands-hyp---journal-exec).
+
+The first two side by side:
 
 | | **Pipelines**: `hyp --journal` | **Datablocks**: `hyp --journal ANCHOR` |
 |---|---|---|
@@ -77,7 +87,7 @@ different questions:
 | One point per | pipeline -- every run of it with the same spec folded together, listing every entry datablock (entrypoint) it created | datablock -- its newest journal entry |
 | Labeled | the tag without its module, `qualname:name`; the spec's `VAR.name` where the tag does not end with it; the version; the datetime | the tag without its module; the full tag; the datetime |
 | `--filter` matches | the pipeline's row, after runs are folded | each journal entry, before the newest is taken -- so `event=build:end` shows each datablock's last finished build |
-| Narrow by entrypoint | the **all pipelines** menu: created or constructed entry datablocks only | -- |
+| Narrow by entrypoint | the **all pipelines** menu: journaled or constructed entry datablocks only | -- |
 | Left click | the pipeline's window: its spec, its runs, its entry datablocks, **diff** against other runs | the datablock's window: its journal events, newest entry, and its data (**ls**, **read**, slices) |
 | Right click | its entry datablocks, to open | the other datablocks its `dbx.exec` session journaled |
 
@@ -107,8 +117,9 @@ reached by its full name, and dbx anchors are classes' full names.
 
 ### Choosing what to show
 
-Three settings narrow the view. Only `--filter` applies to both journals,
-and it applies differently to each:
+Three settings narrow the view. Only `--filter` applies to every journal,
+and it applies differently to each: in the exec journal it matches each
+command's row; in the other two, as below.
 
 | Setting | **Pipelines** | **Datablocks** |
 |---|---|---|
@@ -133,8 +144,10 @@ matches a value that contains it, or that a regular expression finds in it:
 `tag=train` contains, `tag=^myproj\.` starts with, `event=build:end|note`
 alternates. A pattern with `*` or `?` and no regex characters is a glob,
 matched against the whole value: `tag=myproj.*` is a regex, `tag=myproj*` a
-glob. Inside a dict column, `spec=lr=0.1` matches a spec whose `lr` is 0.1. A
-key the journal has no column for shows nothing. A comma splits only before
+glob. Inside a dict column, `spec=lr=0.1` matches a spec whose `lr` is 0.1;
+`var=` is the same as `spec=`, so `var=name=nuplan-v1.1_test_traffic` finds a
+pipeline by its preset name. A key the journal has no column for shows
+nothing: there is no `name` column. A comma splits only before
 another `key=`.
 
 What that means in each journal:
@@ -161,13 +174,13 @@ Pipelines only. The **all pipelines** menu, or a flag at the start:
 | Menu | Flag | Keeps a pipeline whose entry datablock's own journal has |
 |---|---|---|
 | all pipelines | | -- (every pipeline created) |
-| pipelines with created entrypoints | `--pipelines-with-created-entrypoints-only` | any entry at all: a build begun, failed or finished, a note, a clear, a ship |
+| pipelines with journaled entrypoints | `--pipelines-with-journaled-entrypoints-only` | any build journal entry, whatever its event: a build begun, failed or finished, a note, a clear, a ship -- what `dbx.pipejournal(journaled_entrypoints_only=True)` keeps |
 | pipelines with constructed entrypoints | `--pipelines-with-constructed-entrypoints-only` | built, redirected, copied in, updated, touched, noted, or an `--ece` event |
 
 It is checked after `--filter`, so only the pipelines the filter keeps have
 their entry datablocks' journals read. Each pipeline kept lists only those
-entry datablocks. A pipeline without a created entrypoint never did anything
-with what it created. Neither says whether a datablock has its data now: that
+entry datablocks. A pipeline without a journaled entrypoint never did anything
+with what it created: its tree was only computed, for a hash or a survey, say. Neither says whether a datablock has its data now: that
 is `dblk.valid()`, which would mean instantiating every entry datablock.
 Neither can see a datablock that reaches an earlier build only by
 **specialization**: specialization writes nothing to the datablock's own
@@ -403,7 +416,7 @@ documents, a change of subject.
 ```
 --journal [pipelines|exec|ANCHOR]          the pipelines, the dbx.exec commands, or ANCHOR's datablocks
 --filter 'key=pattern, ...'                filter the journal (regex, matched anywhere in the column)
---pipelines-with-created-entrypoints-only       only pipelines with an entry datablock that left a journal entry
+--pipelines-with-journaled-entrypoints-only       only pipelines with an entry datablock that wrote a build journal entry
 --pipelines-with-constructed-entrypoints-only   only pipelines with a constructed entry datablock
 --ece EVENT ...                            also count these events as constructed (`ckpt`)
 --remote-python PATH                       the python on the datalake's host that read runs in
@@ -463,6 +476,13 @@ Each holds `points.jsonl` (the texts), `embeddings.npy`, `layout.npy`, and
 `meta.json` naming the embedding model; `notes.json` keeps the arrows'
 names, and `--docs` corpora `words.json`, the turns' names. `--data`
 puts it elsewhere.
+
+A `--journal` corpus is **slim**: its `points.jsonl` keeps of each point only
+its key, the text it was embedded from, and its link -- what its vector and
+place are made of -- as the journal gives the rest again at every load. It is
+written only when a point is added or changes, never for a filter. A corpus
+written whole before is rewritten slim once (a datalake's pipelines: 523 MB
+to 21 MB).
 
 ### Specializing
 

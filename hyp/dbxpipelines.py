@@ -7,7 +7,7 @@ it was created to. Each row is a point, embedded from the pipeline's class
 
 Right click opens the row. Its header has two menus: the pipeline journal's
 other entries with the same tag, by datetime, to switch to; and the
-entrypoints dbx found constructed (`pipejournal(constructed_only=True)`), each
+entrypoints dbx found constructed (`pipejournal(constructed_entrypoints_only=True)`), each
 opening its own journal in a window over this one. Both are read in the
 background once the points are up.
 
@@ -453,19 +453,20 @@ def _entries_(df, progress, msg, n_workers):
 
 
 # Which pipelines `--journal` shows, by their entry datablocks: `ENTRYPOINTS[0]` all of them, else
-# those with one created -- any entry at all in its own journal -- or constructed: built, redirected,
+# those with one journaled -- that has written any build journal entry, as `dbx.pipejournal(journaled_entrypoints_only=True)`
+# keeps it -- or constructed: built, redirected,
 # copied in, updated, touched or noted, or with an --ece event.
-ENTRYPOINTS = ("all", "created", "constructed")
+ENTRYPOINTS = ("all", "journaled", "constructed")
 
 
 def pipelines(progress=print, n_workers=16, filters=None, entrypoints="all", extra_events=()):
     """Every pipeline in dbx's datalake, from `dbx.pipejournal()`, newest first.
 
-    *entrypoints*, `'created'` or `'constructed'` (`ENTRYPOINTS`), keeps the
+    *entrypoints*, `'journaled'` or `'constructed'` (`ENTRYPOINTS`), keeps the
     pipelines with an entry datablock that was, each with only those
-    entrypaths, as `dbx.pipejournal(created_only=True)` or
-    `(constructed_only=True)` keeps them; *extra_events* count as constructed.
-    Created is any entry at all in the entry datablock's own journal.
+    entrypaths, as `dbx.pipejournal(journaled_entrypoints_only=True)` or
+    `(constructed_entrypoints_only=True)` keeps them; *extra_events* count as constructed.
+    Journaled is any entry at all in the entry datablock's own journal.
     Checked after *filters*, so only the pipelines they keep have their entry
     datablocks' journals read, and before the specs and renderings are, and
     embedded.
@@ -488,23 +489,23 @@ def pipelines(progress=print, n_workers=16, filters=None, entrypoints="all", ext
     if entrypoints not in ENTRYPOINTS:
         raise ValueError(f"entrypoints={entrypoints!r}: one of {ENTRYPOINTS}")
     if entrypoints != "all" and len(df):
-        df = _constructed_(pd.DataFrame(df).reset_index(drop=True), progress, n_workers, extra_events, created=entrypoints == "created")
+        df = _constructed_(pd.DataFrame(df).reset_index(drop=True), progress, n_workers, extra_events, journaled=entrypoints == "journaled")
     return _entries_(df, progress, f"reading the specs and renderings of {len(df):,} pipelines", n_workers)
 
 
-def _constructed_(df, progress, n_workers, extra_events=(), created=False):
-    """The rows of *df* -- pipelines, with their `entrypaths` -- that have a constructed one -- *created*, a created one -- each with only those."""
+def _constructed_(df, progress, n_workers, extra_events=(), journaled=False):
+    """The rows of *df* -- pipelines, with their `entrypaths` -- that have a constructed one -- *journaled*, a journaled one -- each with only those."""
     dbx = _dbx_()
     entrypaths = [list(ps) if isinstance(ps, (list, tuple, np.ndarray)) else [] for ps in df["entrypaths"]]
     every = {p for ps in entrypaths for p in ps}
-    progress(f"which of {len(every):,} entry datablocks of {len(df):,} pipelines were {'created' if created else 'constructed'}")
+    progress(f"which of {len(every):,} entry datablocks of {len(df):,} pipelines were {'journaled' if journaled else 'constructed'}")
     kept_paths = dbx.PipeJournal._constructed_entrypaths_(every,
                                                     datalake=datalake(),
                                                     storage_options=dbx.default_storage_options(),
                                                     n_workers=n_workers,
                                                     log=dbx.journals.Datalog(),
                                                     extra_events=extra_events,
-                                                    created=created)
+                                                    created=journaled)
     kept = [[p for p in ps if p in kept_paths] for ps in entrypaths]
     out = df.assign(entrypaths=pd.Series(kept, index=df.index, dtype=object))
     return out[[bool(ps) for ps in kept]].reset_index(drop=True)
@@ -623,9 +624,9 @@ def journal_source(anchor=None, filters=None, n_workers=16, entrypoints="all", e
 
 
 def entrypoints_of(args):
-    """`ENTRYPOINTS`' choice of the command line: --pipelines-with-created-entrypoints-only, --pipelines-with-constructed-entrypoints-only, or neither."""
-    if getattr(args, "pipelines_with_created_entrypoints_only", False):
-        return "created"
+    """`ENTRYPOINTS`' choice of the command line: --pipelines-with-journaled-entrypoints-only, --pipelines-with-constructed-entrypoints-only, or neither."""
+    if getattr(args, "pipelines_with_journaled_entrypoints_only", False):
+        return "journaled"
     if getattr(args, "pipelines_with_constructed_entrypoints_only", False):
         return "constructed"
     return "all"
@@ -670,7 +671,7 @@ def journal_entries(n_workers=16):
 
 def constructed_entrypaths(n_workers=16, extra_events=()):
     """`{anchorkeypath: [entrypath]}`: each pipeline's entry blocks that were built, redirected or noted -- or have an event of *extra_events*."""
-    df = _dbx_().pipejournal(constructed_only=True, extra_construction_events=extra_events, n_workers=n_workers)
+    df = _dbx_().pipejournal(constructed_entrypoints_only=True, extra_construction_events=extra_events, n_workers=n_workers)
     if not len(df):
         return {}
     return {str(r["anchorkeypath"]): [str(p) for p in r["entrypaths"]] for _, r in df.iterrows()}
@@ -765,10 +766,13 @@ def session_blocks(row, n_workers=16):
     if _is_blank_(session) or not lake:
         return []
     options = dbx.default_storage_options()
-    paths = dbx.BuildJournal.session_entries(session, datalake=rebase(lake, url), storage_options=options)
-    if not paths:
+    here = rebase(lake, url)
+    refs = dbx.BuildJournal.session_entries(session, datalake=here, storage_options=options)
+    if not refs:
         return []
-    df = pd.DataFrame(dbx.BuildJournal.read_frame([rebase(p, url) for p in paths], storage_options=options, n_workers=n_workers))
+    # References to entries -- anchor, hash, id -- not their files' paths, but for a session indexed before references
+    # were: read_refs reads both, wherever each entry is filed now, a compacted anchor's included.
+    df = pd.DataFrame(dbx.BuildJournal.read_refs(refs, storage_options=options, n_workers=n_workers, read_from=here))
     blocks = {}
     for _, r in df.iterrows():
         if not _is_blank_(r.get("anchorkeypath")) and "/.pipelines/" not in str(r.get("entry_path", "")):
@@ -1369,6 +1373,8 @@ class HypDbxJournal(Hyp):
     """
 
     title = "hyp: dbx pipelines"
+    # A journal's rows are read again at every load: the corpus keeps only what its embeddings are of.
+    SLIM = True
     HINTS = {
         "pipelines": "click: open · right-click: entry datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
         "anchor": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
@@ -1409,7 +1415,7 @@ class HypDbxJournal(Hyp):
         self.anchor = anchor_of(getattr(args, "journal", None))
         self.filters = parse_filters(getattr(args, "filter", None))
         # Which pipelines, by their entry datablocks (ENTRYPOINTS): the pipelines menu, and
-        # --pipelines-with-created-entrypoints-only or --pipelines-with-constructed-entrypoints-only.
+        # --pipelines-with-journaled-entrypoints-only or --pipelines-with-constructed-entrypoints-only.
         self.entrypoints = entrypoints_of(args)
         super().__init__(engine, worker, args)
         self.anchors = None  # every anchor of the datalake, for the journal menu; None until read
@@ -1483,7 +1489,7 @@ class HypDbxJournal(Hyp):
         self.switch(anchor, self.filters if anchor == self.anchor else {})
 
     ENTRYPOINTS_SAID = {"all": "all pipelines",
-                        "created": "pipelines with created entrypoints",
+                        "journaled": "pipelines with journaled entrypoints",
                         "constructed": "pipelines with constructed entrypoints"}
 
     def _entrypoints_label_(self):
@@ -1538,7 +1544,7 @@ class HypDbxJournal(Hyp):
                 engine.switch(opened, source)
             else:
                 progress(f"opening the corpus at {data}")
-                engine.switch(store.Store(data, options), source)
+                engine.switch(store.Store(data, options, slim=self.SLIM), source)
             engine.start(progress)
             events.put(("snapshot", (engine.snapshot(), None)))
             progress("ready")

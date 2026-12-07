@@ -52,12 +52,15 @@ class Engine:
         # narrowed it, its file went) is kept, embedding and all, but not shown.
         self.keys = None
         self._shown_ = None  # (indices, layout) of the points shown, where not all are
+        # Whether the store holds anything its files do not: what a save writes, and only then. A corpus of a
+        # datalake's journal is hundreds of MB over ssh, and a filter, which changes only what is shown, changes none.
+        self._dirty_ = False
 
     def switch(self, store, source):
         """Another corpus: *store*, synced from *source*. `start` brings it up to date."""
         with self.lock:
             self.store, self.source = store, source
-            self.keys, self._shown_ = None, None
+            self.keys, self._shown_, self._dirty_ = None, None, False
 
     def start(self, progress=print):
         """Make the models available and bring the store up to date."""
@@ -72,11 +75,12 @@ class Engine:
                 points = s.points
                 s.reset(self.embedder.name)
                 s.add(
-                    [p["text"] for p in points],
-                    [p["summary"] for p in points],
-                    self.embedder([p.get("embed", p["text"]) for p in points]),
+                    [p.get("text", "") for p in points],
+                    [p.get("summary", "") for p in points],
+                    self.embedder([p.get("embed", p.get("text", "")) for p in points]),
                     [{k: v for k, v in p.items() if k not in ("text", "summary", "added")} for p in points],
                 )
+                self._dirty_ = True
             if not len(s):
                 s.reset(self.embedder.name)
             previous = s.layout
@@ -87,13 +91,15 @@ class Engine:
                 texts, _ = seeds.texts_and_topics()
                 progress(f"embedding {len(texts)} seed texts")
                 s.add(texts, list(texts), self.embedder(texts))
+                self._dirty_ = True
             if self._shown_indices_() is not None:
                 self._lay_out_shown_(progress)
             elif s.layout is None or len(s.layout) != len(s) or moved:
                 progress("computing hyperbolic UMAP layout")
                 keep = previous if previous is not None and len(previous) <= len(s) else None
                 s.layout = layout.compute(s.embeddings, previous=keep, seed=self.seed, links=_links_(s.points))
-            s.save()
+                self._dirty_ = True
+            self._save_(progress)
 
     def reload(self, progress=print):
         """Read the source again -- new entries embedded, changed ones re-embedded -- and lay everything out afresh."""
@@ -106,7 +112,8 @@ class Engine:
             else:
                 progress(f"computing hyperbolic UMAP layout of {len(s)} texts")
                 s.layout = layout.compute(s.embeddings, seed=self.seed, links=_links_(s.points))
-            s.save()
+                self._dirty_ = True
+            self._save_(progress)
 
     def reembed(self, progress=print):
         """Embed the whole corpus afresh and lay it out anew: from the source where there is one, else the texts stored.
@@ -123,8 +130,8 @@ class Engine:
                 entries = self.source(progress)
                 rows = [(e.text, e.summary, {"key": e.key, "embed": e.embed, **e.extra}, e.embed) for e in entries]
             else:
-                rows = [(p["text"], p["summary"], {k: v for k, v in p.items() if k not in ("text", "summary", "added")},
-                         p.get("embed", p["text"])) for p in s.points]
+                rows = [(p.get("text", ""), p.get("summary", ""), {k: v for k, v in p.items() if k not in ("text", "summary", "added")},
+                         p.get("embed", p.get("text", ""))) for p in s.points]
             vecs = self._embed_([r[3] for r in rows], progress, f"re-embedding {len(rows)} texts with {self.embedder.name}")
             notes = s.notes
             s.reset(self.embedder.name)
@@ -155,7 +162,8 @@ class Engine:
                 progress("updating the layout")
                 keep = previous if previous is not None and len(previous) <= len(s) else None
                 s.layout = layout.compute(s.embeddings, previous=keep, seed=self.seed, links=_links_(s.points))
-            s.save()
+                self._dirty_ = True
+            self._save_(progress)
             return moved
 
     def arrow_notes(self, i, js, ask, progress=print):
@@ -175,7 +183,7 @@ class Engine:
             s = self.store
             points, embeddings, _ = self._rows_()
             units = arrows.unit_rows(embeddings)
-            embeds = [p.get("embed", p["text"]) for p in points]
+            embeds = [p.get("embed", p.get("text", "")) for p in points]
             keys = [hashlib.sha1(f"{len(points)}\0{embeds[i]}\0{embeds[j]}".encode()).hexdigest()[:20] for j in js]
             notes = [s.notes.get(k) for k in keys]
             name = s.embedder
@@ -273,7 +281,14 @@ class Engine:
             if e.key in index:
                 # Text and summary may change without the embedding changing:
                 # a pipeline run again keeps its spec but gains a datetime.
-                s.points[index[e.key]].update(text=e.text, summary=e.summary, embed=e.embed, **e.extra)
+                p, now = s.points[index[e.key]], dict(text=e.text, summary=e.summary, embed=e.embed, **e.extra)
+                differ = [k for k, v in now.items() if p.get(k) != v]
+                if differ:
+                    p.update(now)
+                    # Written again only for what is stored: of a slim store's point, only its KEPT fields.
+                    self._dirty_ = self._dirty_ or any(not s.slim or k in s.KEPT for k in differ)
+        if todo:
+            self._dirty_ = True
         if not todo:
             progress("source: nothing new" if not relinked else "source: links changed")
             return relinked
@@ -282,6 +297,13 @@ class Engine:
         if new:
             s.add([e.text for e in new], [e.summary for e in new], vecs[: len(new)], [{"key": e.key, "embed": e.embed, **e.extra} for e in new])
         return True
+
+    def _save_(self, progress):
+        """Write the store, if it holds anything its files do not."""
+        if self._dirty_ or self.store.fat:
+            progress("saving the corpus")
+            self.store.save()
+            self._dirty_ = False
 
     def _embed_(self, texts, progress, msg, batch=64):
         """*texts* embedded, *batch* at a time, saying *msg* with the count done: one row each."""
@@ -314,8 +336,8 @@ class Engine:
         with self.lock:
             points, embeddings, positions = self._rows_()
             return Snapshot(
-                texts=tuple(p["text"] for p in points),
-                summaries=tuple(p["summary"] for p in points),
+                texts=tuple(p.get("text", "") for p in points),
+                summaries=tuple(p.get("summary", "") for p in points),
                 positions=positions,
                 neighbors=layout.nearest(embeddings, NEIGHBORS) if len(points) else np.zeros((0, 0), dtype=int),
                 points=tuple(dict(p) for p in points),

@@ -291,7 +291,7 @@ def test_a_compacted_entrypoint_still_counts_as_constructed(lake):
     unbuilt.create()
     built.entrypoint.build()
     BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
-    assert list(PipeJournal.collect(constructed_only=True)['hash']) == [built.hash]
+    assert list(PipeJournal.collect(constructed_entrypoints_only=True)['hash']) == [built.hash]
 
 
 @pytest.mark.parametrize('parallelization', ['inline', 'multithreading'])

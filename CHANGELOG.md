@@ -25,10 +25,10 @@ All notable changes to this project will be documented in this file.
   `anchor`, `key`, `env`, the old `kwargs` and `dfn` -- `env()`, and `quote()` / `cite()`. The README's Datablock
   basics moved there, updated from `TOPICFILES` to `TOPICS` markers; DATASTACKS.md's "VAR vs Runtime Parameters"
   points there.
-- **`dbx.pipejournal(created_only=True)`: the pipelines whose entry datablocks left a journal entry.** Looser than
-  `constructed_only`: an entrypoint counts for any entry at all in its own journal -- a build begun, failed or finished,
+- **`dbx.pipejournal(journaled_entrypoints_only=True)`: the pipelines whose entry datablocks left a journal entry.** Looser than
+  `constructed_entrypoints_only`: an entrypoint counts for any entry at all in its own journal -- a build begun, failed or finished,
   a note, a clear, a ship -- so a pipeline dropped by it never did anything with what it created. Also
-  `PipeJournal.collect(created_only=True)`. It replaces `valid_only` and `PipeJournal.VALID_EVENTS`: whether a
+  `PipeJournal.collect(journaled_entrypoints_only=True)`. It replaces `valid_only` and `PipeJournal.VALID_EVENTS`: whether a
   datablock has its data is `dblk.valid()`, which a journal cannot answer.
 - **hyp: the `dbx.exec` commands, `hyp --journal exec`.** Every command in `dbx.execjournal()` is a point, labeled
   by its `# comment` and embedded by it and the command; its window shows its record, the datablocks its session
@@ -38,9 +38,10 @@ All notable changes to this project will be documented in this file.
   window's tag first: picking one opens how the two differ (`BuildJournalFrame.diff`), and **several** opens the diff
   window with every hash of the tag picked, as the **diff** button did. A datablock's are read from its anchor's
   build journal, once.
-- **hyp: pipelines by their entry datablocks.** `hyp --journal --pipelines-with-created-entrypoints-only` and
+- **hyp: pipelines by their entry datablocks.** `hyp --journal --pipelines-with-journaled-entrypoints-only` (an entry
+  datablock that wrote any build journal entry; `dbx.pipejournal(journaled_entrypoints_only=True)`) and
   `--pipelines-with-constructed-entrypoints-only`, and the **all pipelines** menu in the top bar, show only the
-  pipelines with a created, or constructed, entry datablock -- checked after `--filter` and before anything is
+  pipelines with a journaled, or constructed, entry datablock -- checked after `--filter` and before anything is
   embedded. They replace `--pipelines-valid-entrypoints-only` and `--pipelines-constructed-entrypoints-only`.
   `--filter` now filters the pipelines too, and `--ece` is taken with any `--journal`. HYP.md is rewritten: a
   quickstart, and the pipelines and datablocks journals contrasted.
@@ -95,7 +96,7 @@ All notable changes to this project will be documented in this file.
   class that does not import here -- renamed, removed, or importable only at a pinned revision -- was reported as
   `compacted: class no longer imports`, as if its entries were dropped for it; it is `compacted`, and with
   `unjournaled=True` its row's new `note` says `not importable here; JOURNAL unchecked`.
-- **`construct_only` is `constructed_only`**, in `dbx.pipejournal` and `PipeJournal.collect`, as hyp's
+- **`construct_only` is `constructed_entrypoints_only`**, in `dbx.pipejournal` and `PipeJournal.collect`, as hyp's
   `--pipelines-with-constructed-entrypoints-only` says it. The old name, and `valid_only` and `built_only`, raise a
   `TypeError` saying what replaced them, rather than pass on as a column filter that matches nothing.
 - **`Datastack` has a module of its own, `dbx.datastacks`, and DATASTACK.md is DATASTACKS.md.** `Datastack`,
@@ -162,6 +163,15 @@ All notable changes to this project will be documented in this file.
   `subsignature` or `norm` column.
 
 ### Fixed
+- **hyp: a window's session datablocks, from a `dbx.exec` session's index of references.** The index has held
+  references to entries (anchor, hash, id) since they replaced paths, and hyp read them as files' paths: every one
+  was skipped, and no session datablock was listed. They are read with `BuildJournal.read_refs`, which finds an entry
+  wherever it is filed now, a compacted anchor's included.
+- **hyp: a compacted datablock's window shows its entries,** read from its anchor's compacted journal.
+- **hyp: a filter no longer rewrites the corpus.** Every load wrote the whole corpus back to the datalake, 560 MB
+  over ssh for one's pipelines, under "computing hyperbolic UMAP layout"; it is written only when a point is added
+  or changes, as "saving the corpus". A `--journal` corpus is slim, too: of each point it keeps only its key,
+  embedding text and link, as its journal gives the rest at every load -- 523 MB of points to 21 MB.
 - **hyp: a pipeline's label keeps a preset name with dots in it.** The label cut the tag at its last `.`, so
   `sctx.dbx.pipelines.sc_clips:nuscenes-v1.0_val` read `0_val`; it now cuts the module off before the `:` only, and
   reads `sc_clips:nuscenes-v1.0_val`. The line under it no longer repeats the preset name the label ends with.

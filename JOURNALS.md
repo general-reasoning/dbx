@@ -32,7 +32,7 @@ dbx.pprint "dbx.execjournal.UNSAFE_compact(dry_run=True)"                  # com
 
 # Pipelines: one row each, newest first
 dbx.pprint "dbx.pipejournal()"
-dbx.pprint "dbx.pipejournal(created_only=True)"               # those whose entry datablocks left an entry
+dbx.pprint "dbx.pipejournal(journaled_entrypoints_only=True)"               # those whose entry datablocks left an entry
 dbx.pprint "dbx.pipejournal(anchor='Train', iloc=0)['entrypaths']"
 dbx.pprint "dbx.pipejournal.UNSAFE_compact(dry_run=True)"     # compact: each pipeline class's files into one
 
@@ -68,7 +68,7 @@ dbx.pprint "dbx.buildjournal.UNSAFE_compact(dry_run=True, n_workers=32)"        
   ```bash
   export DBX_DATALAKE=ssh://lakehost/data/lake
   export DBX_STORAGE_OPTIONS="config=$HOME/.dbx/lake.ssh.config"
-  dbx.pprint "dbx.pipejournal(created_only=True)"
+  dbx.pprint "dbx.pipejournal(journaled_entrypoints_only=True)"
   ```
 
   `DBX_STORAGE_OPTIONS` goes with whatever `DBX_DATALAKE` names, so one left
@@ -141,7 +141,7 @@ revisions. The rows are numbered 0..N-1, newest first; `loc=` and `iloc=` are
 positions.
 
 ```python
-dbx.pipejournal(loc=None, *, iloc=None, constructed_only=False, created_only=False,
+dbx.pipejournal(loc=None, *, iloc=None, constructed_entrypoints_only=False, journaled_entrypoints_only=False,
                 extra_construction_events=(), datalake=None, **filters)
 ```
 
@@ -153,17 +153,17 @@ pipeline left with none:
 
 | | an entrypath is kept when its datablock's journal has | its entry datablock is |
 |---|---|---|
-| `created_only=True` | any entry at all: a build begun, failed or finished, a note, a clear, a ship... | created |
-| `constructed_only=True` | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | constructed |
+| `journaled_entrypoints_only=True` | any entry at all: a build begun, failed or finished, a note, a clear, a ship... | journaled |
+| `constructed_entrypoints_only=True` | `build:end`, `UNSAFE_redirect`, `UNSAFE_copy_from:END`, `update`, `touch` or `note` | constructed |
 
-A pipeline dropped by `created_only` never did anything with what it created.
+A pipeline dropped by `journaled_entrypoints_only` never did anything with what it created.
 Constructed is stricter, but it is still not *valid*: whether a datablock has
 its data now -- not cleared since, nor its build failed -- is answered only by
 the datablock itself, `dblk.valid()`, which needs it instantiated, and is not
 asked here. `extra_construction_events` adds events that count for
-`constructed_only`: `'ckpt'` takes a still that has checkpointed without finishing
-its build. `created_only` counts every event already. Given both,
-`constructed_only` decides.
+`constructed_entrypoints_only`: `'ckpt'` takes a still that has checkpointed without finishing
+its build. `journaled_entrypoints_only` counts every event already. Given both,
+`constructed_entrypoints_only` decides.
 
 **Reading a journaled pipeline's `entrypoint`, `entry` or `entrypath` writes an
 entry**, since each creates the tree: the entry's `datetime` moves to the read,
@@ -296,7 +296,8 @@ All the readers -- `execjournal`, `pipejournal`, `buildjournal`,
 | `[p, q]` / `(p, q)` | any of them / all of them |
 
 `date=` matches the rows whose `datetime` falls on that day; `datetime=`
-matches exactly. A filter on a column the frame lacks returns an **empty**
+matches exactly. `var=` is `spec=`: `var='name=orchard_small'` keeps the rows
+whose spec -- the VAR's fields -- has `name` `orchard_small`. A filter on a column the frame lacks returns an **empty**
 frame; it does not raise. On pipelines, the rows are filtered before they are
 grouped.
 

@@ -2255,6 +2255,14 @@ def main(argv=None):
                          help="the pipelines, or an ANCHOR's journal, filtered: each KEY a column, each PATTERN a regex "
                               "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; "
                               "the filter field in the top bar changes it")
+    which = journal.add_mutually_exclusive_group()
+    which.add_argument("--pipelines-constructed-entrypoints-only", action="store_true",
+                       help="only the pipelines with an entry datablock that was constructed -- built, redirected, copied "
+                            "in, updated, touched or noted, or with an --extra-construction-events event -- checked before "
+                            "any is embedded; the pipelines menu in the top bar changes it")
+    which.add_argument("--pipelines-valid-entrypoints-only", action="store_true",
+                       help="only the pipelines with an entry datablock that has its data: built without an exception, "
+                            "redirected, or copied in -- not merely noted or touched")
     journal.add_argument("--extra-construction-events", "--ece", nargs="+", default=[], metavar="EVENT",
                          help="with the pipelines: events that also make an entry datablock count as constructed -- each alone, "
                               "or followed by = or : and the rest: `--ece ckpt` takes a datablock that has checkpointed "
@@ -2278,10 +2286,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     cls = Hyp
-    pipelines = args.journal in ("pipelines", ".pipelines")
     if args.journal is not None and args.docs:
         ap.error("--journal and --docs are two corpora: one at a time")
-    if args.extra_construction_events and not pipelines:
+    if (args.pipelines_constructed_entrypoints_only or args.pipelines_valid_entrypoints_only) and args.journal is None:
+        ap.error("--pipelines-constructed-entrypoints-only and --pipelines-valid-entrypoints-only pick the pipelines of --journal")
+    if args.extra_construction_events and args.journal is None:
         ap.error("--extra-construction-events is for the entry datablocks of --journal's pipelines")
     if args.dir is not None and not args.docs:
         ap.error("--dir is the directory --docs scans")

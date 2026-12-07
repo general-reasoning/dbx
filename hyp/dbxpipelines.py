@@ -45,16 +45,18 @@ HEAD_COLUMNS = ("anchor", "tag", "key", "event", "datetime", "entrypaths")
 TAIL_COLUMNS = ("gitrepo", "entry_path", "wrkrepo")
 # Columns holding what the block recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
-# below the table -- cite first, and dfn right after it; env, the
-# environment, last. The note is shown in the table, right after what can be
+# below the table -- cite first, and dfn, which only entries from before
+# 2026-11 record, right after it; env, the environment, last. `ops` -- the
+# operational kwargs, against `spec`, the identity -- is what entries from
+# before its rename record as `kwargs`, and is shown under its name now. The note is shown in the table, right after what can be
 # read from the block: NOTE_AFTER.
-SIDE_FILES = ("cite", "dfn", "spec", "kwargs", "signature", "type", "repr", "quote", "env")
+SIDE_FILES = ("cite", "dfn", "spec", "ops", "kwargs", "signature", "type", "repr", "quote", "env")
 # The note follows the first of these the row has: as dbx records it.
 NOTE_AFTER = ("slices", "paths", "topics")
 # Side files shown deslashed: a dfn's speclines are dumped with their quotes escaped.
 DESLASHED = ("dfn",)
 # Those that are yaml dumps of dicts: shown as the dicts they hold.
-DICT_FILES = ("spec", "dfn", "kwargs", "env")
+DICT_FILES = ("spec", "dfn", "ops", "kwargs", "env")
 # Path columns shown relative to the datalake, which is shown once.
 LAKE_PATHS = ("anchorkeypath", "entrypaths")
 # Columns holding a dict's repr: shown one key per line.
@@ -336,6 +338,8 @@ def var_name(row):
 def entry(row):
     """One `dbx.pipejournal()` row, or any journal row, with its side files read, as an Entry."""
     row = {k: v for k, v in dict(row).items() if not _is_blank_(v)}
+    if "kwargs" in row and "ops" not in row:  # as dbx reads an entry from before the rename
+        row["ops"] = row.pop("kwargs")
     url = row.get("entry_path", "")
     read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url))}
     sides = {c: shown.replace("\\", "") if c in DESLASHED else shown for c, (shown, _) in read.items()}
@@ -436,8 +440,22 @@ def _entries_(df, progress, msg, n_workers):
     return out
 
 
-def pipelines(progress=print, n_workers=16, filters=None):
+# Which pipelines `--journal` shows, by their entry datablocks: `ENTRYPOINTS[0]` all of them, else
+# those with one constructed -- built, redirected, copied in, updated, touched or noted, or with an
+# --ece event -- or valid: with its data, built without an exception, redirected or copied in.
+ENTRYPOINTS = ("all", "constructed", "valid")
+
+
+def pipelines(progress=print, n_workers=16, filters=None, entrypoints="all", extra_events=()):
     """Every pipeline in dbx's datalake, from `dbx.pipejournal()`, newest first.
+
+    *entrypoints*, `'constructed'` or `'valid'` (`ENTRYPOINTS`), keeps the
+    pipelines with an entry datablock that was, each with only those
+    entrypaths, as `dbx.pipejournal(construct_only=True)` or
+    `(valid_only=True)` keeps them; *extra_events* count as constructed.
+    Checked after *filters*, so only the pipelines they keep have their entry
+    datablocks' journals read, and before the specs and renderings are, and
+    embedded.
 
     *filters* -- `{column: pattern}`, as `parse_filters` makes them -- keep
     the pipelines whose column matches its pattern anywhere, as a regex
@@ -454,7 +472,29 @@ def pipelines(progress=print, n_workers=16, filters=None):
     df = dbx.pipejournal(n_workers=n_workers, progress=_counted_(progress, "dbx.pipejournal()"))
     if filters:
         df = dbx.journals.filter_journal_frame(pd.DataFrame(df), **filters)
+    if entrypoints not in ENTRYPOINTS:
+        raise ValueError(f"entrypoints={entrypoints!r}: one of {ENTRYPOINTS}")
+    if entrypoints != "all" and len(df):
+        df = _constructed_(pd.DataFrame(df).reset_index(drop=True), progress, n_workers, extra_events, valid=entrypoints == "valid")
     return _entries_(df, progress, f"reading the specs and renderings of {len(df):,} pipelines", n_workers)
+
+
+def _constructed_(df, progress, n_workers, extra_events=(), valid=False):
+    """The rows of *df* -- pipelines, with their `entrypaths` -- that have a constructed one -- *valid*, a valid one -- each with only those."""
+    dbx = _dbx_()
+    entrypaths = [list(ps) if isinstance(ps, (list, tuple, np.ndarray)) else [] for ps in df["entrypaths"]]
+    every = {p for ps in entrypaths for p in ps}
+    progress(f"which of {len(every):,} entry datablocks of {len(df):,} pipelines were {'valid' if valid else 'constructed'}")
+    kept_paths = dbx.PipeJournal._constructed_entrypaths_(every,
+                                                    datalake=datalake(),
+                                                    storage_options=dbx.default_storage_options(),
+                                                    n_workers=n_workers,
+                                                    log=dbx.journals.Datalog(),
+                                                    extra_events=() if valid else extra_events,
+                                                    valid=valid)
+    kept = [[p for p in ps if p in kept_paths] for ps in entrypaths]
+    out = df.assign(entrypaths=pd.Series(kept, index=df.index, dtype=object))
+    return out[[bool(ps) for ps in kept]].reset_index(drop=True)
 
 
 def blocks(anchor, progress=print, n_workers=16, filters=None):
@@ -508,11 +548,21 @@ def corpus_dir(anchor=None):
     return f"{lake}/.hyp" if anchor is None else f"{lake}/.hyp/anchors/{anchor}"
 
 
-def journal_source(anchor=None, filters=None, n_workers=16):
-    """The corpus source of a journal: the pipelines, or *anchor*'s blocks, with *filters*."""
+def journal_source(anchor=None, filters=None, n_workers=16, entrypoints="all", extra_events=()):
+    """The corpus source of a journal: the pipelines -- by their *entrypoints* (`ENTRYPOINTS`) -- or *anchor*'s blocks, with *filters*."""
     if anchor is None:
-        return lambda progress: pipelines(progress, n_workers=n_workers, filters=filters)
+        return lambda progress: pipelines(progress, n_workers=n_workers, filters=filters, entrypoints=entrypoints,
+                                          extra_events=extra_events)
     return lambda progress: blocks(anchor, progress, n_workers=n_workers, filters=filters)
+
+
+def entrypoints_of(args):
+    """`ENTRYPOINTS`' choice of the command line: --pipelines-valid-entrypoints-only, --pipelines-constructed-entrypoints-only, or neither."""
+    if getattr(args, "pipelines_valid_entrypoints_only", False):
+        return "valid"
+    if getattr(args, "pipelines_constructed_entrypoints_only", False):
+        return "constructed"
+    return "all"
 
 
 def parse_filters(text):
@@ -1254,18 +1304,26 @@ class HypDbxJournal(Hyp):
 
     @classmethod
     def __source__(cls, args):
-        return journal_source(anchor_of(getattr(args, "journal", None)), parse_filters(getattr(args, "filter", None)), args.n_workers)
+        return journal_source(anchor_of(getattr(args, "journal", None)), parse_filters(getattr(args, "filter", None)), args.n_workers,
+                              entrypoints_of(args),
+                              tuple(getattr(args, "extra_construction_events", None) or ()))
 
     def __init__(self, engine, worker, args=None):
 
         self.anchor = anchor_of(getattr(args, "journal", None))
         self.filters = parse_filters(getattr(args, "filter", None))
+        # Which pipelines, by their entry datablocks (ENTRYPOINTS): the pipelines menu, and
+        # --pipelines-constructed-entrypoints-only or --pipelines-valid-entrypoints-only.
+        self.entrypoints = entrypoints_of(args)
         super().__init__(engine, worker, args)
         self.anchors = None  # every anchor of the datalake, for the journal menu; None until read
         self.journal_menu = Dropdown(self._journal_label_(), self._journal_items_, self._pick_journal_, empty="no anchors")
         self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key=pattern, ...",
                                       text=format_filters(self.filters))
-        self.controls = [self.journal_menu, self.filter_field]  # right to left from points: the journal, then its filter
+        # Set before the pipelines are picked from the journal menu, it is what they are read with.
+        self.entrypoints_menu = Dropdown(self._entrypoints_label_(), self._entrypoints_items_, self._pick_entrypoints_)
+        # Right to left from points: the journal, its filter, then which pipelines.
+        self.controls = [self.journal_menu, self.filter_field, self.entrypoints_menu]
         self._titled_()
         # A block's tag, under its label on a line of its own; a pipeline's VAR.name and version, before the datetime: listed first.
         self.settings = {"tags": True, "names": True, "versions": True, **self.settings}
@@ -1320,6 +1378,25 @@ class HypDbxJournal(Hyp):
         anchor = anchor_of(value)
         self.switch(anchor, self.filters if anchor == self.anchor else {})
 
+    ENTRYPOINTS_SAID = {"all": "all pipelines",
+                        "constructed": "pipelines: constructed entrypoints",
+                        "valid": "pipelines: valid entrypoints"}
+
+    def _entrypoints_label_(self):
+        return self.ENTRYPOINTS_SAID[self.entrypoints]
+
+    def _entrypoints_items_(self):
+        return [(f"{'•' if e == self.entrypoints else ' '} {self.ENTRYPOINTS_SAID[e]}", e) for e in ENTRYPOINTS]
+
+    def _pick_entrypoints_(self, value):
+        """Which pipelines, by their entry datablocks: read again if they are shown, else when they are picked."""
+        if value == self.entrypoints:
+            return
+        self.entrypoints = value
+        self.entrypoints_menu.label = self._entrypoints_label_()
+        if self.anchor is None:
+            self.switch(None, self.filters)
+
     def _apply_filter_(self, text):
         try:
             filters = parse_filters(text)
@@ -1339,7 +1416,7 @@ class HypDbxJournal(Hyp):
         self.journal = self.constructed = None
         self.sessions, self.execs, self.touched, self.slice_info = {}, {}, {}, {}
         self._read_journals_()
-        data, source = corpus_dir(anchor), journal_source(anchor, self.filters, self.n_workers)
+        data, source = corpus_dir(anchor), journal_source(anchor, self.filters, self.n_workers, self.entrypoints, self.extra_events)
         options = _dbx_().default_storage_options()
         engine, events = self.engine, self.worker.events
 

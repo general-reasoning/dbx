@@ -49,6 +49,7 @@ import fsspec
 import fsspec.asyn
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import tqdm
 import yaml
 
@@ -1469,6 +1470,16 @@ def execjournal(loc=None,
     """
     return read_exec_journal(datalake=datalake, loc=loc, iloc=iloc, storage_options=storage_options,
                              log=log, n_workers=n_workers, index=index, **filter_kwargs)
+
+
+def _no_value_(v) -> bool:
+    """Whether a journal cell holds nothing: None, NaN, empty, or 'None' -- as dbx writes a missing value."""
+    if v is None or (isinstance(v, str) and v in ('', 'None')):
+        return True
+    try:
+        return bool(pd.isna(v))
+    except (TypeError, ValueError):
+        return False
 
 
 def _threads_(fs, n: int) -> int:
@@ -4354,7 +4365,7 @@ class BuildJournal:
         as they are, to `COMPACTED`; the entry files read are removed, with the
         directories under the anchor they leave empty -- an
         entry recording a redirection too, since a block finds its own by
-        hash (`read_hash`), compacted or not. Side files are not touched. *anchors* defaults to `dbx.anchors`, and the anchors are
+        hash (`read_hash`), compacted or not. Side files are not touched. *anchors* -- anchor names, Datablock classes or datablocks, one or several, as `buildjournal` takes them -- default to `dbx.anchors`, and the anchors are
         compacted on a *parallelization* executor of *n_workers*.
 
         The compacted file is written aside, read back and checked against the
@@ -4370,7 +4381,9 @@ class BuildJournal:
             storage_options = default_storage_options()
         if anchors is None:
             anchors = cls._anchors_(datalake, storage_options)
-        anchors = [anchors] if isinstance(anchors, str) else list(anchors)
+        # Named as `buildjournal` takes them: an anchor, a Datablock class, a datablock, or several.
+        one = isinstance(anchors, (str, type)) or hasattr(anchors, 'anchor')
+        anchors = [_anchor_of_(a) for a in ([anchors] if one else anchors)]
         if not anchors:
             return pd.DataFrame(columns=['anchor', 'files', 'entries', 'kept', 'removed', 'compacted', 'dirs'])
         if not dry_run and not UNSAFE_allowed(
@@ -4815,6 +4828,11 @@ class PipeJournal(BuildJournal):
     # redirected, copied in, updated, touched, or noted -- matched exactly here too.
     ENTRYPOINT_EVENTS = ('build:end', 'UNSAFE_redirect', 'UNSAFE_copy_from:END', 'update', 'touch', 'note')
 
+    # The events that make it count under `collect(valid_only=True)`: the entrypoint has its data --
+    # built, redirected to data, or copied in -- as `Datablock.SPECIALIZATION_EVENTS` has it. A
+    # 'build:end' that records an `exception` is a failed build, and does not count.
+    VALID_EVENTS = ('build:end', 'UNSAFE_redirect', 'UNSAFE_copy_from:END')
+
     # 2. Declared API ------------------------------------------------------
 
     @classmethod
@@ -4826,6 +4844,7 @@ class PipeJournal(BuildJournal):
     def collect(cls,
                 *,
                 construct_only: bool = False,
+                valid_only: bool = False,
                 extra_construction_events=(),
                 datalake=None,
                 storage_options=None,
@@ -4852,6 +4871,12 @@ class PipeJournal(BuildJournal):
         well: each an event's name, matching it alone or followed by `=`
         or `:` and the rest, as dbx names events -- `ckpt` matches every
         `ckpt=<tag>` a `Still` writes as it checkpoints.
+
+        *valid_only* is stricter: it keeps only the entrypaths that have their
+        data -- a `VALID_EVENTS` entry: built without an exception, redirected
+        to data, or copied in -- and takes no extra events. A datablock that
+        reaches an earlier build only by specialization records nothing in its
+        own journal, and is not among them.
 
         *datalake* defaults to `DBX_DATALAKE`.
         Rows are numbered 0..N-1, newest first. *progress* is taken as
@@ -4880,10 +4905,11 @@ class PipeJournal(BuildJournal):
         for _, group in df.groupby(keys, sort=False, dropna=False):
             rows.append(group.iloc[0])
             entrypaths.append(list(dict.fromkeys(group['entrypath'].dropna())))
-        if construct_only:
+        if construct_only or valid_only:
             built = cls._constructed_entrypaths_({p for ps in entrypaths for p in ps}, datalake=datalake,
                                                  storage_options=storage_options, n_workers=n_workers, log=log,
-                                                 extra_events=extra_construction_events)
+                                                 extra_events=() if valid_only else extra_construction_events,
+                                                 valid=valid_only)
             entrypaths = [[p for p in ps if p in built] for ps in entrypaths]
             rows, entrypaths = (zip(*[(r, ps) for r, ps in zip(rows, entrypaths) if ps])
                                 if any(entrypaths) else ([], []))
@@ -5076,8 +5102,19 @@ class PipeJournal(BuildJournal):
         return pd.concat(dfs, ignore_index=True) if dfs else None
 
     @classmethod
-    def _constructed_entrypaths_(cls, entrypaths, *, datalake, storage_options, n_workers, log, extra_events=()) -> set:
+    def _constructed_entrypaths_(cls,
+                                 entrypaths,
+                                 *,
+                                 datalake,
+                                 storage_options,
+                                 n_workers,
+                                 log,
+                                 extra_events=(),
+                                 valid=False) -> set:
         """The *entrypaths* whose own journal holds an `ENTRYPOINT_EVENTS` entry, or one `_is_event_` of *extra_events*.
+
+        *valid*: a `VALID_EVENTS` entry instead, a 'build:end' that records an
+        `exception` not counting.
 
         An entrypath is recorded as the host that wrote it named it: without a
         protocol when the datalake is that host's own disk. Read from anywhere
@@ -5088,8 +5125,19 @@ class PipeJournal(BuildJournal):
         extra = cls._is_event_(extra_events)
         compacted, compacted_lock = {}, threading.Lock()
 
-        def counts(events):
+        def counts(df):
+            events = df['event']
+            if valid:
+                failed = (events == 'build:end') & ~df['exception'].map(_no_value_) if 'exception' in df.columns else False
+                return (events.isin(cls.VALID_EVENTS) & ~failed).any()
             return events.isin(cls.ENTRYPOINT_EVENTS).any() or (extra and events.astype(str).str.fullmatch(extra).any())
+
+        def read_events(f):
+            # 'exception' where the file has it: a failed build is told by it.
+            names = pq.ParquetFile(f).schema_arrow.names
+            f.seek(0)
+            return pd.read_parquet(f, columns=[c for c in ('anchorkeypath', 'event', 'exception') if c in names],
+                                   use_threads=False)
 
         def compacted_events(fs, root):
             # An entrypoint's entries may be in its anchor's compacted journal -- BuildJournal.UNSAFE_compact.
@@ -5102,28 +5150,28 @@ class PipeJournal(BuildJournal):
                     path = os.path.join(lake_root, anchor, BuildJournal.COMPACTED.format(anchor=anchor))
                     try:
                         with fs.open(path, 'rb') as f:
-                            compacted[anchor] = pd.read_parquet(f, columns=['anchorkeypath', 'event'], use_threads=False)
+                            compacted[anchor] = read_events(f)
                     except (FileNotFoundError, KeyError, ValueError):
                         compacted[anchor] = None
             df = compacted[anchor]
-            return None if df is None else df.loc[df['anchorkeypath'] == root, 'event']
+            return None if df is None or 'anchorkeypath' not in df.columns else df[df['anchorkeypath'] == root]
 
         def constructed(entrypath):
             if '://' in entrypath:
                 fs, root = fsspec.url_to_fs(entrypath, **storage_options)
             else:
                 fs, root = lake_fs, entrypath
-            events = compacted_events(fs, root)
-            if events is not None and counts(events):
+            rows = compacted_events(fs, root)
+            if rows is not None and 'event' in rows.columns and counts(rows):
                 return True
             for file in fs.glob(os.path.join(root, '.journal', '*', 'journal', '*', '*.parquet')):
                 try:
                     with fs.open(file, 'rb') as f:
-                        events = pd.read_parquet(f, columns=['event'], use_threads=False)['event']
+                        rows = read_events(f)
                 except Exception as e:
                     log.warning(f"Skipping unreadable journal file {file}: {e}")
                     continue
-                if counts(events):
+                if 'event' in rows.columns and counts(rows):
                     return True
             return False
 
@@ -5328,6 +5376,7 @@ def pipejournal(loc=None,
                 *,
                 iloc=None,
                 construct_only: bool = False,
+                valid_only: bool = False,
                 extra_construction_events=(),
                 datalake=None,
                 storage_options=None,
@@ -5340,7 +5389,9 @@ def pipejournal(loc=None,
     `PipeJournal.collect`: a `PipeJournalFrame` with an `entrypaths` column,
     every entrypath the pipeline was created to -- with *construct_only*,
     only those built, redirected or noted, or with an event of
-    *extra_construction_events* (`'ckpt'`, say) -- or the `PipeJournalEntry` at *loc* /
+    *extra_construction_events* (`'ckpt'`, say); with *valid_only*, only those
+    that have their data, built without an exception, redirected or copied
+    in -- or the `PipeJournalEntry` at *loc* /
     *iloc*, both positions here, as the rows are numbered. Either goes on to
     the build journal entries of its entrypoints, `buildjournal`:
 
@@ -5351,7 +5402,9 @@ def pipejournal(loc=None,
     """
     if loc is not None and iloc is not None:
         raise ValueError("Specify at most one of 'loc' and 'iloc', not both.")
-    frame = PipeJournal.collect(construct_only=construct_only, extra_construction_events=extra_construction_events,
+    frame = PipeJournal.collect(construct_only=construct_only,
+                                valid_only=valid_only,
+                                extra_construction_events=extra_construction_events,
                                 datalake=datalake,
                                 storage_options=storage_options, log=log, n_workers=n_workers, progress=progress,
                                 **filter_kwargs)
@@ -5686,3 +5739,12 @@ def _expand_levels_(fs, prefix: str, levels: list[str]) -> list[str]:
         if not paths:
             break
     return paths
+
+
+# Each reader carries its journal's compaction, so it is called as the journal is read --
+# `dbx.buildjournal.UNSAFE_compact(anchors)` -- without reading a frame first, which would
+# read every entry file, the cost compacting saves, and would suggest that only a filtered
+# frame's rows are compacted, when an anchor's whole journal is.
+execjournal.UNSAFE_compact = ExecJournal.UNSAFE_compact
+buildjournal.UNSAFE_compact = BuildJournal.UNSAFE_compact
+pipejournal.UNSAFE_compact = PipeJournal.UNSAFE_compact

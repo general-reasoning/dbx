@@ -112,6 +112,27 @@ def test_entries_written_after_are_compacted_with_the_compacted_ones(lake):
     assert len(BuildJournal.read(Leaf().anchor, datalake=lake)) == 4
 
 
+def test_each_reader_carries_its_journals_compaction():
+    assert dbx.execjournal.UNSAFE_compact == ExecJournal.UNSAFE_compact
+    assert dbx.pipejournal.UNSAFE_compact == PipeJournal.UNSAFE_compact
+    assert dbx.buildjournal.UNSAFE_compact == BuildJournal.UNSAFE_compact
+
+
+@pytest.mark.parametrize('named', [
+    lambda: Leaf().anchor,
+    lambda: Leaf,
+    lambda: Leaf(spec={'n': 2}),
+    lambda: [Leaf],
+])
+def test_the_anchors_are_named_as_buildjournal_takes_them(lake, named):
+    """An anchor, a Datablock class or a datablock, alone or in a list: the anchor it names is compacted."""
+    Leaf().build()
+    Other().build()
+    frame = dbx.buildjournal.UNSAFE_compact(named(), OVERRIDE=True)
+    assert frame['anchor'].tolist() == [Leaf().anchor]
+    assert len(_entry_files(lake, Leaf().anchor)) == 1 and len(_entry_files(lake, Other().anchor)) == 2
+
+
 def test_the_anchors_default_to_every_anchor(lake):
     Leaf().build()
     Other().build()

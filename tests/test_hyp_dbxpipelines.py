@@ -171,6 +171,38 @@ def test_journal_entries_and_constructed_entrypoints(tmp_path, monkeypatch):
     assert re.search(r"^event +build:end$", text, re.M)
 
 
+def test_pipelines_by_their_entrypoints(tmp_path, monkeypatch):
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    write_run(tmp_path, "TrainPipeline", "aaaa", 0, "lr: 0.1\n")
+    write_run(tmp_path, "TrainPipeline", "aaaa", 1, "lr: 0.2\n")
+    write_run(tmp_path, "EvalPipeline", "bbbb", 2, "split: test\n")
+    write_run(tmp_path, "TestPipeline", "cccc", 3, "split: val\n")
+    # Of Train's two entrypoints, only v1 was built; Eval's, v2, only started; Test's, v3, only noted.
+    write_build(tmp_path, "pkg.Model/v1", 4, "build:end")
+    write_build(tmp_path, "pkg.Model/v2", 5, "build:start")
+    write_build(tmp_path, "pkg.Model/v3", 6, "note")
+
+    def shown(**kw):
+        return {e.extra["anchor"]: e.extra["row"]["entrypaths"] for e in dbxpipelines.pipelines(quiet, **kw)}
+
+    v1, v2, v3 = (str([f"{tmp_path}/pkg.Model/v{i}"]) for i in (1, 2, 3))
+    assert set(shown()) == set(shown(entrypoints="all")) == {"pkg.TrainPipeline", "pkg.EvalPipeline", "pkg.TestPipeline"}
+    assert shown(entrypoints="constructed") == {"pkg.TrainPipeline": v1, "pkg.TestPipeline": v3}
+    assert shown(entrypoints="valid") == {"pkg.TrainPipeline": v1}, "a note is no build"
+    assert shown(entrypoints="constructed", extra_events=("build:start",)) == {
+        "pkg.TrainPipeline": v1, "pkg.EvalPipeline": v2, "pkg.TestPipeline": v3}
+    assert shown(entrypoints="valid", extra_events=("build:start",)) == {"pkg.TrainPipeline": v1}, "extra events construct, never build"
+    with pytest.raises(ValueError):
+        shown(entrypoints="built")
+    # Filtered first: Train and Test are not checked at all.
+    checked = []
+    real = dbxpipelines._dbx_().PipeJournal._constructed_entrypaths_
+    monkeypatch.setattr(dbxpipelines._dbx_().PipeJournal, "_constructed_entrypaths_",
+                        lambda every, **kw: checked.append(set(every)) or real(every, **kw))
+    assert shown(entrypoints="valid", filters={"tag": "eval"}) == {}
+    assert checked == [{f"{tmp_path}/pkg.Model/v2"}]
+
+
 def test_the_corpus_is_kept_in_the_datalake(tmp_path, monkeypatch):
     lake = tmp_path / "lake"
     monkeypatch.setenv("DBX_DATALAKE", str(lake))
@@ -894,10 +926,17 @@ def test_journal_without_an_anchor_is_the_pipelines_and_with_one_its_blocks(monk
         with pytest.raises(RuntimeError, match="chosen"):
             app_mod.main(argv)
     assert chosen == [("HypDbxJournal", "pipelines"), ("HypDbxJournal", "pipelines"), ("HypDbxJournal", "pkg.Model")]
-    with pytest.raises(SystemExit):
-        app_mod.main(["--journal", "pkg.Model", "--ece", "ckpt"])
-    with pytest.raises(SystemExit):
-        app_mod.main(["--pipejournal"])
+    # An anchor's journal first, the pipelines picked later: what they are read with is given at the start.
+    for argv in (["--journal", "pkg.Model", "--ece", "ckpt"],
+                 ["--journal", "pkg.Model", "--pipelines-constructed-entrypoints-only"],
+                 ["--journal", "--pipelines-valid-entrypoints-only"]):
+        with pytest.raises(RuntimeError, match="chosen"):
+            app_mod.main(argv)
+    for argv in (["--pipejournal"],
+                 ["--pipelines-valid-entrypoints-only"],
+                 ["--journal", "--pipelines-valid-entrypoints-only", "--pipelines-constructed-entrypoints-only"]):
+        with pytest.raises(SystemExit):
+            app_mod.main(argv)
     with pytest.raises(RuntimeError, match="chosen"):
         app_mod.main(["--journal", "--filter", "tag=x"])  # the pipelines take one too
     with pytest.raises(SystemExit):
@@ -1086,6 +1125,46 @@ def switching(pipelines_app, monkeypatch):
     return pipelines_app, jobs
 
 
+def test_the_pipelines_menu_picks_them_by_their_entrypoints(switching, monkeypatch):
+    app, jobs = switching
+    sources = []
+    monkeypatch.setattr(dbxpipelines, "journal_source", lambda *a: sources.append(a))
+    menu = app.entrypoints_menu
+    assert menu.label == "all pipelines" and menu.visible()
+    assert [v for _, v in menu.current()] == ["all", "constructed", "valid"]
+    menu.select("valid")
+    assert app.entrypoints == "valid" and menu.label == "pipelines: valid entrypoints"
+    assert len(jobs) == 1 and sources[-1][3] == "valid", "the pipelines shown: read again"
+    menu.select("valid")
+    assert len(jobs) == 1, "the same: nothing to read"
+    app.anchors = ["pkg.Model"]
+    app.journal_menu.select("pkg.Model")
+    menu.select("constructed")
+    assert app.entrypoints == "constructed" and len(jobs) == 2, "an anchor shown: no read, only the setting"
+    app.journal_menu.select(dbxpipelines.PIPELINES)
+    assert len(jobs) == 3 and sources[-1][0] is None and sources[-1][3] == "constructed", "set before the pipelines are picked"
+
+
+@pytest.mark.parametrize("flags, entrypoints", [({}, "all"),
+                                                ({"pipelines_constructed_entrypoints_only": True}, "constructed"),
+                                                ({"pipelines_valid_entrypoints_only": True}, "valid")])
+def test_the_cli_flags_set_the_menu(monkeypatch, flags, entrypoints):
+    import os
+
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    from hyp.app import Worker
+
+    monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
+    args = SimpleNamespace(journal="pipelines", filter=None, n_workers=4, extra_construction_events=["ckpt"],
+                           remote_python=None, **flags)
+    app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker(), args=args)
+    assert app.entrypoints == entrypoints
+    sources = []
+    monkeypatch.setattr(dbxpipelines, "pipelines", lambda progress, **kw: sources.append(kw) or [])
+    dbxpipelines.HypDbxJournal.__source__(args)(quiet)
+    assert sources == [{"n_workers": 4, "filters": {}, "entrypoints": entrypoints, "extra_events": ("ckpt",)}]
+
+
 def test_picking_an_anchor_switches_to_its_blocks(switching):
     app, jobs = switching
     app.anchors = ["pkg.Model"]
@@ -1270,3 +1349,13 @@ def test_a_toggling_menu_stays_open_as_items_are_picked():
     assert picked == [1] and menu.open
     menu.handle(SimpleNamespace(type=pygame.MOUSEBUTTONDOWN, button=1, pos=(500, 500)))
     assert picked == [1] and not menu.open
+
+
+@pytest.mark.parametrize("column", ["ops", "kwargs"])
+def test_ops_are_shown_as_a_dict_under_their_name(column):
+    """`ops`, the operational kwargs -- `kwargs` in an entry from before the rename -- shown as the dict they are, after spec."""
+    row = {"anchor": "pkg.Model", "tag": "pkg.model", "spec": "lr: 0.1\n", column: "n_workers: 4\n"}
+    text = dbxpipelines.entry(row).text
+    assert "── ops ──\n{\n    'n_workers': 4\n}" in text
+    assert "── kwargs ──" not in text
+    assert text.index("── spec ──") < text.index("── ops ──")

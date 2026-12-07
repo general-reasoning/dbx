@@ -398,6 +398,25 @@ def test_collect_construct_only_counts_a_copied_or_updated_entrypoint(lake, even
     assert list(PipeJournal.collect(construct_only=True)['hash']) == [p.hash]
 
 
+def test_collect_valid_only_keeps_entrypoints_with_their_data(lake):
+    """Built, redirected or copied in: not merely noted, touched or updated, nor an extra event, nor a failed build."""
+    ps = {e: Flat(spec={'n': 10 + i}) for i, e in enumerate(
+        ['build', 'UNSAFE_redirect', 'UNSAFE_copy_from:END', 'note', 'touch', 'update', 'ckpt=last', 'failed', 'none'])}
+    for p in ps.values():
+        p.create()
+    ps['build'].entrypoint.build_tree()
+    for e in ('UNSAFE_redirect', 'UNSAFE_copy_from:END', 'touch', 'update', 'ckpt=last'):
+        ps[e].entrypoint.write_journal_entry(event=e)
+    ps['note'].entrypoint.note('checked by hand')
+    ps['failed'].entrypoint.write_journal_entry(event='build:end', columns={'exception': 'RuntimeError: no'})
+    built = {ps[e].hash for e in ('build', 'UNSAFE_redirect', 'UNSAFE_copy_from:END')}
+    assert set(PipeJournal.collect(valid_only=True)['hash']) == built
+    assert set(PipeJournal.collect(valid_only=True, extra_construction_events=['ckpt'])['hash']) == built
+    assert set(dbx.pipejournal(valid_only=True)['hash']) == built
+    constructed = built | {ps[e].hash for e in ('note', 'touch', 'update', 'failed')}
+    assert set(PipeJournal.collect(construct_only=True)['hash']) == constructed
+
+
 def _journal_files(lake):
     return sorted(os.path.relpath(os.path.join(d, f), lake)
                   for d, _, fs in os.walk(os.path.join(lake, PipeJournal.ANCHOR)) for f in fs)

@@ -111,6 +111,17 @@ def test_a_pipeline_journals_only_when_its_journal_is_on(lake):
     assert not os.path.exists(os.path.join(lake, PipeJournal.ANCHOR))
 
 
+def test_journal_false_keeps_a_creation_out_of_the_journal_and_out_of_the_hash(lake):
+    """The operational `journal=False`: for a survey of entrypoints or hashes, which looks for none of them again."""
+    p = Flat(spec={'n': 2}, journal=False)
+    entry = p.entry
+    assert 'journal' not in p.operational
+    assert not os.path.exists(os.path.join(lake, PipeJournal.ANCHOR))
+    q = Flat(spec={'n': 2})
+    assert entry.hash == q.entry.hash and p.hash == q.hash
+    assert len(PipeJournal.read(PipeJournal.ANCHOR, datalake=lake)) == 1
+
+
 def test_entrypoint_is_synthetic(lake):
     p = Flat()
     assert p.path('entrypoint') is None

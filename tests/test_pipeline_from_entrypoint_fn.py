@@ -55,6 +55,13 @@ def lake(tmp_path, monkeypatch):
     return str(tmp_path)
 
 
+def test_journal_false_is_the_pipelines_and_never_reaches_the_function(lake):
+    p = root('a', journal=False)
+    assert p.entry.hash == root('a').entry.hash
+    assert 'journal' not in p.operational
+    assert len(dbx.PipeJournal.read(dbx.PipeJournal.ANCHOR, datalake=lake)) == 2, "root('a') and its leaf, not p"
+
+
 def test_the_var_is_the_leading_and_var_arguments_and_the_rest_is_operational(lake):
     p = root('a', var_m=3, n_workers=4)
     assert isinstance(p, PipelineFromEntrypointFn) and type(p).__name__ == 'RootPipeline'

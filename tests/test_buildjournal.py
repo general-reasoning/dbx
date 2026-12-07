@@ -19,6 +19,7 @@ import pytest
 import dbx
 from dbx.datablocks import (DEFAULT_BUILDJOURNAL, Datablock, BuildJournal,
                             BuildJournalEntry, BuildJournalFrame, Datastack)
+from dbx.journals import side_file
 
 
 @pytest.fixture(autouse=True)
@@ -1052,7 +1053,7 @@ class TestSessionIndex:
     def test_a_row_from_before_the_index(self, tmp_path):
         import shutil
         dbx.exec("Built(datalake=root, spec={'x': 1}).build()", Built=Built, root=str(tmp_path))
-        shutil.rmtree(os.path.join(str(tmp_path), '.journal', 'sessions'))
+        shutil.rmtree(os.path.join(str(tmp_path), '.sessions'))
         assert len(dbx.execjournal(iloc=0).dataentries()) == 2
 
     def test_a_row_of_paths_compacted_since(self, tmp_path):
@@ -1062,7 +1063,7 @@ class TestSessionIndex:
         row = dbx.execjournal(iloc=0)
         dbx.exec("Built(datalake=root, spec={'x': 1}).write_journal_entry(event='note')  # not this row's",
                  Built=Built, root=str(tmp_path))
-        shutil.rmtree(os.path.join(str(tmp_path), '.journal', 'sessions'))
+        shutil.rmtree(os.path.join(str(tmp_path), '.sessions'))
         exec_dir = os.path.join(str(tmp_path), '.exec', '.journal')
         [f] = [f for f in os.listdir(exec_dir) if row['id'] in f]
         old = pd.read_parquet(os.path.join(exec_dir, f))
@@ -1099,6 +1100,18 @@ class TestAnEntryRecordsTheBlockInItself:
         env = b.buildjournal(iloc=0).read('env')
         assert env['DBX_TEST_PLAIN'] == 'plain'
         assert env['SOME_API_TOKEN'] == env['DBX_TEST_URL'] == '<withheld>'
+
+    def test_its_environment_is_written_once_per_session_and_named_by_each_entry(self, tmp_path, monkeypatch):
+        """17 KB of yaml in every entry was most of a journal's bytes: one file per session, the entry its path."""
+        monkeypatch.setenv('DBX_TEST_ENV_ONCE', 'once')
+        b = block(tmp_path)
+        b.build()
+        b2 = block(tmp_path, x=2)
+        b2.build()
+        paths = [d.buildjournal(iloc=0)['env'] for d in (b, b2)]
+        assert paths[0] == paths[1] and side_file(paths[0]) == paths[0]
+        assert f"{os.sep}{BuildJournal.SESSIONS}{os.sep}" in paths[0] and os.path.exists(paths[0])
+        assert b.buildjournal(iloc=0).read('env')['DBX_TEST_ENV_ONCE'] == 'once'
 
     def test_an_entry_from_before_reads_its_side_files(self, tmp_path):
         """An entry that names side files -- as all did before -- reads them, and compaction keeps them."""

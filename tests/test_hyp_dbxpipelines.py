@@ -297,14 +297,14 @@ def test_the_exec_commands_of_a_session_are_found_by_its_id(tmp_path, monkeypatc
 
 
 def test_has_output_only_where_a_capture_was_recorded():
-    assert dbxpipelines.has_output({"log": "/lake/.journal/sessions/s/output/master.log"})
+    assert dbxpipelines.has_output({"log": "/lake/.sessions/s/output/master.log"})
     assert not dbxpipelines.has_output({"log": "None"})
     assert not dbxpipelines.has_output({})
     assert not dbxpipelines.has_output(None)
 
 
 def test_output_text_reads_the_capture_as_it_was_last_drawn(tmp_path):
-    log = tmp_path / ".journal" / "sessions" / "s" / "output" / "master-h-1.log"
+    log = tmp_path / ".sessions" / "s" / "output" / "master-h-1.log"
     log.parent.mkdir(parents=True)
     log.write_bytes(b"\x1b[32mstarting\x1b[0m\nepoch 1:  10%|#\repoch 1:  50%|#####\repoch 1: 100%|##########\r\ndone\n")
     row = {"log": str(log), "entry_path": str(tmp_path / "x.parquet")}
@@ -333,7 +333,7 @@ def test_the_output_button_follows_the_entry_shown():
     viewer = SimpleNamespace(row={"log": "None"})
     button = dbxpipelines.HypDbxJournal._output_button_(SimpleNamespace(_open_output_=lambda row: None), viewer)
     assert not button.visible()
-    viewer.row = {"log": "/lake/.journal/sessions/s/output/master.log"}
+    viewer.row = {"log": "/lake/.sessions/s/output/master.log"}
     assert button.visible()
 
 
@@ -350,7 +350,7 @@ def test_session_blocks_are_read_from_the_session_index(tmp_path):
     # A pipeline's creation, under the same session: filed in the pipeline journal, and left out.
     write_run(tmp_path, "TrainPipeline", "aaaa", 4, "lr: 0.1\n")
     written.append(("2026-10-12T16-00-00.000000", next((tmp_path / ".pipelines").rglob("*-journal-*.parquet"))))
-    index = tmp_path / ".journal" / "sessions" / "s1"
+    index = tmp_path / ".sessions" / "s1"
     index.mkdir(parents=True)
     for j, (dt, path) in enumerate(written):
         (index / f"m{j}.txt").write_text(f"{dt}\n{path}")

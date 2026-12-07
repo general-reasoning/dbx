@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **`journal=False`: a pipeline whose creation writes no `PipeJournal` entry.** Operational -- out of the hash and
+  out of `Pipeline.operational`, so no datablock of the tree gets it -- and taken by `@pipeline` entrypoint
+  functions too (`sc_x(name, journal=False).entry.hash`). For a script that only computes entrypoints or hashes:
+  one survey of every preset wrote 60,000 entries of 47,000 pipelines into a datalake's journal.
 - **Compaction from the readers: `dbx.execjournal.UNSAFE_compact()`, `dbx.pipejournal.UNSAFE_compact()`,
   `dbx.buildjournal.UNSAFE_compact(anchors)`** -- the `ExecJournal`, `PipeJournal` and `BuildJournal` calls, reached
   as each journal is read. `BuildJournal.UNSAFE_compact` and `PipeJournal.UNSAFE_compact` take anchors as
@@ -47,6 +51,19 @@ All notable changes to this project will be documented in this file.
   unset, `ray.init()` finds or starts one, as before.
 
 ### Changed
+- **Sessions are under `<datalake>/.sessions/<session>/`, were `<datalake>/.journal/sessions/<session>/`** --
+  their index, captured output and now their environment (`BuildJournal.SESSIONS`). An entry or capture path
+  recorded before still names the old place, which is copied, not moved.
+- **An entry's `env` is the path of its session's environment file**, written once per session as
+  `.sessions/<session>/env/env-<sha>.yaml`, not 17 KB of YAML in every entry -- most of a journal's bytes:
+  1.05 of the 1.23 GB a pipeline class's compacted journal took in memory. `read('env')` reads either kind.
+- **`UNSAFE_compact` holds less in memory and removes faster, and says what it is doing.** Per-file frames
+  are let go once concatenated, the pipelines' deduplication works on the few columns it needs, the written
+  file is checked 10,000 rows at a time, and a journal of more than 5,000 entry files compacts alone whatever
+  `n_workers` (8 at once had filled a 32 GiB container). Emptied directories go a level at a time on 16
+  threads, removed outright on a local filesystem (`rmdir` keeps a non-empty one) -- never a subtree at
+  once. Each journal logs `compacting <path>` and shows `READING`, `REMOVING N file(s)` and `REMOVING N
+  dir(s) if emptied` bars with its path.
 - **The exec journal is under `<datalake>/.exec/.journal/`, was `<datalake>/.journal/exec/`** -- as the pipelines'
   is under `.pipelines/.../.journal/`. `ExecJournal.ANCHOR` is `.exec`; `ExecJournal.dirpath`,
   `write_exec_journal`, `read_exec_journal` and `ExecJournal.UNSAFE_compact` all go there. An exec journal at the

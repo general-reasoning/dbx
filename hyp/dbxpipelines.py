@@ -685,7 +685,7 @@ def session_blocks(row, n_workers=16):
 
     From the index a `dbx.exec` command keeps of every entry written under
     its session, by any process -- `BuildJournal.session_entries` -- under
-    `{datalake}/.journal/sessions/{session}/`. The index and the entries it
+    `{datalake}/.sessions/{session}/`. The index and the entries it
     lists are recorded as the datalake's host wrote them, and are read, as the
     side files are, through the row's `entry_path`. A session outside
     `dbx.exec` is indexed too, under its blocks' datalake, since 2026-11-03;

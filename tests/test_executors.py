@@ -82,6 +82,16 @@ def test_the_worker_done_knob_no_longer_drives_the_result_loop():
     assert ex._result_idle_timeout_() == ex.RESULT_IDLE_TIMEOUT_SEC
     assert ex.RESULT_IDLE_TIMEOUT_SEC >= 3600
 
+
+def test_an_idle_worker_leaving_without_its_stop_signal_is_no_fault(capsys):
+    """A worker waits for the stop signal only once its callables are delivered, so one that times out while the
+    others are still busy loses nothing: said at VERBOSE, as what it is -- it read as a fault at INFO."""
+    ex = MultithreadingCallableExecutor(n_workers=2, worker_done_timeout_sec=0.1)
+    funcs = [functools.partial(dummy_func, 1), functools.partial(delay_func, 2, delay=0.5)]
+    assert ex.execute(funcs) == [2, 4]
+    out = capsys.readouterr().out
+    assert 'exiting without sentinel' not in out and 'INFO: worker' not in out
+
 # ---------------------------------------------------------
 # MultiprocessingCallableExecutor Tests
 # ---------------------------------------------------------

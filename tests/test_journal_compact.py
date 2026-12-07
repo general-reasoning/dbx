@@ -2,6 +2,7 @@
 import os
 from dataclasses import dataclass
 
+import fsspec
 import pytest
 
 import dbx
@@ -351,3 +352,35 @@ def test_an_unreadable_exec_file_is_left_as_it_is(lake):
     assert (result['entries'], result['removed'], result['unreadable']) == (3, 3, 1)
     assert sorted(os.listdir(ExecJournal.dirpath(lake))) == sorted([ExecJournal.COMPACTED, 'exec_empty.parquet'])
     assert len(read_exec_journal(lake)) == 3
+
+
+def test_an_anchor_of_many_files_compacts_alone_and_is_checked_in_slices(lake, monkeypatch):
+    """Above `_LARGE_FILES_` an anchor holds the lock while in memory; the check reads back `_CHECKED_ROWS_` at a time."""
+    held = []
+
+    class Recording:
+        def __enter__(self):
+            held.append(True)
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(BuildJournal, '_LARGE_FILES_', 1)
+    monkeypatch.setattr(BuildJournal, '_LARGE_LOCK_', Recording())
+    monkeypatch.setattr(BuildJournal, '_CHECKED_ROWS_', 2)
+    for n in range(5):
+        Leaf(spec={'n': n}).build()
+    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    assert held and frame['verified'].tolist() == [True] and frame['entries'].tolist() == [10]
+
+
+def test_emptied_dirs_go_a_level_at_a_time_and_a_dir_a_writer_fills_stays(tmp_path):
+    root = tmp_path / 'anchor'
+    files = [root / f'k{i}' / '.journal' / 'f' / 'journal' / 'e.parquet' for i in range(20)]
+    for f in files:
+        f.parent.mkdir(parents=True)
+    (root / 'k3' / '.journal' / 'f' / 'journal' / 'landed.parquet').write_text('a writer was here')
+    fs = fsspec.filesystem('file')
+    assert BuildJournal._remove_emptied_dirs_(fs, [str(f) for f in files], str(root), n_workers=4) == 19 * 4
+    assert sorted(os.listdir(root)) == ['k3']
+

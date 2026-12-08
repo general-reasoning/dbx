@@ -123,7 +123,11 @@ Typical ops: `device`, `device_batch_size`, `n_gpus`, `n_workers`,
 datablocks), model and data parameters.
 
 **Nested datablocks.** A `VAR` field holding a datablock nests it: it enters
-the hash by its spec alone -- never its tag, its ops or its `VERSION` -- and
+the hash by its type -- its spec, in the signature, and its hash, in the type's
+`children=` part, which carries its `VERSION`, its `TOPICS` and its own nested
+datablocks' types -- never its tag or its ops. So a child's `VERSION` bump or
+`TOPICS` change moves every hash above it, as a change to its spec does, and no
+container reads as valid over what an earlier version of its child computed.
 `walk_tree`, `build_tree`, `try_specialize_tree`, `valid_var` and a build's
 shared locks reach it. A field holding datablocks in a list, tuple or dict --
 recursively, a dict's values by key -- nests each of them the same way: in the
@@ -135,6 +139,14 @@ A container holding no datablock renders as it always did. Before dbx
 constructed -- its tag, ops and datalake too;
 `Specialization(..., legacy=['containers'])` renders it so again, to reach a
 build from then.
+
+Before dbx 2026-12-08 a nested datablock entered by its spec alone. Every
+datablock holding one tries that identity of itself too, and each of its
+specializations so (`legacy=['children']`), with no declaration: a build of
+it is adopted only when every nested datablock it read is this one -- built,
+copied in or adopted, as it is or as a past its own specializations declare,
+by the time of that build. A child bumped since, with no specialization saying
+its old builds hold, makes that build stale, and it is built again.
 
 ## Where it is stored
 

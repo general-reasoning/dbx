@@ -6,6 +6,10 @@ before the refactor (dbx 0e6ca42). A part enters the identity of a block built
 on it as its rendered spec only -- `{'fold': k, 'partition': {...}}` -- so the
 part's and the partition's classes may change, and their VARs, versions and
 topics may not.
+
+Since dbx 2026-12-08 a nested block's type is in its container's identity, which
+moves every hash below holding one: each is reached as it was hashed before
+(`legacy=['children']`), which every such block tries of itself.
 """
 from dataclasses import dataclass
 
@@ -61,14 +65,17 @@ def _partition(tmp_path):
         collator=collator))
 
 
-def _past(block, sp):
-    """*block*'s hash as *sp* says it rendered before -- the identity a specialization reaches."""
-    return block.get_hash(sp)
+def _past(block, sp=None):
+    """*block*'s hash as *sp* says it rendered before -- the identity a specialization reaches -- hashed as before
+    dbx 2026-12-08, as every block with nested blocks tries of itself."""
+    before = block._before_children_(sp)
+    assert before in block._specialization_variants_() or sp is not None
+    return block.get_hash(before)
 
 
 def _built_on(block, field, nested):
     """The hash of a block built on *block*, as it hashed when *block* rendered as its past *nested*."""
-    return block.get_hash(type(block).Specialization(spec={}, topics=SAME, nested={field: nested}))
+    return _past(block, type(block).Specialization(spec={}, topics=SAME, nested={field: nested}))
 
 
 @pytest.mark.pinned
@@ -84,7 +91,7 @@ def test_a_partition_its_parts_and_what_is_built_on_them_are_reached(tmp_path):
     part = partition.part(1).pullback()
     (past,) = [sp for sp in type(part).SPECIALIZATIONS if part._pins_match_(sp)]
     downstream = Downstream(datalake=str(tmp_path), spec=dict(upstream=part))
-    assert partition.hash == PINNED['partition']
+    assert _past(partition) == PINNED['partition']
     assert _past(part, past) == PINNED['part']
     assert _built_on(downstream, 'upstream', past) == PINNED['downstream']
 
@@ -134,9 +141,9 @@ def test_a_core_partition_keeps_its_identity_and_reaches_its_old_path(tmp_path):
     sys.path.insert(0, __import__('os').path.dirname(__file__))
     from test_core_partition import core, PointTable
     p = core(tmp_path, PointTable(datalake=str(tmp_path / 'points'), spec={}), build=False)
-    assert p.hash == CORE_PARTITION
+    assert _past(p) == CORE_PARTITION
     (old,) = [sp for sp in type(p).SPECIALIZATIONS if p._pins_match_(sp)]
-    assert old.anchor == 'dbx.dataparts.DatatableCorePartition' and p.get_hash(old) == CORE_PARTITION
+    assert old.anchor == 'dbx.dataparts.DatatableCorePartition' and _past(p, old) == CORE_PARTITION
 
 
 CORE_PARTITION = 'b72da7e7d75a8ffe9da2d32a57ad1e2ba4e77d63c849ef5ebcc1ef292853b3d4'

@@ -1,0 +1,163 @@
+"""
+A nested datablock is in its container's identity by its type: its spec, its VERSION, its TOPICS, and its own nested
+datablocks' types in turn -- never its tag or ops.
+
+So a child's VERSION bump moves every hash above it, as a change to its spec does: a container is never read as valid
+over what an earlier version of its child computed. Before dbx 2026-12-08 a child entered by its spec alone; every
+block with nested blocks tries that identity of itself too (`legacy=['children']`), and adopts a build of it only when
+each child it read then is this one -- recorded, as it is or as a past it declares, by the time of that build.
+
+    Eval(model=Model)
+"""
+from dataclasses import dataclass
+
+import pytest
+
+from dbx.datablocks import DATAFILE, SAME, Datablock
+
+
+@pytest.fixture(autouse=True)
+def setup_env(monkeypatch):
+    monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
+
+
+class Built(Datablock):
+    TOPICS = {'out': DATAFILE('out.txt')}
+
+    def __build__(self):
+        with open(self.path('out', ensure_dirpath=True), 'w') as f:
+            f.write(type(self).__name__)
+
+
+class Model(Built):
+    VERSION = '1'
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        n: int = 1
+
+
+class Eval(Built):
+    @dataclass
+    class VAR(Datablock.VAR):
+        model: Datablock = None
+        k: int = 1
+
+
+class Report(Built):
+    @dataclass
+    class VAR(Datablock.VAR):
+        evals: tuple = ()
+
+
+def evaluation(url, **model_kwargs):
+    return Eval(datalake=url, anchor='Eval', spec={'model': Model(datalake=url, anchor='Model', spec={'n': 1},
+                                                                  **model_kwargs)})
+
+
+def report(url):
+    return Report(datalake=url, anchor='Report', spec={'evals': (evaluation(url),)})
+
+
+@pytest.fixture
+def before():
+    """Hashing as before dbx 2026-12-08, while it is entered: nested blocks by their spec alone."""
+    class Before:
+        def __enter__(self):
+            self.saved = Datablock.__dict__['_children_type_']
+            Datablock._children_type_ = lambda self, specialization=None: {}
+
+        def __exit__(self, *exc):
+            Datablock._children_type_ = self.saved
+    return Before()
+
+
+def test_a_childs_version_moves_its_containers_hash(tmp_path, monkeypatch):
+    url = str(tmp_path)
+    old = evaluation(url).hash
+    monkeypatch.setattr(Model, 'VERSION', '2')
+    assert evaluation(url).hash != old
+
+
+def test_a_childs_topics_move_its_containers_hash(tmp_path, monkeypatch):
+    url = str(tmp_path)
+    old = evaluation(url).hash
+    monkeypatch.setattr(Model, 'TOPICS', {'out': DATAFILE('out.txt'), 'more': DATAFILE('more.txt')})
+    assert evaluation(url).hash != old
+
+
+def test_a_grandchilds_version_moves_every_hash_above_it(tmp_path, monkeypatch):
+    url = str(tmp_path)
+    old = report(url).hash
+    monkeypatch.setattr(Model, 'VERSION', '2')
+    assert report(url).hash != old
+
+
+def test_a_childs_tag_and_ops_are_not_its_identity(tmp_path):
+    url = str(tmp_path)
+    assert evaluation(url, tag='tagged', n_workers=4).hash == evaluation(url).hash
+
+
+def test_the_type_names_each_childs_hash(tmp_path):
+    e = evaluation(str(tmp_path))
+    assert e.type()['children'] == {'model': e.var.model.hash} and f"children={{'model': " in e.typestr()
+    assert e.pretty.type()['children'] == e.type()['children']
+    assert 'children' not in e.var.model.type(), "a block holding none is hashed as before"
+
+
+def test_a_build_from_before_is_adopted_tree_and_all(tmp_path, before):
+    url = str(tmp_path)
+    with before:
+        old = report(url).build_tree()
+    new = report(url)
+    assert new.hash != old.hash
+    row = new.find_specialization()
+    assert row is not None and row.hash == old.hash and row.specialization.legacy_children
+    new.try_specialize_tree()
+    assert all(b.valid() for _, b in new.walk_tree())
+
+
+def test_a_build_from_before_over_a_child_bumped_since_is_not_adopted(tmp_path, before, monkeypatch):
+    """The child's VERSION 2 has no record by the time of the build: the build read VERSION 1, and is stale."""
+    url = str(tmp_path)
+    with before:
+        evaluation(url).build_tree()
+    monkeypatch.setattr(Model, 'VERSION', '2')
+    new = evaluation(url)
+    assert new.find_specialization() is None
+    new.try_specialize_tree()
+    assert not new.valid()
+
+
+def test_a_build_from_before_over_a_child_whose_old_builds_hold_is_adopted(tmp_path, before, monkeypatch):
+    """The child declares its VERSION 1 builds hold for VERSION 2: so does what was built on them."""
+    url = str(tmp_path)
+    with before:
+        old = evaluation(url).build_tree()
+    monkeypatch.setattr(Model, 'VERSION', '2')
+    monkeypatch.setattr(Model, 'SPECIALIZATIONS', [Datablock.Specialization(
+        spec={}, topics=SAME, version='1', note="VERSION 2 computes what VERSION 1 did")])
+    new = evaluation(url)
+    row = new.find_specialization()
+    assert row is not None and row.hash == old.hash
+    new.try_specialize_tree()
+    assert new.valid() and new.var.model.valid()
+
+
+def test_a_build_from_before_whose_child_was_built_only_later_is_not_adopted(tmp_path, before, monkeypatch):
+    """A child recorded only after the build is not the one it read."""
+    url = str(tmp_path)
+    with before:
+        e = evaluation(url)
+        e.var.model.build()
+        e.build()
+    monkeypatch.setattr(Model, 'VERSION', '2')
+    new = evaluation(url)
+    new.var.model.build()                  # VERSION 2 built now, after the evaluation was
+    assert new.find_specialization() is None
+
+
+def test_a_build_after_the_change_is_found_by_its_own_hash(tmp_path):
+    url = str(tmp_path)
+    evaluation(url).build_tree()
+    assert evaluation(url).valid()

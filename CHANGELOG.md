@@ -110,6 +110,17 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **A nested datablock is in its container's identity by its type, not its spec alone.** Its hash -- its VERSION, its
+  TOPICS, its own nested datablocks' types -- is in the container's type (`children={path: hash}`, after the topics;
+  `Datablock.type()['children']`), beside its spec in the signature; its tag and ops still are not. So a child's
+  VERSION bump or TOPICS change moves every hash above it: no container reads as valid over what an earlier version
+  of its child computed, and versioning a child no longer means bumping its consumers by hand. **This moves the hash
+  of every datablock holding a nested datablock.** Every such datablock tries its identity from before -- and each of
+  its specializations' -- with no declaration (`Specialization(legacy=['children'])`), and adopts a build of it only
+  when each nested datablock it read is this one: built, copied in or adopted, as it is or as a past its own
+  specializations declare, by the time of that build (`_nested_held_`). A build over a child bumped since, with no
+  specialization saying its old builds hold, is stale, and is built again.
+
 - **Datablocks in a VAR list, tuple or dict are nested, each by its path.** Recursively -- a dict's values by key --
   each enters its container's hash by its spec alone, as a field holding one datablock does, not as its repr, which
   carried its tag, its ops and its datalake. The tree walks (`walk_tree`, `build_tree`, `try_specialize_tree`,

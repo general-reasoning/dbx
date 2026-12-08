@@ -90,28 +90,26 @@ bump before this rule. It still does.
 
 ## Nesting
 
-A nested datablock enters its parent's hash by its **spec alone, never its
-VERSION**. That gives two cases.
+A nested datablock enters its parent's hash by its **type**: its spec, its
+VERSION, its TOPICS and its own nested datablocks' types (dbx 2026-12-08;
+before, by its spec alone). So any change to the child -- a field, a VERSION
+bump, a TOPICS change -- moves every hash above it, and the parents need no
+bump of their own.
 
-- **A structural change to the child moves the parents' hashes with it.** The
-  new field is rendered into the child's spec, so every parent hash moves.
-  dbx composes the child's specializations into each parent's
-  (`_specialization_variants_`). The parents need no bump and no
-  specialization of their own: `try_specialize_tree()` adopts the whole tree.
-  This was checked on 2026-12-07 with a child given a field and VERSION 1 -> 2:
-  the parent's hash moved, and both were adopted.
-- **A VERSION bump of the child alone moves no parent hash.** That is a
-  behaviour change with the spec unchanged. The parents keep their hashes, still
-  read as valid, and their outputs were computed from the child's old
-  behaviour. Do one of these:
-  - put the change in the child's VAR, as a field whose new value moves every
-    hash above it (preferred: the change is then a structural spec change and
-    the first case applies). For example, sctx 2ac8ef8 put the lane-closure
-    rule's numbers into the scenarios' VAR;
-  - or bump every datablock that consumes the child's output too, in the same
-    commit.
+- **When the child's old builds stay valid**, its specialization says so
+  (`version=` the old VERSION, the pins, the old TOPICS), as above. dbx
+  composes it into each parent's (`_specialization_variants_`): the parents
+  need no specialization of their own, and `try_specialize_tree()` adopts the
+  whole tree.
+- **When they do not**, declare none: the child and everything above it are
+  built again, as they should be. Never bump the child without deciding which.
 
-  Check either way with `p.entry.walk_tree()` hashes, before and after.
+Check with `p.entry.walk_tree()` hashes before and after, and
+`try_specialize_tree()`.
+
+A build from before dbx 2026-12-08 is reached with no declaration (every
+parent tries `legacy=['children']` of itself), but only if each child it read
+is the child as it is now, or a past the child's own specializations declare.
 
 Datablocks in a VAR list, tuple or dict -- recursively -- are nested the
 same way (dbx 2026-12-07): each by its spec, composed by its path

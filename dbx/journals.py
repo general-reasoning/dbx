@@ -2117,6 +2117,8 @@ class Pretty:
                 paths = part[len('_paths_='):]
             elif part.startswith('version='):
                 version = self._as_version_(part[len('version='):])
+            elif part.startswith('children='):
+                entries['children'] = ast.literal_eval(part[len('children='):])   # see Datablock._children_type_
         return {
             'paths': paths,
             'signature': self.signature(deslash=deslash),

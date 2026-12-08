@@ -117,6 +117,8 @@ from .journals import (
     Datalog,
     DEFAULT_BUILDJOURNAL,
     JOURNAL_DATETIME_FORMAT,
+    _journal_datetime_value_,
+    _journal_datetimes_,
     execjournal,
     read_exec_journal,
     write_exec_journal,
@@ -2062,7 +2064,10 @@ class Datablock:
         # Can be a collection of flags (e.g. ['signature', 'typing']), ['all']
         # (or True) for all legacy flags, or None. 'containers' renders the blocks
         # in a VAR list, tuple or dict as their repr, as before dbx 2026-12-07;
-        # 'all' is the pre-typing era, which renders every leaf so anyway.
+        # 'children' leaves its nested blocks' types out of its identity, as
+        # before dbx 2026-12-08 (`_children_type_`) -- every block with nested
+        # blocks tries it of itself, guarded (`_nested_held_`); 'all' is the
+        # pre-typing era, which renders every leaf so anyway.
         legacy: tuple[str, ...] | list[str] | str | bool | None = field(default=None, kw_only=True)
         # Whether to redirect all topics recorded by the matched build entry,
         # rather than restricting redirection to the subset named in `topics`.
@@ -2145,7 +2150,7 @@ class Datablock:
                 raise TypeError(f"Specialization legacy= must be a list/tuple of strings, 'all', True, or None; got {leg!r}")
 
             if leg is not None:
-                allowed = {'all', 'signature', 'typing', 'containers'}
+                allowed = {'all', 'signature', 'typing', 'containers', 'children'}
                 unknown = set(leg) - allowed
                 if unknown:
                     raise ValueError(f"Specialization legacy= contains unrecognized flag(s) {sorted(unknown)!r}; allowed flags are {sorted(allowed)!r}")
@@ -2315,6 +2320,11 @@ class Datablock:
         def legacy_containers(self) -> bool:
             """Whether blocks in a list, tuple or dict render as their repr, as before dbx 2026-12-07 (`_typed_specdict_`)."""
             return bool(self.legacy and 'containers' in self.legacy)
+
+        @property
+        def legacy_children(self) -> bool:
+            """Whether its identity leaves out its nested blocks' types, as before dbx 2026-12-08 (`_children_type_`)."""
+            return bool(self.legacy and 'children' in self.legacy)
 
         # 4. Helpers -------------------------------------------------------
 
@@ -5569,6 +5579,8 @@ class Datablock:
         *specialization* describes the narrower block that one names instead,
         as `typestr(specialization=)` renders it; *with_block* is typestr's.
         """
+        children = {} if self._legacy_typing_(legacy_typing if legacy_typing is not None else legacy) \
+            else self._children_type_(specialization)
         if specialization is None:
             return {
                 'signature': self.signature(
@@ -5578,6 +5590,7 @@ class Datablock:
                 'version': self.version,
                 'paths': getattr(self, '_paths_', None),
                 'topics': self._topics_signature_(),
+                **({'children': children} if children else {}),
             }
         version = self.version if specialization.version is ABSENT else specialization.version
         omit = specialization.omitted
@@ -5590,6 +5603,7 @@ class Datablock:
             'paths': getattr(self, '_paths_', None),
             'topics': self._topics_signature_(list(self._specialization_topics_(specialization)),
                                               declared=self._specialization_topics_(specialization)),
+            **({'children': children} if children else {}),
         }
 
     def tp(self, *, deslash: bool = False, legacy: 'bool | None' = None) -> dict:
@@ -5806,6 +5820,9 @@ class Datablock:
         parts.append(f"version={version}")
         parts.extend(self._topics_signature_(
             topics, declared=None if specialization is None else self._specialization_topics_(specialization)))
+        children = {} if legacy_typing else self._children_type_(specialization)
+        if children:
+            parts.append(f"children={children!r}")
         tp = os.path.join(*parts)
         if deslash:
             tp = tp.replace('\\', '')
@@ -8864,6 +8881,145 @@ class Datablock:
         """
         return {}
 
+    def _children_type_(self, specialization=None) -> dict:
+        """`{path: hash}` of each nested block (`_nested_var_blocks_`), sorted: its type -- spec, VERSION, TOPICS, and
+        its own nested blocks' in turn -- in this block's identity, where its spec alone is in the signature.
+
+        So a nested block's VERSION bump, or a change to its TOPICS, moves every hash above it, as a change to its spec
+        does. As *specialization* renders them: a field it omits left out, one it renames under its old name, one it
+        nests rendered as that past. Empty for a past from before dbx 2026-12-08, `legacy=['children']`.
+        """
+        sp = specialization
+        if sp is not None and sp.legacy_children:
+            return {}
+        omitted = set(sp.omitted) if sp is not None else set()
+        renames = {k: v for k, v in ((sp.redirect_vars if sp is not None else None) or {}).items() if '.' not in k}
+        nested = (sp.nested if sp is not None else None) or {}
+        reached = self._reached_children_(sp) if sp is not None else {}
+        out = {}
+        for path, child in self._nested_var_blocks_():
+            field = _var_field_(path)
+            if field in omitted:
+                continue
+            past = nested.get(path)
+            if path in reached:
+                derived = reached[path]
+                if derived is None:          # every field of it moved out, or pinned: the past held none
+                    continue
+                past = derived if past is None else replace(past, spec={**past.spec, **derived.spec},
+                                                            redirect_vars={**(past.redirect_vars or {}),
+                                                                           **(derived.redirect_vars or {})} or None)
+            out[renames.get(field, field) + path[len(field):]] = child.hash if past is None else child.get_hash(past)
+        for name, (grandchild, past) in (self._moved_out_children_(sp) if sp is not None else {}).items():
+            out[name] = grandchild.hash if past is None else grandchild.get_hash(past)
+        return dict(sorted(out.items()))
+
+    def _reached_children_(self, specialization) -> dict:
+        """`{field: Specialization | None}` for each nested block *specialization* reaches into with a dotted pin or
+        rename: the same, one level down, as that block's own -- its type in the past -- or None when it leaves the
+        block no field, every one moved out or pinned, and the past held no block there."""
+        sp, out = specialization, {}
+        blocks = dict(self._nested_var_blocks_())
+        renames = {k: v for k, v in (sp.redirect_vars or {}).items() if '.' not in k}
+        for field in {k.split('.')[0] for k in [*sp.spec, *(sp.redirect_vars or {})] if '.' in k}:
+            child = blocks.get(field)
+            if child is None:
+                continue
+            head = renames.get(field, field)
+            spec = {k[len(field) + 1:]: v for k, v in sp.spec.items() if k.startswith(field + '.')}
+            moves = {}
+            for k, v in (sp.redirect_vars or {}).items():
+                if not k.startswith(field + '.'):
+                    continue
+                if '.' in v and v.split('.')[0] == head:
+                    moves[k[len(field) + 1:]] = v[len(head) + 1:]
+                else:                        # moved out of it: the past block had no such entry
+                    spec[k[len(field) + 1:]] = None
+            gone = {k for k in spec if '.' not in k}
+            out[field] = (None if set(child.VAR.__dataclass_fields__) <= gone else
+                          self.Specialization(spec=spec, topics=SAME, redirect_vars=moves or None))
+        return out
+
+    def _moved_out_children_(self, specialization) -> dict:
+        """`{name: (block, past)}` for each block a dotted rename moves out of a nested block to the top level -- a
+        child of the past, under its old name, as it is or as the past *specialization* nests for it."""
+        sp, out = specialization, {}
+        blocks = dict(self._nested_var_blocks_())
+        for k, v in (sp.redirect_vars or {}).items():
+            if '.' not in k or '.' in v or k.count('.') != 1:
+                continue
+            field, entry = k.split('.')
+            child = blocks.get(field)
+            grandchild = dict(child._nested_var_blocks_()).get(entry) if child is not None else None
+            if grandchild is not None:
+                outer = (sp.nested or {}).get(field)
+                out[v] = (grandchild, ((outer.nested or {}).get(entry) if outer is not None else None))
+        return out
+
+    def _before_children_(self, specialization=None):
+        """*specialization* -- None for this block as it is -- as it was hashed before dbx 2026-12-08: `legacy=['children']`."""
+        if specialization is None:
+            return self.Specialization(spec={}, topics=SAME, legacy=('children',),
+                                       note="this block as it is, hashed before its nested blocks' types were")
+        return replace(specialization, legacy=tuple(sorted({*(specialization.legacy or ()), 'children'})))
+
+    def _nested_held_(self, specialization, when) -> bool:
+        """Whether each nested block, as *specialization* renders it -- None: as it is -- was recorded by *when*.
+
+        The guard on a past hashed before nested blocks' types were (`legacy=['children']`): its identity says
+        nothing of what VERSION and TOPICS its nested blocks had, so a build of it at *when* is this block's only if
+        the nested blocks it read then are these -- each, as it is or as the past its specialization names, built,
+        copied in or adopted by *when* (`_recorded_by_`). One bumped since, with no specialization of its own saying
+        its old builds hold, was not recorded as it is by then, and the build is not adopted.
+        """
+        nested = (specialization.nested if specialization is not None else None) or {}
+        omitted = set(specialization.omitted) if specialization is not None else set()
+        return all(child._recorded_by_(nested.get(path), when)
+                   for path, child in self._nested_var_blocks_() if _var_field_(path) not in omitted)
+
+    def _recorded_by_(self, specialization, when) -> bool:
+        """Whether this block, as *specialization* renders it -- None: as it is -- was built, copied in or adopted by *when*.
+
+        Under that identity, or under the one it had before nested blocks' types were in it -- its own nested blocks
+        held at that record's time, in turn. A block storing nothing has no record: its nested blocks answer for it.
+        """
+        cache = self.__dict__.setdefault('_recorded_by_cache_', {})
+        key = (None if specialization is None else specialization.key, when)
+        if key not in cache:
+            cache[key] = self._recorded_by_uncached_(specialization, when)
+        return cache[key]
+
+    def _recorded_by_uncached_(self, specialization, when) -> bool:
+        if not self.topics():
+            return self._nested_held_(specialization, when)
+        candidates = [(specialization, False)]
+        if self._nested_var_blocks_() and not self._legacy_typing_():
+            candidates.append((self._before_children_(specialization), True))
+        for sp, before in candidates:
+            for recorded in self._records_by_(sp, when):
+                if not before or self._nested_held_(sp, recorded):
+                    return True
+        return False
+
+    def _records_by_(self, specialization, when) -> list:
+        """When this block, as *specialization* renders it, was built, copied in or adopted by *when*: newest first."""
+        if specialization is None:
+            anchor, hash, tag, version = self.anchor, self.hash, self.tag, getattr(self, 'VERSION', None)
+        else:
+            anchor, hash = self._specialization_anchor_(specialization), self.get_hash(specialization)
+            tag = self._specialization_tag_(specialization)
+            version = getattr(self, 'VERSION', None) if specialization.version is ABSENT else specialization.version
+        try:
+            j = BuildJournal.read_hash(anchor, hash, tag=tag, version=version, keyby=self.keyby,
+                                       datalake=self.datalake, storage_options=self.storage_options, log=self.log)
+        except FileNotFoundError:
+            return []
+        if j is None or len(j) == 0 or 'event' not in j.columns:
+            return []
+        events = (*self.SPECIALIZATION_EVENTS, *self.PARTIAL_SPECIALIZATION_EVENTS)
+        times = _journal_datetimes_(j[j['event'].isin(events)]['datetime'])
+        return sorted((t for t in times if not pd.isna(t) and t <= when), reverse=True)
+
     def _specialization_anchor_(self, specialization):
         """The anchor whose journal *specialization*'s narrower block is looked for in."""
         return self.anchor if specialization.anchor is SAME else specialization.anchor
@@ -8978,6 +9134,11 @@ class Datablock:
             if sp is not None and sp.legacy:
                 continue
             variants.extend(v for v in self._composed_(sp, memo) if v is not None and v.nested)
+        if self._nested_var_blocks_() and not self._legacy_typing_():
+            # Each again as hashed before nested blocks' types were, and this block as it is: what every build
+            # made before dbx 2026-12-08 is filed by. Adopted only when guarded (`_nested_held_`).
+            variants.extend([*(self._before_children_(v) for v in variants if not v.legacy_typing),
+                             self._before_children_()])
         self.__dict__['_specialization_variants_cache_'] = variants
         return variants
 
@@ -9018,9 +9179,9 @@ class Datablock:
 
         Its own specializations whose pins hold for it, each composed with its
         nested blocks' pasts; and its own fields as they are, around a nested
-        block's past. Distinct renderings only, none the same as now -- a past
-        differing only in version or topics renders the same here, since a
-        nested block renders as its spec alone.
+        block's past. Distinct identities only, none the same as now -- a past
+        differing only in version or topics is one, since a nested block's type
+        is in its container's identity (`_children_type_`).
         """
         memo = {} if _memo is None else _memo
         # By identity, not id(): the nested blocks asked are mostly evaluated
@@ -9031,17 +9192,19 @@ class Datablock:
         memo[key] = []
         if self._legacy_typing_():
             return []
-        seen, pasts = {repr(self._typed_specdict_(legacy=False))}, []
+        # By identity: a past differing in version or topics alone is a past too, since a nested block's type is in
+        # its container's identity.
+        seen, pasts = {self.hash}, []
         own = [sp for sp in (self.SPECIALIZATIONS or []) if not sp.legacy and self._pins_match_(sp)]
         for sp in [None, *own]:
             for variant in self._composed_(sp, memo):
                 if variant is None:
                     continue
-                text = repr(self._typed_specdict_(legacy=False, omit=variant.omitted,
-                                                  redirect_vars=variant.redirect_vars, nested=variant.nested))
+                text = self.get_hash(variant)
                 if text in seen:
                     continue
-                if self.topics() and not self._past_recorded_(variant):
+                if self.topics() and not (self._past_recorded_(variant) or (
+                        self._nested_var_blocks_() and self._past_recorded_(self._before_children_(variant)))):
                     # A block that stores something was built, or adopted,
                     # under each identity it ever rendered as: one with no
                     # entry is a combination of pasts that never was. Offered
@@ -9119,6 +9282,18 @@ class Datablock:
             return False
         return not any(self.valid_path(self.__path__(t)) for t in topics)
 
+    def _first_recorded_(self, specialization, entry):
+        """When *specialization*'s identity of this block was first built, copied in or adopted: its data's age, as near
+        as its journal says -- not *entry*'s, a later adoption of it, when the nested blocks it was computed from may
+        have changed since."""
+        times = self._records_by_(specialization, pd.Timestamp.max)
+        return times[-1] if times else self._entry_time_(entry)
+
+    @staticmethod
+    def _entry_time_(entry):
+        """An entry's `datetime`, as a Timestamp."""
+        return pd.Timestamp(_journal_datetime_value_(BuildJournalEntry.column(entry, 'datetime')))
+
     def _specialization_candidates_by_recency_(self, journal=None, *, _memo=None) -> list:
         """`_specialization_candidates_`, the most recently recorded first; ties in declaration order.
 
@@ -9183,6 +9358,13 @@ class Datablock:
                     f"SPECIALIZATION: {sp!r} applies to {self.anchorkeypath}, but no "
                     f"{'/'.join(self.SPECIALIZATION_EVENTS)} entry with hash "
                     f"{self.get_hash(sp)} records data that is still there"
+                )
+                continue
+            if sp.legacy_children and not self._nested_held_(sp, self._first_recorded_(sp, resolved[1])):
+                self.log.verbose(
+                    f"SPECIALIZATION: {sp!r} resolves for {self.anchorkeypath} to a build hashed before nested "
+                    f"blocks' types were, but a nested block it read is not one of these: changed since, its VERSION "
+                    f"or TOPICS, with no specialization of its own saying its old builds hold"
                 )
                 continue
             yield sp, resolved

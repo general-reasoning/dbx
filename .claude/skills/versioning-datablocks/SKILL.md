@@ -107,9 +107,11 @@ bump of their own.
 Check with `p.entry.walk_tree()` hashes before and after, and
 `try_specialize_tree()`.
 
-A build from before dbx 2026-12-08 is reached with no declaration (every
-parent tries `legacy=['children']` of itself), but only if each child it read
-is the child as it is now, or a past the child's own specializations declare.
+A build from before dbx 2026-12-08 is reached with no declaration, but only
+with `old_identities=True` (`build_tree`, `try_specialize_tree`, ...; off by
+default, as it is slow), and only if each child it read has journal records,
+as it is now or as a past its own specializations declare, by when that build
+was computed.
 
 Datablocks in a VAR list, tuple or dict -- recursively -- are nested the
 same way (dbx 2026-12-07): each by its spec, composed by its path

@@ -385,9 +385,15 @@ whichever M version it was computed from, and the day-4 adoption above goes
 through -- E's declaration is true of E, and the stale X is adopted. Without
 day 3, E simply reads as valid over X.
 
-So E also tries its **old identities**: each of the hashes above with nested
+So E can also try its **old identities**: each of the hashes above with nested
 datablocks rendered by spec alone (`Specialization(legacy=['children'])`), with
-no declaration. A build X found there is adopted only when each nested
+no declaration. Only when asked -- `build()`, `build_tree()`, `specialize()`,
+`try_specialize_tree()`, `find_specialization()` and `UNSAFE_specialize()` take
+`old_identities=True`, False by default -- because the check below reads other
+datablocks' journals and can take minutes over a large tree. Ask once per tree:
+what is adopted is recorded, and later constructions read it with no search.
+Without it, a datablock whose only builds are under old identities is built
+again. A build X found there is adopted only when each nested
 datablock it read has **journal records** -- a `build:end`, a copy, or an
 `UNSAFE_redirect` -- under its current identity, or a past its own
 specializations declare, dated no later than when X's data was computed:

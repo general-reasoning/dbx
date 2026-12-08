@@ -128,9 +128,10 @@ def test_a_build_from_before_is_adopted_tree_and_all(tmp_path, before):
         old = report(url).build_tree()
     new = report(url)
     assert new.hash != old.hash
-    row = new.find_specialization()
+    assert new.find_specialization() is None, "old identities are not searched by default"
+    row = new.find_specialization(old_identities=True)
     assert row is not None and row.hash == old.hash and row.specialization.legacy_children
-    new.try_specialize_tree()
+    new.try_specialize_tree(old_identities=True)
     assert all(b.valid() for _, b in new.walk_tree())
 
 
@@ -141,8 +142,8 @@ def test_a_build_from_before_over_a_child_bumped_since_is_not_adopted(tmp_path, 
         evaluation(url).build_tree()
     monkeypatch.setattr(Model, 'VERSION', '2')
     new = evaluation(url)
-    assert new.find_specialization() is None
-    new.try_specialize_tree()
+    assert new.find_specialization(old_identities=True) is None
+    new.try_specialize_tree(old_identities=True)
     assert not new.valid()
 
 
@@ -155,9 +156,9 @@ def test_a_build_from_before_over_a_child_whose_old_builds_hold_is_adopted(tmp_p
     monkeypatch.setattr(Model, 'SPECIALIZATIONS', [Datablock.Specialization(
         spec={}, topics=SAME, version='1', note="VERSION 2 computes what VERSION 1 did")])
     new = evaluation(url)
-    row = new.find_specialization()
+    row = new.find_specialization(old_identities=True)
     assert row is not None and row.hash == old.hash
-    new.try_specialize_tree()
+    new.try_specialize_tree(old_identities=True)
     assert new.valid() and new.var.model.valid()
 
 
@@ -171,7 +172,7 @@ def test_a_build_from_before_whose_child_was_built_only_later_is_not_adopted(tmp
     monkeypatch.setattr(Model, 'VERSION', '2')
     new = evaluation(url)
     new.var.model.build()                  # VERSION 2 built now, after the evaluation was
-    assert new.find_specialization() is None
+    assert new.find_specialization(old_identities=True) is None
 
 
 def test_a_build_after_the_change_is_found_by_its_own_hash(tmp_path):
@@ -210,4 +211,14 @@ def test_an_adoption_from_before_is_dated_by_the_build_it_adopted(tmp_path, befo
         adopted.build_tree()
         assert adopted.redirected(), "before, the stale build was adopted"
     new = Renamed(datalake=url, anchor='Eval', spec={'model': model()})
-    assert new.find_specialization() is None
+    assert new.find_specialization(old_identities=True) is None
+
+
+def test_build_tree_adopts_from_old_identities_only_when_asked(tmp_path, before):
+    url = str(tmp_path)
+    with before:
+        report(url).build_tree()
+    assert not report(url).build_tree(exclude_self=True).valid(), "by default, not searched: the report is unbuilt"
+    new = report(url).build_tree(old_identities=True)
+    assert new.valid() and new.redirected(), "adopted, not built"
+    assert report(url).valid(), "recorded: later constructions read it, with no search"

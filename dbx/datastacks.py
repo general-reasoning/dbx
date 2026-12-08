@@ -45,6 +45,7 @@ from .datablocks import (
     _shared_journal_,
     forming_with_journal,
     shown_tag,
+    takes_old_identities,
 )
 from .journals import (
     BuildJournal,
@@ -526,6 +527,7 @@ class Datastack(Datablock):
             return entries
         return {**entries, 'BLOCK': block if isinstance(block, str) else block.fqcn}
 
+    @takes_old_identities
     def specialize(self,
                    journal=None,
                    parallelization: str | None = None,
@@ -557,6 +559,7 @@ class Datastack(Datablock):
         return self._install_block_specializations_(parallelization=parallelization, n_workers=n_workers,
                                                     journal=journal, validation=validation, **kwargs)
 
+    @takes_old_identities
     def build(self, *args, deep: bool = False, **kwargs):
         # The blocks adopt what their specializations resolve to FIRST, before
         # the stack's own state is consulted. A stack whose build is then

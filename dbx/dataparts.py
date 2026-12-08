@@ -23,7 +23,7 @@ import numpy as np
 from fsspec.implementations.local import LocalFileSystem
 from streaming import StreamingDataset
 
-from .datablocks import DATADICT, DATADIR, DATAFILE, SAME, Datablock, forward_property, shown_tag
+from .datablocks import DATADICT, DATADIR, DATAFILE, SAME, Datablock, forward_property, shown_tag, takes_old_identities
 from .datastacks import Datastack
 from .databits import callable_executor
 from .datastreams import SharedMemoryManager, release_shared_memory_when_collected
@@ -879,6 +879,7 @@ class PartitionDatamapTable(Datatable):
         partition = self.var.partition
         return f"MAP: resolving {n} lots of part {self.var.part} of {_named_(partition)} [{type(self).__name__}]"
 
+    @takes_old_identities
     def build(self, *args, **kwargs):
         """Its tablets, in parallel -- each resolving its lot from the partition once -- said once, with the partition's state."""
         if not self.valid():
@@ -1015,6 +1016,7 @@ class MappedDatatablet(Datatablet):
                     for i in rows:
                         writers[SOURCE_SLICE].write({'tab': int(t), 'row': int(i)})
 
+    @takes_old_identities
     def build(self, *args, **kwargs):
         """Its map tablet first -- its lot, resolved once, stored -- then itself."""
         if not self.var.map.valid():
@@ -1191,6 +1193,7 @@ class MappedDatatable(Datatable):
     def __block__(self, idx: int) -> Datatablet:
         return self.tablet(idx)
 
+    @takes_old_identities
     def build(self, *args, **kwargs):
         """Its map first, when it names one and copies rows -- the lots, built in parallel -- the layer below, then its own copies.
 
@@ -1223,6 +1226,7 @@ class MappedDatatable(Datatable):
         """Not valid while its partition has not been built: its tablets are the partition's to say, and not there to ask about."""
         return self.datamap.var.partition.partitioned() and super().valid()
 
+    @takes_old_identities
     def specialize(self, *args, **kwargs):
         """Nothing to specialize while its partition has not been built -- see `valid`; else as any table."""
         return super().specialize(*args, **kwargs) if self.datamap.var.partition.partitioned() else self

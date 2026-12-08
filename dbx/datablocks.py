@@ -582,6 +582,52 @@ def _recordings_(anchor, hash, *, tag, version, keyby, datalake, storage_options
     return j.dropna(subset=['when']).sort_values('when')
 
 
+# How many calls given `old_identities=True` are running in this process (`takes_old_identities`): while any is,
+# specializations try old identities. Process-wide, as the BuildJournals opened by `with` are: a tree's blocks are
+# built and specialized in threads, which inherit no context.
+_OLD_IDENTITIES_ = [0]
+_OLD_IDENTITIES_LOCK_ = threading.Lock()
+
+
+@contextlib.contextmanager
+def _old_identities_(on: bool):
+    """Try old identities (`Datablock._before_children_`) for as long as the block runs, when *on*."""
+    if not on:
+        yield
+        return
+    with _OLD_IDENTITIES_LOCK_:
+        _OLD_IDENTITIES_[0] += 1
+    try:
+        yield
+    finally:
+        with _OLD_IDENTITIES_LOCK_:
+            _OLD_IDENTITIES_[0] -= 1
+
+
+def _trying_old_identities_() -> bool:
+    return _OLD_IDENTITIES_[0] > 0
+
+
+def takes_old_identities(method):
+    """*method* taking `old_identities=`, False by default: True tries old identities while it runs.
+
+    A datablock's old identity -- what every build from before dbx 2026-12-08 is filed under -- renders its nested
+    datablocks by their spec alone. Searching it is off by default, as it is slow: a build found there is adopted
+    only after its nested datablocks' journals say it is not stale (`Datablock._nested_held_`). Turn it on to adopt
+    such builds, once per datablock: what is adopted is recorded, and later constructions read it.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, old_identities: bool = False, **kwargs):
+        with _old_identities_(old_identities):
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
+# `_computed_at_` of each datablock an adoption was followed to, `{(anchor, hash, datalake): Timestamp}`: when a
+# datablock's data was first computed does not change, and finding it walks the lake.
+_COMPUTED_AT_ = {}
+
+
 def _computed_at_(records: pd.DataFrame, *, datalake, storage_options, _depth: int = 0):
     """When the data *records* -- `_recordings_` -- say a datablock holds was computed, as near as the journal says.
 
@@ -608,12 +654,15 @@ def _computed_at_(records: pd.DataFrame, *, datalake, storage_options, _depth: i
             if owner is not None and (column('anchor'), column('hash')) != (first.get('anchor'), first.get('hash')):
                 owners[(column('anchor'), column('hash'))] = owner
         for (anchor, hash), owner in owners.items():
-            column = functools.partial(BuildJournalEntry.column, owner)
-            theirs = _recordings_(anchor, hash, tag=column('tag'), version=column('version'), keyby=column('keyby'),
-                                  datalake=column('datalake') or datalake, storage_options=storage_options)
-            when = _computed_at_(theirs, datalake=datalake, storage_options=storage_options, _depth=_depth + 1)
-            if when is not None:
-                found.append(when)
+            key = (anchor, hash, str(datalake))
+            if key not in _COMPUTED_AT_:
+                column = functools.partial(BuildJournalEntry.column, owner)
+                theirs = _recordings_(anchor, hash, tag=column('tag'), version=column('version'), keyby=column('keyby'),
+                                      datalake=column('datalake') or datalake, storage_options=storage_options)
+                _COMPUTED_AT_[key] = _computed_at_(theirs, datalake=datalake, storage_options=storage_options,
+                                                   _depth=_depth + 1)
+            if _COMPUTED_AT_[key] is not None:
+                found.append(_COMPUTED_AT_[key])
     return min(found) if found else first['when']
 
 
@@ -3665,6 +3714,7 @@ class Datablock:
         """True when *topicpath* names a group of topics rather than a leaf."""
         return isinstance(self._topicnode_(*topicpath), dict)
 
+    @takes_old_identities
     def specialize(self, journal=None):
         """Install the applicable specialization without building any unspecialized topics."""
         if self.valid():
@@ -3677,6 +3727,7 @@ class Datablock:
         self._install_specialization_(journal=j)
         return self
 
+    @takes_old_identities
     def build(self, *args, deep: bool = False, **kwargs):
         # A redirected block answers its reads out of another entry's data (see
         # redirection), so building it would produce data that nothing
@@ -4047,6 +4098,7 @@ class Datablock:
             self.leave_breadcrumbs_at_path(dirpath, crumbs=crumbs)
         return self
 
+    @takes_old_identities
     def build_tree(self, *args, exclude_self: bool = False, deep: bool | str = False, **kwargs):
         """Build this block's tree bottom up: its children's subtrees, then itself.
 
@@ -4160,6 +4212,7 @@ class Datablock:
 
         return visit(self, ())
 
+    @takes_old_identities
     def try_specialize_tree(self) -> dict:
         """Specialize every block of this one's tree whose specialization resolves -- and build none.
 
@@ -6033,6 +6086,7 @@ class Datablock:
             rows.append(row)
         return rows
 
+    @takes_old_identities
     def find_specialization(self, journal=None):
         """The `SpecializationRow` build() would install here, or None -- found, NOT installed.
 
@@ -6066,6 +6120,7 @@ class Datablock:
             )
         return None
 
+    @takes_old_identities
     def UNSAFE_specialize(self, *, journal=None, dry_run: bool = False, dry_validate: bool = False, OVERRIDE: bool = False):
         """Install the applicable specialization AND record it in the journal.
 
@@ -9027,13 +9082,18 @@ class Datablock:
         return False
 
     def _records_by_(self, specialization, when) -> list:
-        """When the data of this block, as *specialization* renders it -- None: as it is -- was computed, for each
-        entry by *when* that built, copied in or adopted it (`_computed_at_` of the records to that entry): newest first."""
+        """When the data of this block, as *specialization* renders it -- None: as it is -- was computed, by its
+        journal records by *when* (`_computed_at_`): its first build or copy, and, when an adoption came first, what
+        that adoption reads -- newest first; empty for no record by then."""
         j = self._recordings_of_(specialization)
         j = j[j['when'] <= when]
-        out = [_computed_at_(j.iloc[:i + 1], datalake=self.datalake, storage_options=self.storage_options)
-               for i in range(len(j))]
-        return sorted({t for t in out if t is not None}, reverse=True)
+        if j.empty:
+            return []
+        built = j[j['event'] != 'UNSAFE_redirect']
+        times = {built['when'].iloc[0]} if len(built) else set()
+        if j['event'].iloc[0] == 'UNSAFE_redirect':
+            times.add(_computed_at_(j.iloc[:1], datalake=self.datalake, storage_options=self.storage_options))
+        return sorted(times, reverse=True)
 
     def _recordings_of_(self, specialization) -> pd.DataFrame:
         """`_recordings_` of this block, as *specialization* renders it -- None: as it is."""
@@ -9151,21 +9211,23 @@ class Datablock:
         rename is declared once, by the class whose field it is, and every
         block holding one of its instances can find what it built before.
         """
-        cached = self.__dict__.get('_specialization_variants_cache_')
-        if cached is not None:
-            return cached
+        old = _trying_old_identities_()
+        cache = self.__dict__.setdefault('_specialization_variants_cache_', {})
+        if old in cache:
+            return cache[old]
         declared = list(self.SPECIALIZATIONS or [])
         variants, memo = list(declared), {}
         for sp in [*declared, None]:
             if sp is not None and sp.legacy:
                 continue
             variants.extend(v for v in self._composed_(sp, memo) if v is not None and v.nested)
-        if self._nested_var_blocks_() and not self._legacy_typing_():
+        if old and self._nested_var_blocks_() and not self._legacy_typing_():
             # Each again in its old identity, nested blocks by spec alone, and this block as it is: what every build
-            # made before dbx 2026-12-08 is filed under. Adopted only when guarded (`_nested_held_`).
+            # made before dbx 2026-12-08 is filed under -- with old_identities=True (`takes_old_identities`).
+            # Adopted only when guarded (`_nested_held_`).
             variants.extend([*(self._before_children_(v) for v in variants if not v.legacy_typing),
                              self._before_children_()])
-        self.__dict__['_specialization_variants_cache_'] = variants
+        cache[old] = variants
         return variants
 
     def _nested_var_blocks_(self) -> list:
@@ -9230,7 +9292,8 @@ class Datablock:
                 if text in seen:
                     continue
                 if self.topics() and not (self._past_recorded_(variant) or (
-                        self._nested_var_blocks_() and self._past_recorded_(self._before_children_(variant)))):
+                        _trying_old_identities_() and self._nested_var_blocks_()
+                        and self._past_recorded_(self._before_children_(variant)))):
                     # A block that stores something was built, or adopted,
                     # under each identity it ever rendered as: one with no
                     # entry is a combination of pasts that never was. Offered

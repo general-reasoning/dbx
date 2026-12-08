@@ -149,7 +149,8 @@ renders each nested datablock by its type; its *old identity*, what every build
 before then is filed under, renders each by its spec alone, and so says nothing
 of which VERSION or TOPICS they had. A datablock holding nested ones tries its
 old identity too, and each of its specializations' so (`legacy=['children']`),
-with no declaration. A build X found there is adopted only when each nested
+with no declaration -- when asked, `build_tree(old_identities=True)` (False by
+default: the check below is slow). A build X found there is adopted only when each nested
 datablock it read has *journal records* -- a build, a copy or an adoption,
 under its current identity or a past its own specializations declare -- dated
 no later than when X's data was computed: X's first build, or, when X was

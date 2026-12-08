@@ -14,12 +14,14 @@ import math
 import os
 import queue
 import re
+import shlex
 import subprocess
 import sys
 import textwrap
 import threading
 import time
 import traceback
+import urllib.parse
 
 import numpy as np
 import pygame
@@ -2259,6 +2261,43 @@ def _connection_errors_():
     return (OSError, asyncssh.Error)
 
 
+# How long OpenSSH is given to say why an `ssh://` corpus could not be reached.
+SSH_DIAGNOSIS_S = 30
+
+
+def _ssh_diagnosis_(url, storage_options):
+    """Why OpenSSH cannot reach *url*'s host, in its own words; None if it can, or the url is not `ssh://`.
+
+    asyncssh reports only `ConnectionLost` when the host's ProxyCommand exits:
+    what the ProxyCommand wrote to stderr -- `dbx.anyscale proxy`'s "credentials
+    have expired: run `anyscale login`" -- it never shows. `ssh` run with the same
+    config shows it, and its own reasons too: no such host, a refused key.
+    """
+    parts = urllib.parse.urlsplit(str(url))
+    if parts.scheme not in ("ssh", "sftp") or not parts.hostname:
+        return None
+    command = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_DIAGNOSIS_S}"]
+    config = (storage_options or {}).get("config")
+    if isinstance(config, str):  # asyncssh also takes a list of them; ssh, one
+        command += ["-F", os.path.expanduser(config)]
+    if parts.port:
+        command += ["-p", str(parts.port)]
+    if parts.username:
+        command += ["-l", parts.username]
+    command += [parts.hostname, "true"]
+    # A ProxyCommand that is `python -m <a module its package imports>` warns about it: not the reason.
+    env = dict(os.environ, PYTHONWARNINGS="ignore::RuntimeWarning")
+    try:
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
+                              timeout=SSH_DIAGNOSIS_S + 15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    said = done.stderr.strip()
+    if done.returncode == 0 or not said:
+        return None
+    return f"{shlex.join(command)} says:\n" + textwrap.indent(said, "       ")
+
+
 # The environment variable a hyp run in the background is told, by the one that started it, where to say it is up.
 READY_FD = "HYP_READY_FD"
 # How many logs of runs in the background are kept, the newest.
@@ -2454,12 +2493,15 @@ def main(argv=None):
     origin = "--data" if args.data is not None else cls.__data_origin__(args)
     if args.data is None:
         args.data = cls.__default_data__(args)
+    options = cls.__storage_options__(args)
     try:
-        store = Store(args.data, cls.__storage_options__(args), slim=cls.SLIM)
+        store = Store(args.data, options, slim=cls.SLIM)
     except _connection_errors_() as e:
         # The error alone -- "No route to host" -- names neither the corpus nor what chose it.
         # A timeout says nothing at all: its type is all there is.
         said = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        if diagnosis := _ssh_diagnosis_(args.data, options):
+            said += f"\n     {diagnosis}"
         raise SystemExit(f"hyp: cannot open the corpus {args.data} ({origin}):\n     {said}") from None
     if args.reset:
         store.clear()

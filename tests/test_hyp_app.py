@@ -754,3 +754,14 @@ def test_a_docs_directorys_claude_runs_on_its_own_dot_claude_unless_one_is_named
         app_mod.main(["--docs", "--dir", str(notes), "--fg"])
     with pytest.raises(SystemExit):
         app_mod.main(["--docs", "--dir", str(notes), "--fg", "--claude-config-dir", str(tmp_path / "missing")])
+
+
+def test_an_ssh_corpus_that_cannot_be_reached_says_what_its_proxy_command_said(tmp_path):
+    from hyp import app as app_mod
+
+    config = tmp_path / "config"
+    config.write_text("Host lake\n"
+                      "    ProxyCommand sh -c 'echo \"credentials have expired: run anyscale login\" >&2; exit 1'\n")
+    said = app_mod._ssh_diagnosis_("ssh://lake/datalake/.hyp", {"config": str(config)})
+    assert said is not None and "credentials have expired: run anyscale login" in said
+    assert app_mod._ssh_diagnosis_(str(tmp_path), {"config": str(config)}) is None, "a local corpus: no ssh to ask"

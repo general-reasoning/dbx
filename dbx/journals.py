@@ -3090,7 +3090,8 @@ class BuildJournalFrame(pd.DataFrame):
         their names -- always, whether or not they differ. Then one row per leaf
         of what *mode* compares whose values are not all the same:
 
-            'signature'  the recorded signature, parsed -- `spec.x`, `spec.up.spec.y`
+            'signature'  the recorded signature, parsed -- `spec.x`, `spec.up.spec.y`,
+                         `spec.evals[1].lr` inside a tuple of specs
             'ops'        the recorded ops -- the operational kwargs
             'topics'     the recorded TOPICS, a row per topic -- `masks`, `group.rows` --
                          each its declaration as recorded: its marker, file, columns or
@@ -3188,25 +3189,37 @@ class BuildJournalFrame(pd.DataFrame):
 
     @staticmethod
     def _diff_leaves_(entry, mode) -> dict:
-        """What `diff` compares of *entry* under *mode*, flattened: `{dotted path: value}`."""
-        def flatten(node, prefix, out):
+        """What `diff` compares of *entry* under *mode*, flattened: `{dotted path: value}`.
+
+        A dict is entered key by key, `spec.x.y`; so is a list or tuple that
+        holds one, item by item, `spec.evals[1].adapter.lr` -- else a change
+        deep inside a tuple of specs is the whole tuple, twice. A sequence of
+        plain values stays one value: `('q_proj', 'k_proj')` reads whole.
+        """
+        def nested(node):
+            return isinstance(node, dict) or (isinstance(node, (list, tuple)) and any(nested(c) for c in node))
+
+        def flatten(node, path, out):
             if isinstance(node, dict) and node:
                 for key, child in node.items():
-                    flatten(child, prefix + (str(key),), out)
-            elif prefix:
-                out['.'.join(prefix)] = node
+                    flatten(child, f"{path}.{key}" if path else str(key), out)
+            elif isinstance(node, (list, tuple)) and path and nested(node):
+                for i, child in enumerate(node):
+                    flatten(child, f"{path}[{i}]", out)
+            elif path:
+                out[path] = node
             return out
 
         if mode == 'ops':
             ops = entry.read('ops')
-            return flatten(ops, (), {}) if isinstance(ops, dict) else {}
+            return flatten(ops, '', {}) if isinstance(ops, dict) else {}
         if mode == 'topics':
             topics = entry.pretty.TOPICS
             if not isinstance(topics, dict):
                 return {}
             return {key: _Declaration_(value._render_(doc=True)) if datablocks.is_topicmarker(value) else value
-                    for key, value in flatten(topics, (), {}).items()}
-        return flatten(entry.pretty.signature(), (), {})
+                    for key, value in flatten(topics, '', {}).items()}
+        return flatten(entry.pretty.signature(), '', {})
 
     @classmethod
     def _derived_(cls, *args, **kwargs) -> 'BuildJournalFrame':

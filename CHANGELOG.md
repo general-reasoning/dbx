@@ -103,6 +103,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **A diff goes inside a tuple of specs.** `BuildJournalFrame.diff` (and hyp's diff windows) entered dicts only, so
+  one change inside a field holding a tuple of specs -- a comparison's `evals` -- showed the whole tuple for every hash.
+  A list or tuple holding a dict is now entered item by item, `spec.evals[1].adapter.lr`, and only the leaves that
+  differ are rows. A sequence of plain values, `('q_proj', 'k_proj')`, is still one value.
 - **A stack's datablocks are its datablocks, never its blocks.** Every name meaning a Datablock says so
   (2026-12-08): `Datastack.datablock(i)`, `datablocks()`, `n_datablocks`, `__datablock__`, `valid_datablock(s)`,
   `build_datablocks`, `find_datablocks`, `validate_datablock(s)`, `specialize_datablocks`,

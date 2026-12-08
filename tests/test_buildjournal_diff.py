@@ -35,6 +35,15 @@ class Extra(Built):
     TOPICS = {'out': DATAFILE('renamed.txt'), 'data': {'frames': DATAFILE('frames.txt')}, 'log': DATAFILE('run.log')}
 
 
+class Several(Built):
+    """A field holding a tuple of specs, as a comparison's `evals` does."""
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        runs: tuple = ()
+        names: tuple = ()
+
+
 ANCHOR = 'diffed'
 HEADERS = ['tag', 'VERSION', 'TOPICS']
 
@@ -79,6 +88,29 @@ class TestSignature:
         a = built(tmp_path)
         d = BuildJournal.diff([a.hash, a.hash[:12]], anchor=ANCHOR, datalake=str(tmp_path))
         assert list(d.index) == HEADERS and list(d.columns) == [a.hash, a.hash[:12]]
+
+
+class TestInsideATupleOfSpecs:
+    """A tuple holding dicts is entered item by item: only what differs inside it is a row, not the whole tuple."""
+
+    def test_only_the_entry_that_differs(self, tmp_path):
+        a = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1, n=7), dict(lr=0.2, n=7))))
+        b = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1, n=7), dict(lr=0.3, n=7))))
+        d = diff(tmp_path, [a, b])
+        assert list(d.index) == HEADERS + ['spec.runs[1].lr']
+        assert list(d.loc['spec.runs[1].lr']) == [0.2, 0.3]
+
+    def test_an_item_one_lacks(self, tmp_path):
+        a = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1),)))
+        b = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1), dict(lr=0.2))))
+        d = diff(tmp_path, [a, b])
+        assert list(d.index) == HEADERS + ['spec.runs[1].lr']
+        assert list(d.loc['spec.runs[1].lr']) == [BuildJournal.DIFF_NA, 0.2]
+
+    def test_a_tuple_of_plain_values_stays_whole(self, tmp_path):
+        a = built(tmp_path, cls=Several, spec=dict(names=('q', 'k')))
+        b = built(tmp_path, cls=Several, spec=dict(names=('q', 'v')))
+        assert list(diff(tmp_path, [a, b]).loc['spec.names']) == [('q', 'k'), ('q', 'v')]
 
 
 class TestTheHeaders:

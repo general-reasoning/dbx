@@ -44,17 +44,18 @@ from .docview import DocViewer, MarkdownDoc, Message
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
 HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "entrypaths")
-TAIL_COLUMNS = ("python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
+TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
 # Columns holding what the block recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
-# below the table -- cite first, and dfn, which only entries from before
-# 2026-11 record, right after it; env, the environment, last. `ops` -- the
+# below the table -- cite first, spec, the identity, right after it, then
+# ops, then quote and dfn, which only entries from before 2026-11 record;
+# env, the environment, last. `ops` -- the
 # operational kwargs, against `spec`, the identity -- is what entries from
 # before its rename record as `kwargs`, and is shown under its name now. The note is shown in the table, right after what can be
 # read from the block: NOTE_AFTER.
 # In the order a window shows them: what it is and how to make it again, then its configuration, then the forms it
 # is hashed and diffed by. A dfn, from before November 2026, is a quote of its own; kwargs, ops' old name.
-SIDE_FILES = ("cite", "ops", "kwargs", "quote", "dfn", "spec", "signature", "type", "repr", "env")
+SIDE_FILES = ("cite", "spec", "ops", "kwargs", "quote", "dfn", "signature", "type", "repr", "env")
 # The note follows the first of these the row has: as dbx records it.
 NOTE_AFTER = ("slices", "paths", "topics")
 # Side files shown deslashed: a dfn's speclines are dumped with their quotes escaped.
@@ -66,8 +67,16 @@ LAKE_PATHS = ("anchorkeypath", "entrypaths")
 # Columns holding a dict's repr: shown one key per line.
 DICT_COLUMNS = ("topics", "paths", "slices", "redirection")
 SIDE_FILE_LIMIT = 16_000
+# The line a side file cut short at SIDE_FILE_LIMIT ends with, where it is cut: a click on it, or its item in the
+# read menu, opens it in full. CUT_LINE reads the column back off it.
+CUT_SHORT = "… cut short at {limit:,} characters -- click here, or pick it from read, for all of {column}"
+CUT_LINE = re.compile(r"^… cut short at [\d,]+ characters -- click here, or pick it from read, for all of (\S+)$")
+# What a `read` item for a text cut short is tagged with -- a topic's is its path -- a name no topic has.
+CUT = "\0cut"
 # A captured output longer than this is shown by its end: what a run came to.
 OUTPUT_LIMIT = 1_000_000
+# How the line saying what an output or a read left out ends: a click on it opens all of it.
+ALL_OF_IT = " -- click here for all of it"
 # The repr of what a topic reads is cut short past this.
 READ_LIMIT = 200_000
 # A slice's disk samples about this many rows unless told otherwise: "auto".
@@ -365,7 +374,7 @@ def recorded(value, url):
         return None
 
 
-def _side_file_(column, value, url):
+def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
     """What the column *column* records, *value* -- in the entry, or in the side file it names -- as `(shown, compact)` text; None where it cannot be read.
 
     For DICT_FILES, *shown* is the dict one key per line, a level per four
@@ -403,9 +412,48 @@ def _side_file_(column, value, url):
             pass  # shown as recorded: a quote cite_specline cannot lay out
 
     def limited(text):
-        return text if len(text) <= SIDE_FILE_LIMIT else text[:SIDE_FILE_LIMIT] + "\n…"
+        return text if limit is None or len(text) <= limit else f"{text[:limit]}\n{CUT_SHORT.format(limit=limit, column=column)}"
 
     return limited(shown), limited(compact)
+
+
+def cut_columns(text):
+    """The side files an entry's window *text* shows cut short at SIDE_FILE_LIMIT, in the order it shows them.
+
+    Read off the text, so that a window shown from a corpus -- its text
+    made when the corpus was -- has them as well: a section cut short ends
+    with its CUT_SHORT line, or, made before there was one, with a bare `…`.
+    """
+    cut = []
+    for c in SIDE_FILES:
+        head = f"\n── {c} ──\n"
+        if (at := text.find(head)) < 0:
+            continue
+        body = text[at + len(head) :]
+        if (end := body.find("\n── ")) >= 0:
+            body = body[:end]
+        if any(line == "…" or cut_column(line) == c for line in body.split("\n")):
+            cut.append(c)
+    return cut
+
+
+def cut_column(line):
+    """The side file whose CUT_SHORT *line* is, or None for any other line."""
+    m = CUT_LINE.match(line)
+    return m[1] if m else None
+
+
+def side_text(row, column):
+    """The side file *column* of *row*'s entry, as its window shows it but never cut short; None where it cannot be read."""
+    value = row.get(column)
+    if _is_blank_(value) and column == "ops":
+        value = row.get("kwargs")  # as dbx reads an entry from before the rename
+    if _is_blank_(value):
+        return None
+    read = _side_file_(column, str(value), str(row.get("journal_entry_path", "")), limit=None)
+    if read is None:
+        return None
+    return read[0].replace("\\", "") if column in DESLASHED else read[0]
 
 
 def var_name(row):
@@ -832,7 +880,7 @@ def rerun_line(quote, cite=False, revision=None):
 
 
 def output_text(row, limit=OUTPUT_LIMIT):
-    """The captured stdout and stderr of the process that wrote *row*'s entry, as text: its end, past *limit* bytes.
+    """The captured stdout and stderr of the process that wrote *row*'s entry, as text: its end, past *limit* bytes; all of it, with None.
 
     `log` is recorded as the datalake's host wrote it and is read, as the
     side files are, through the protocol and host of the row's
@@ -849,12 +897,13 @@ def output_text(row, limit=OUTPUT_LIMIT):
     except FileNotFoundError:
         return f"{path}\n\nNot there. A capture is uploaded when its command ends: it may still be running."
     with fs.open(p, "rb") as f:
-        if size > limit:
+        cut = limit is not None and size > limit
+        if cut:
             f.seek(size - limit)
         data = f.read()
     text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", data.decode("utf-8", errors="replace"))
     lines = [ln.rstrip("\r").split("\r")[-1] for ln in text.split("\n")]
-    head = [path] + ([f"… its first {size - limit:,} of {size:,} bytes left out"] if size > limit else [])
+    head = [path] + ([f"… its first {size - limit:,} of {size:,} bytes left out{ALL_OF_IT}"] if cut else [])
     return "\n".join(head + [""] + lines)
 
 
@@ -1425,8 +1474,8 @@ def read_text(row, topic, python=REMOTE_PYTHON, limit=READ_LIMIT):
     worker is on its host, in the Ray head `dbx.SshRay` keeps there for the
     session, run by *python*; the block, a proxy to it here. The block is
     kept for the next read of it. What comes back is the value's repr -- taken
-    there, when the value stays there behind a proxy -- cut short past *limit*;
-    or the traceback.
+    there, when the value stays there behind a proxy -- cut short past *limit*
+    (None: never), at a line that says so; or the traceback.
     """
 
     where = _where_(row) or "here"
@@ -1442,8 +1491,14 @@ def read_text(row, topic, python=REMOTE_PYTHON, limit=READ_LIMIT):
                 text, kind = repr(value), f"{type(value).__module__}.{type(value).__qualname__}"
     except Exception:
         return "\n".join([head, "", traceback.format_exc()])
-    cut = f"   (its first {limit:,} of {len(text):,} characters)" if len(text) > limit else ""
-    return "\n".join([head, f"{kind}{cut}", "", text[:limit]])
+    if limit is None or len(text) <= limit:
+        return "\n".join([head, kind, "", text])
+    return "\n".join([head, kind, "", text[:limit], f"… cut short at {limit:,} of {len(text):,} characters{ALL_OF_IT}"])
+
+
+def all_of_it(line):
+    """Whether *line* is one saying what an output or a read left out: a link to all of it."""
+    return line.startswith("… ") and line.endswith(ALL_OF_IT)
 
 
 def entrypoint_entries(entrypaths, row, n_workers=16):
@@ -1852,7 +1907,7 @@ class HypDbxJournal(Hyp):
             **self._copies_anchorkey_(viewer.row),
         )
         viewer.menus = [times, roots, self._entry_diff_button_(viewer), session, self._pipeline_exec_menu_(viewer), self._pipeline_diff_menu_(viewer),
-                        self._output_button_(viewer),
+                        self._read_menu_(viewer), self._output_button_(viewer),
                         *self._rerun_buttons_(viewer)]
         self.viewers = [viewer]
 
@@ -1954,13 +2009,7 @@ class HypDbxJournal(Hyp):
             ),
             self._exec_menu_(window),
             self._datablock_diff_menu_(window),
-            Dropdown(
-                "read",
-                lambda: self._topic_items_(window, stored_only=False),
-                lambda t: self._open_topic_(window.row, t, "read"),
-                empty="no topics",
-                visible=lambda: bool(window.row) and not _is_blank_(window.row.get("topics")),
-            ),
+            self._read_menu_(window),
             Dropdown(
                 "view",
                 lambda: self._datadict_items_(window),
@@ -2193,8 +2242,43 @@ class HypDbxJournal(Hyp):
                        lambda got: window.set_doc(MarkdownDoc(got[0], images=got[1])),
                        failed=lambda line: window.set_doc(Message(line)))
 
-    def _open_topic_(self, row, topic, how):
-        """Open `ls` or `read` of *row*'s block's *topic* in a window over the one it was asked from, run off the UI thread."""
+    def _read_menu_(self, window):
+        """*window*'s `read` menu: each topic of its block, read through trueinst(), and each text it shows cut short, in full.
+
+        The line a text is cut short at is a link to it in full as well.
+        """
+        window.link = lambda line: (lambda: self._open_cut_(window, c)) if (c := cut_column(line)) and window.row else None
+        return Dropdown(
+            "read",
+            lambda: self._read_items_(window),
+            lambda t: self._open_cut_(window, t[1]) if t[0] == CUT else self._open_topic_(window.row, t, "read"),
+            empty="no topics",
+            visible=lambda: bool(window.row) and (not _is_blank_(window.row.get("topics")) or bool(self._cut_(window))),
+        )
+
+    def _read_items_(self, window):
+        """The `read` menu's items: the texts *window* shows cut short, each in full, then its block's topics."""
+        cut = [(f"{c}: in full -- cut short here", (CUT, c)) for c in self._cut_(window)]
+        topics = self._topic_items_(window, stored_only=False) if not _is_blank_(window.row.get("topics")) else []
+        return cut + topics
+
+    @staticmethod
+    def _cut_(window):
+        """The side files *window* shows cut short."""
+        return cut_columns(getattr(window, "given", "") or "")
+
+    def _open_cut_(self, window, column):
+        """Open the side file *column* of *window*'s entry, in full, in a window of its own over it."""
+        row = window.row
+        full = TextViewer(f"{column} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", f"reading {column} …")
+        self.push_viewer(full)
+        self.run_async(lambda: side_text(row, column) or f"{column}: could not be read", full.set_text)
+
+    def _open_topic_(self, row, topic, how, cut=True):
+        """Open `ls` or `read` of *row*'s block's *topic* in a window over the one it was asked from, run off the UI thread.
+
+        A read is cut short at READ_LIMIT, at a line that opens it again, all of it -- without *cut*.
+        """
         name = "/".join(topic)
         if how == "ls":
             window = TextViewer(f"ls {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", f"listing {name} …")
@@ -2202,7 +2286,9 @@ class HypDbxJournal(Hyp):
         else:
             window = TextViewer(f"read {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                                 f"reading {name} through trueinst(): the first read of a datablock starts a Ray worker pinned to its revision, which takes a while …")
-            fn = lambda: read_text(row, topic, self.remote_python)  # noqa: E731
+            fn = lambda: read_text(row, topic, self.remote_python, limit=READ_LIMIT if cut else None)  # noqa: E731
+            if cut:
+                window.link = lambda line: (lambda: self._open_topic_(row, topic, how, cut=False)) if all_of_it(line) else None
         self.push_viewer(window)
         self.run_async(fn, window.set_text)
 
@@ -2385,11 +2471,16 @@ class HypDbxJournal(Hyp):
         self.push_viewer(window)
         self.run_async(lambda: quote_text(row), read, failed=lambda line: window.set_text(f"could not read the quote:\n\n{line}"))
 
-    def _open_output_(self, row):
-        """Open the captured output of the entry *row* in a window over the one it was asked from, read off the UI thread."""
+    def _open_output_(self, row, cut=True):
+        """Open the captured output of the entry *row* in a window over the one it was asked from, read off the UI thread.
+
+        Its end only, OUTPUT_LIMIT, under a line that opens it again, all of it -- without *cut*.
+        """
         window = TextViewer(f"output · {when(row.get('datetime', ''), seconds=True)} · {str(row.get('log')).rsplit('/', 1)[-1]}", "reading the captured output …")
+        if cut:
+            window.link = lambda line: (lambda: self._open_output_(row, cut=False)) if all_of_it(line) else None
         self.push_viewer(window)
-        self.run_async(lambda: output_text(row), window.set_text,
+        self.run_async(lambda: output_text(row, OUTPUT_LIMIT if cut else None), window.set_text,
                        failed=lambda line: window.set_text(f"could not read the captured output:\n\n{line}"))
 
     def _entry_diff_button_(self, viewer):

@@ -321,9 +321,34 @@ def test_output_text_shows_the_end_of_a_long_capture(tmp_path):
     log = tmp_path / "long.log"
     log.write_text("".join(f"line {i}\n" for i in range(1000)))
     text = dbxpipelines.output_text({"log": str(log), "journal_entry_path": str(tmp_path / "x.parquet")}, limit=100)
-    assert "bytes left out" in text.splitlines()[1]
+    assert "bytes left out" in text.splitlines()[1] and dbxpipelines.all_of_it(text.splitlines()[1])
     assert text.rstrip().endswith("line 999")
     assert "line 0\n" not in text
+    whole = dbxpipelines.output_text({"log": str(log), "journal_entry_path": str(tmp_path / "x.parquet")}, limit=None)
+    assert "line 0\n" in whole and "bytes left out" not in whole
+
+
+def test_the_line_saying_what_an_output_left_out_opens_all_of_it(pipelines_app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(dbxpipelines, "output_text", lambda row, limit: calls.append(limit) or f"/log\n… its first 5 of 9 bytes left out{dbxpipelines.ALL_OF_IT}\n\nend")
+    pipelines_app.run_async = lambda fn, then, failed=None: then(fn())
+    pipelines_app.viewers = []
+    pipelines_app._open_output_({"log": "/log", "datetime": "2026-12-07T09-00-00"})
+    window = pipelines_app.viewers[-1]
+    window.link(window.paras[1])()
+    assert calls == [dbxpipelines.OUTPUT_LIMIT, None] and len(pipelines_app.viewers) == 2
+    assert pipelines_app.viewers[-1].link(pipelines_app.viewers[-1].paras[1]) is None, "all of it: nothing more to open"
+
+
+def test_the_line_a_read_is_cut_short_at_opens_all_of_it(pipelines_app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(dbxpipelines, "read_text", lambda row, topic, python, limit: calls.append(limit) or f"h\nk\n\nx\n… cut short at 1 of 2 characters{dbxpipelines.ALL_OF_IT}")
+    pipelines_app.run_async = lambda fn, then, failed=None: then(fn())
+    pipelines_app.viewers = []
+    pipelines_app._open_topic_({"anchorkeypath": "/lake/a/k"}, ("t",), "read")
+    window = pipelines_app.viewers[-1]
+    window.link(window.paras[-1])()
+    assert calls == [dbxpipelines.READ_LIMIT, None] and len(pipelines_app.viewers) == 2
 
 
 def test_output_text_of_a_capture_not_yet_uploaded(tmp_path):
@@ -477,7 +502,10 @@ def test_a_local_datalake_instantiates_here(remote_dbx):
 
 def test_a_long_read_is_cut_short(remote_dbx):
     text = dbxpipelines.read_text({"journal_entry_path": "/e.parquet", "id": "e1"}, ("long",), limit=10)
-    assert "its first 10 of 52 characters" in text.splitlines()[1]
+    last = text.splitlines()[-1]
+    assert last.startswith("… cut short at 10 of 52 characters") and dbxpipelines.all_of_it(last), "a link to all of it, where it is cut"
+    whole = dbxpipelines.read_text({"journal_entry_path": "/e.parquet", "id": "e1"}, ("long",), limit=None)
+    assert not any(dbxpipelines.all_of_it(line) for line in whole.splitlines()) and len(whole.splitlines()[-1]) == 52
 
 
 def test_a_failed_read_shows_its_traceback(remote_dbx):
@@ -543,7 +571,7 @@ def test_note_follows_slices_and_dfn_follows_cite_deslashed(tmp_path):
     assert at["slices"] < at["note"] < at["session"], "the note right after what can be read"
     assert lines[at["note"]].endswith("slices recorded:") and lines[at["note"] + 1].strip() == "what can be read"
     sections = [ln for ln in lines if ln.startswith("── ")]
-    assert sections[:3] == ["── cite ──", "── dfn ──", "── spec ──"]
+    assert sections[:3] == ["── cite ──", "── spec ──", "── dfn ──"]
     dfn = lines[lines.index("── dfn ──") + 1 :]
     assert dfn[0] == "table: '$pkg.T(spec={'n': 1})'", "shown deslashed"
 
@@ -1417,7 +1445,7 @@ def test_ops_are_shown_as_a_dict_under_their_name(column):
     text = dbxpipelines.entry(row).text
     assert "── ops ──\n{\n    'n_workers': 4\n}" in text
     assert "── kwargs ──" not in text
-    assert text.index("── ops ──") < text.index("── spec ──"), "ops after the cite, before the quote and spec"
+    assert text.index("── spec ──") < text.index("── ops ──"), "ops after the cite and spec, before the quote"
 
 
 # The exec journal: --journal exec --------------------------------------------
@@ -1581,12 +1609,19 @@ def test_a_filter_keeps_the_journals_corpus_open_and_reads_only_the_journal(swit
     assert opened[-1] == "ssh://host/lake/.hyp" and read == [1], "another journal: its own corpus"
 
 
-def test_a_window_shows_cite_ops_quote_spec_signature_type_repr_in_that_order():
+def test_a_window_shows_cite_spec_ops_quote_signature_type_repr_in_that_order():
     row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00",
            **{c: f"{c} text" for c in ("repr", "type", "signature", "ops", "spec", "quote", "cite")}}
     text = dbxpipelines.entry(row).text
     heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
-    assert heads == ["cite", "ops", "quote", "spec", "signature", "type", "repr"]
+    assert heads == ["cite", "spec", "ops", "quote", "signature", "type", "repr"]
+
+
+def test_a_window_shows_cluster_run_and_log_at_the_bottom_just_above_python():
+    row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00", "cluster": "kube", "run": "r1",
+           "log": "/lake/log.txt", "python": "/venv/bin/python", "host": "head", "version": "1"}
+    names = [line.split()[0] for line in dbxpipelines.entry(row).text.split("\n") if line.strip()]
+    assert names[-5:] == ["cluster", "run", "log", "python", "host"]
 
 
 def test_a_quote_is_shown_laid_out_as_its_cite_and_embedded_as_recorded(tmp_path, monkeypatch):
@@ -1931,3 +1966,43 @@ def test_the_diff_window_offers_topics_and_shows_a_declaration_as_it_reads():
                         index=pd.Index(["tag", "VERSION", "TOPICS", "rows"], name="topics"), dtype=object)
     text = dbxpipelines.diff_text(diff, {"h1": "one", "h2": "two"}, "topics")
     assert "rows\n    h1   DATAFILE('rows.csv')\n    h2   DATAFILE('rows.parquet')" in text
+
+
+def test_a_side_file_cut_short_is_marked_and_read_in_full_from_the_read_menu_or_its_cut_line(pipelines_app):
+    from hyp.app import TextViewer
+
+    long = "\n".join(f"line {i}" for i in range(3000))
+    row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00", "cite": long, "spec": "{'n': 1}"}
+    text = dbxpipelines.entry(row).text
+    lines = text.split("\n")
+    at = next(k for k, line in enumerate(lines) if dbxpipelines.cut_column(line) == "cite")
+    assert len(long) > dbxpipelines.SIDE_FILE_LIMIT and lines[at - 1] == long[: dbxpipelines.SIDE_FILE_LIMIT].split("\n")[-1]
+    assert dbxpipelines.cut_columns(text) == ["cite"], "spec, whole, is not"
+    assert dbxpipelines.cut_columns("t\n\n── cite ──\nx\n…\n\n── spec ──\ny") == ["cite"], "a corpus made before the cut line"
+    assert dbxpipelines.side_text(row, "cite") == long
+
+    window = TextViewer("T", text)
+    window.row = {k: str(v) for k, v in row.items()}
+    pipelines_app.run_async = lambda fn, then, failed=None: then(fn())
+    pipelines_app.viewers = [window]
+    menu = pipelines_app._read_menu_(window)
+    items = pipelines_app._read_items_(window)
+    assert menu.visible() and items == [("cite: in full -- cut short here", (dbxpipelines.CUT, "cite"))], "no topics: only what is cut"
+    menu.on_select(items[0][1])
+    full = pipelines_app.viewers[-1]
+    assert full is not window and full.given == long, "a window of its own, scrollable, with all of it"
+
+    # The cut line itself: a link, clicked where it is drawn.
+    assert window.link(lines[at]) is not None and window.link(lines[0]) is None
+    window.lines(200)
+    row_of = next(r for r, (i, first, _) in enumerate(window._wrapped[3]) if i == at and first)
+    window._link_at_(row_of)()
+    assert pipelines_app.viewers[-1] is not full and pipelines_app.viewers[-1].given == long
+
+
+def test_the_read_menu_is_hidden_with_nothing_to_read(pipelines_app):
+    from hyp.app import TextViewer
+
+    window = TextViewer("T", "short\n\n── cite ──\nx")
+    window.row = {"anchor": "pkg.T"}
+    assert not pipelines_app._read_menu_(window).visible()

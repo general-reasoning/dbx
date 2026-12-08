@@ -103,6 +103,15 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **hyp: tooltips wrap; an entry's spec follows its cite.** A point's tooltip wraps each line at 560 pixels (less in a
+  narrow window), so a long description runs down rather than off the screen. An entry window shows **cite**, then
+  **spec**, then **ops** and **quote**; a pipeline's `cluster`, `run` and `log` are listed at the bottom, just above
+  `python`. A recorded text cut short at 16,000 characters ends at a line that is a link: a click opens all of it in
+  a scrollable window of its own, as does its item in **read**, which a pipeline's window now has as well. So does
+  the line saying what a captured **output** (its last 1 MB) or a topic's **read** (its first 200,000 characters)
+  left out. Text
+  windows take clickable lines generally (`TextViewer.link`).
+
 - **hyp `--journal` shows the pipelines with a constructed entry datablock by default**, as
   `--pipelines-with-constructed-entrypoints-only` did: built, redirected, copied in. **`--pipelines-all`** shows every
   pipeline created, as hyp did by default before.

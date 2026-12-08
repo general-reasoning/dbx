@@ -235,15 +235,22 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
 
 ### What an entry shows
 
-An entry's recorded texts come in this order: **cite**, **ops**, **quote**
-(laid out as the cite is, a keyword a line), **spec**, **signature**,
-**type**, **repr**, **env**. Then where it ran and was read from: `python`
+An entry's recorded texts come in this order: **cite**, **spec**, **ops**,
+**quote** (laid out as the cite is, a keyword a line), **signature**,
+**type**, **repr**, **env**. Then where it ran and was read from: a
+pipeline's `cluster`, `run` and `log`; `python`
 and `host`, the interpreter and machine that wrote it; `gitrepo` and
 `wrkrepo`; and `journal_entry_path`, the journal file the entry was read
 from (an `ssh://` url for a datalake on another host). Its `datalake` is
 shown as that url too, with the path its host recorded under it: on
 the datalake's host the datalake is a local path, which means nothing here.
 The status line starts with `DBX_DATALAKE=...`, the datalake hyp reads.
+A recorded text longer than 16,000 characters is cut short there, at a
+line that says so: click it, or pick the text from **read**, to open all of
+it in a window of its own. **read** lists those texts first, then the
+topics; a pipeline's window has it too. The captured **output**, shown by
+its last 1 MB, and a topic's **read**, by its first 200,000 characters,
+say what they left out at a line that opens all of it the same way.
 `topics` shows each marker's `doc=` -- commentary, in no hash -- only with
 **topic docs** on, in **settings**; `over=`, the range of a placeholder, is
 always shown. `redirection` and `topics` fold

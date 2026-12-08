@@ -70,9 +70,11 @@ GRID = (44, 51, 63)
 LABEL = (205, 212, 225)
 TIP_BG = (245, 240, 225)
 TIP_FG = (30, 30, 30)
+TIP_WIDTH = 560  # a tooltip's widest line, in pixels: longer ones wrap
 EDGE = (250, 200, 90)
 LINK = (95, 110, 135)  # a point's link to the one it grew from: a branch's to its parent's
 STATUS = (150, 160, 175)
+LINK = (120, 175, 255)  # a line of a text window that opens something when clicked
 DIMMED = (85, 92, 105)  # a menu shown but not yet usable
 DISK_SEE_THROUGH = 150  # the disk's alpha, out of 255, over layers behind it
 LOADING_VEIL = 170  # the alpha, out of 255, of the veil over the window while a job loads
@@ -602,7 +604,9 @@ class TextViewer:
     row (and the keys 0-9) folds every such line at a level at once. With
     *numbers*, the gutter numbers the text's own lines. Text is selected by
     dragging over it, every line by Cmd+A, and copied by Cmd+C -- the
-    selection, or all of it when there is none.
+    selection, or all of it when there is none. A line `link(line)` answers
+    with a callable for is drawn as a link, and a click on it -- not a drag
+    -- calls that.
     """
 
     # Spaces per level of nesting, for the fold menu: as `dbxpipelines.dict_lines` lays a dict out.
@@ -626,6 +630,7 @@ class TextViewer:
         self.close = pygame.Rect(0, 0, 0, 0)
         self.note = None  # (text, time): shown in the hint line for NOTE_S
         self._body = None  # (text x, top, line height, char width, rows, gutter x): where the text was last drawn
+        self.link = lambda line: None  # what a click on a line of the text calls: None for a line that is no link
         self.set_text(text)
 
     def set_text(self, text):
@@ -779,7 +784,10 @@ class TextViewer:
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.selecting:
             self.selecting = False
             if self.anchor == self.head:
+                clicked = self._link_at_(self.anchor[0])
                 self.clear_selection()  # a click, not a drag
+                if clicked is not None:
+                    clicked()
         elif ev.type == pygame.KEYDOWN:
             page = max(1, self.rect.height // 18 - 4)
             step = {pygame.K_UP: -1, pygame.K_DOWN: 1, pygame.K_PAGEUP: -page, pygame.K_PAGEDOWN: page, pygame.K_SPACE: page}
@@ -880,7 +888,12 @@ class TextViewer:
                 c0 = span[0][1] if r == span[0][0] else 0
                 c1 = span[1][1] if r == span[1][0] else len(ln) + 1  # a line break selected shows as a cell
                 pygame.draw.rect(surf, (60, 74, 104), (text_x + c0 * cw, ty, max(cw // 2, (c1 - c0) * cw), lh))
-            surf.blit(mono.render(ln, True, LABEL), (text_x, ty))
+            if self._link_at_(r) is not None:
+                surf.blit(mono.render(ln, True, LINK), (text_x, ty))
+                if pygame.Rect(text_x, ty, len(ln) * cw, lh).collidepoint(mouse):
+                    pygame.draw.line(surf, LINK, (text_x, ty + lh - 2), (text_x + len(ln.rstrip()) * cw, ty + lh - 2))
+            else:
+                surf.blit(mono.render(ln, True, LABEL), (text_x, ty))
             if hidden:
                 surf.blit(mono.render(f"  … {hidden} line{'s' if hidden > 1 else ''}", True, STATUS), (text_x + len(ln) * cw, ty))
         where = f"lines {self.top + 1}–{min(len(lines), self.top + rows)} of {len(lines)}"
@@ -906,6 +919,11 @@ class TextViewer:
             return False
         tx, top, lh, _, rows, gx = self._body
         return gx <= pos[0] < tx - 4 and top <= pos[1] < top + rows * lh
+
+    def _link_at_(self, row):
+        """What a click on *row* of the rows shown calls -- `link` of the line it is of -- or None."""
+        meta = self._wrapped[3]
+        return self.link(self.paras[meta[row][0]]) if 0 <= row < len(meta) else None
 
     def _fold_at_(self, pos):
         """The line whose fold triangle is in the gutter at *pos*, or None."""
@@ -940,6 +958,17 @@ def _fit_(font, text, width):
     while len(text) > 1 and font.size(text + "…")[0] > width:
         text = text[:-1]
     return text + "…"
+
+
+def _wrap_(font, text, width):
+    """*text* broken at spaces into lines *font* renders within *width*; a word wider than that alone is cut short with …."""
+    lines = []
+    for word in text.split(" "):
+        if lines and font.size(f"{lines[-1]} {word}")[0] <= width:
+            lines[-1] = f"{lines[-1]} {word}"
+        else:
+            lines.append(_fit_(font, word, width))
+    return lines or [""]
 
 
 def _copy_(text) -> bool:
@@ -2014,9 +2043,15 @@ class Hyp:
         pygame.display.flip()
 
     def tooltip(self, text, pos):
-        """*text* in a box by *pos*: its first line as a label's, any after it smaller, as a label's second line."""
+        """*text* in a box by *pos*: its first line as a label's, any after it smaller, as a label's second line.
+
+        Each line is wrapped at TIP_WIDTH, or the window's width less a margin
+        where that is narrower: a long description runs down, not across.
+        """
+        width = max(120, min(TIP_WIDTH, self.screen.get_width() - 60))
         first, *rest = text.split("\n")
-        lines = [self.font.render(first, True, TIP_FG)] + [self.small.render(t, True, (90, 90, 90)) for t in rest]
+        lines = [self.font.render(t, True, TIP_FG) for t in _wrap_(self.font, first, width)]
+        lines += [self.small.render(t, True, (90, 90, 90)) for line in rest for t in _wrap_(self.small, line, width)]
         w, h = max(l.get_width() for l in lines), sum(l.get_height() for l in lines)
         rect = pygame.Rect(pos[0] + 14, pos[1] + 14, w, h).inflate(16, 10)
         rect.clamp_ip(self.screen.get_rect())

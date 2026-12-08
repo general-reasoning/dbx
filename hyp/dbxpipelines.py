@@ -47,7 +47,8 @@ HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "ent
 TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
 # Columns holding what the block recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
-# below the table -- cite first, spec, the identity, right after it, then
+# below the table -- cite first, the manifest -- what it is and of what, since
+# 2026-12-07 -- or else the spec, the identity, right after it, then
 # ops, then quote and dfn, which only entries from before 2026-11 record;
 # env, the environment, last. `ops` -- the
 # operational kwargs, against `spec`, the identity -- is what entries from
@@ -55,13 +56,13 @@ TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo",
 # read from the block: NOTE_AFTER.
 # In the order a window shows them: what it is and how to make it again, then its configuration, then the forms it
 # is hashed and diffed by. A dfn, from before November 2026, is a quote of its own; kwargs, ops' old name.
-SIDE_FILES = ("cite", "spec", "ops", "kwargs", "quote", "dfn", "signature", "type", "repr", "env")
+SIDE_FILES = ("cite", "manifest", "spec", "ops", "kwargs", "quote", "dfn", "signature", "type", "repr", "env")
 # The note follows the first of these the row has: as dbx records it.
 NOTE_AFTER = ("slices", "paths", "topics")
 # Side files shown deslashed: a dfn's speclines are dumped with their quotes escaped.
 DESLASHED = ("dfn",)
 # Those that are yaml dumps of dicts: shown as the dicts they hold.
-DICT_FILES = ("spec", "dfn", "ops", "kwargs", "env")
+DICT_FILES = ("manifest", "spec", "dfn", "ops", "kwargs", "env")
 # Path columns shown relative to the datalake, which is shown once.
 LAKE_PATHS = ("anchorkeypath", "entrypaths")
 # Columns holding a dict's repr: shown one key per line.
@@ -319,6 +320,24 @@ class _Tagged_:
         return self.name if self.value is None else f"{self.name}({self.value!r})"
 
 
+def unpacked_spec(value):
+    """A recorded spec, *value*, with each nested datablock as dbx records one now (`dbx.journals.recorded_spec`).
+
+    An entry written before 2026-12-07 recorded a nested datablock as yaml's dump of the object -- its whole state,
+    every kwarg, SPECIALIZATIONS and storage_options among them -- which `_inert_loader_` reads as a `_Tagged_`. It
+    is shown as its anchor and its spec alone: what identifies it, but for the TOPICS and VERSION such a dump does
+    not hold.
+    """
+    if isinstance(value, _Tagged_) and isinstance(value.value, dict) and "spec" in value.value:
+        anchor = value.value.get("anchor")
+        return {"anchor": anchor if not _is_blank_(anchor) else value.name, "spec": unpacked_spec(value.value["spec"])}
+    if isinstance(value, dict):
+        return {k: unpacked_spec(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(unpacked_spec(v) for v in value)
+    return value
+
+
 def _inert_loader_():
     """A yaml loader making only data of a dbx dump: tuples as tuples, any other python tag as a `_Tagged_` -- importing and running nothing.
 
@@ -380,7 +399,8 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
     For DICT_FILES, *shown* is the dict one key per line, a level per four
     spaces -- so that a viewer folds it by level -- and *compact* the dict
     pretty-printed, as points have always been embedded from: a change to
-    how it is shown must not move every point. A quote is shown laid out as
+    how it is shown must not move every point. A spec's nested datablocks
+    are shown unpacked (`unpacked_spec`). A quote is shown laid out as
     a cite is -- a keyword a line, each nested block indented
     (`dbx.journals.cite_specline`) -- and embedded as recorded. Otherwise
     both are the text.
@@ -399,7 +419,8 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
             # As data: the dumps hold python tuples, which the safe
             # loader does not make, and blocks, which must not be made.
             data = load_dump(text)
-            shown = "\n".join(dict_lines(repr(data)))
+            # Shown with each nested datablock unpacked; embedded as recorded, which moves no point.
+            shown = "\n".join(dict_lines(repr(unpacked_spec(data) if column == "spec" else data)))
             compact = pprint.pformat(data, width=100, sort_dicts=False)
         except yaml.YAMLError:
             pass  # shown as the yaml it is
@@ -479,6 +500,8 @@ def entry(row):
     url = row.get("journal_entry_path", "")
     read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url))}
     sides = {c: shown.replace("\\", "") if c in DESLASHED else shown for c, (shown, _) in read.items()}
+    if "manifest" in sides:
+        sides.pop("spec", None)  # the manifest's spec is all of it, the nested datablocks the same way
     # The note, inline or in a side file of its own: shown as its text.
     note = row.get("note")
     if isinstance(note, str) and (t := _side_file_("note", note, url)):
@@ -2007,6 +2030,14 @@ class HypDbxJournal(Hyp):
                 visible=lambda: bool(window.row) and not _is_blank_(window.row.get("session")),
                 **self._copies_anchorkey_(row),
             ),
+            Dropdown(
+                "tree datablocks",
+                lambda: self._tree_items_(window, row),
+                self._session_pick_(window, lambda: row, lambda p: self._show_session_block_(window, row, p)),
+                empty="none indexed but this one: the tree's datablocks are found through its session's index",
+                visible=lambda: bool(window.row) and not _is_blank_(window.row.get("session")) and not _is_blank_(window.row.get("tree")),
+                **self._copies_anchorkey_(row),
+            ),
             self._exec_menu_(window),
             self._datablock_diff_menu_(window),
             self._read_menu_(window),
@@ -2100,6 +2131,17 @@ class HypDbxJournal(Hyp):
                 whose = "the session's" if group == "session" else f"this {group}'s"
                 disks.append((f"── on a disk: {whose} {len(paths)} …", item))
         return items + disks
+
+    def _tree_items_(self, window, row):
+        """The datablocks of the build tree of the entry *window* shows -- those of its session's whose entries there
+        record its `tree` -- as dropdown items, then, for two or more, an item opening them on a disk of their own;
+        None while the session is read."""
+        if self._session_blocks_(window, row) is None:
+            return None
+        paths, _ = self._session_group_(window, "tree")
+        events = {p: event for p, event, *_ in self.sessions.get(str(window.row.get("session"))) or []}
+        items = [(f"{self._relative_(row, p)}   {events.get(p, '')}", p) for p in paths]
+        return items + ([(f"── on a disk: this tree's {len(paths)} …", SESSION_DISKS["tree"])] if len(paths) > 1 else [])
 
     def _session_pick_(self, window, row, open_one):
         """What picking from `_session_items_` does: *open_one* a datablock's path, or a disk of a group. *row* is a callable."""

@@ -103,6 +103,14 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **An entry records its datablock's `manifest`.** What the datablock is and what it is made of: anchor, hash,
+  VERSION, TOPICS -- and a stack's BLOCK, a table's TABLET, its own paths -- and its spec, every VAR field as `type`
+  has it, each nested datablock as its own manifest (`dbx.journals.manifest`, `entry.pretty.manifest`). Everything
+  `type` holds, and the anchor and hash of the datablock and each nested one. An entry's `spec` records a nested
+  datablock as its manifest too, not as yaml's dump of the object -- its every kwarg, `SPECIALIZATIONS` and
+  `storage_options`. hyp shows the manifest after the cite, in place of the spec; a spec recorded before, each nested
+  datablock as its anchor and spec alone, embedded as recorded so no point moves. hyp: a **tree datablocks** menu in
+  a datablock's window, beside **session datablocks**.
 - **hyp: tooltips wrap; an entry's spec follows its cite.** A point's tooltip wraps each line at 560 pixels (less in a
   narrow window), so a long description runs down rather than off the screen. An entry window shows **cite**, then
   **spec**, then **ops** and **quote**; a pipeline's `cluster`, `run` and `log` are listed at the bottom, just above

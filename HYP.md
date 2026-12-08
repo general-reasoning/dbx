@@ -216,6 +216,8 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
   `pipeline` id; and this tree's, those one `build_tree` wrote, sharing a
   `tree` id. A group of fewer than two has no disk. A click on a point opens
   that datablock's window;
+- **tree datablocks** -- in a datablock's window, those of its session that
+  share its `tree` id, then, for two or more, their disk;
 - **diff entry datablocks** -- with two or more constructed: how they differ,
   in a diff window whose **hashes** menu picks each in or out;
 - **diff** -- a menu of the other hashes of the same pipeline class in the
@@ -235,7 +237,8 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
 
 ### What an entry shows
 
-An entry's recorded texts come in this order: **cite**, **spec**, **ops**,
+An entry's recorded texts come in this order: **cite**, **manifest** (or,
+before it was recorded, **spec**), **ops**,
 **quote** (laid out as the cite is, a keyword a line), **signature**,
 **type**, **repr**, **env**. Then where it ran and was read from: a
 pipeline's `cluster`, `run` and `log`; `python`
@@ -245,6 +248,11 @@ from (an `ssh://` url for a datalake on another host). Its `datalake` is
 shown as that url too, with the path its host recorded under it: on
 the datalake's host the datalake is a local path, which means nothing here.
 The status line starts with `DBX_DATALAKE=...`, the datalake hyp reads.
+An entry's **manifest** -- anchor, hash, VERSION, TOPICS and the whole spec,
+each nested datablock as its own manifest -- follows its cite, in place of
+its spec. An entry from before 2026-12-07 has none, and shows its spec, each
+nested datablock as its anchor and spec alone (that dump holds no TOPICS or
+VERSION), never its whole state.
 A recorded text longer than 16,000 characters is cut short there, at a
 line that says so: click it, or pick the text from **read**, to open all of
 it in a window of its own. **read** lists those texts first, then the

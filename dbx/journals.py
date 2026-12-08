@@ -1668,7 +1668,7 @@ def _datalakes_seen_(recorded, read_from):
 
 
 # An entry's columns recorded in it as dicts -- the yaml their side files held -- and as text.
-RECORDED_DICTS = ('spec', 'ops', 'env')
+RECORDED_DICTS = ('manifest', 'spec', 'ops', 'env')
 RECORDED_TEXTS = ('quote', 'cite', 'repr', 'signature', 'type')
 
 
@@ -1721,9 +1721,63 @@ def recorded_env(environ=None):
             for k, v in sorted(environ.items())}
 
 
-def _yaml_text_(data):
+def manifest(block) -> dict:
+    """What *block* is, and what it is made of: `{'anchor', 'hash', 'VERSION', 'TOPICS', ..., 'spec'}`, in that order.
+
+    Everything its `type` holds, and its anchor and hash: its spec is the type's -- every VAR field, defaults
+    included, each value its declared type, a specline standing for something else as its line -- but for each
+    nested datablock, which is its own manifest: so a datablock's record and its record in a parent read the same,
+    and a parent names each child by its hash. TOPICS are each topic's declaration as text; a stack's or table's
+    BLOCK or TABLET, and a datablock's own `paths`, follow them where it has them. Nothing operational: its ops,
+    SPECIALIZATIONS and storage_options are its entry's to record. An entry records it as `manifest`, since
+    2026-12-07.
+    """
+    out = {'anchor': block.anchor,
+           'hash': block.hash,
+           'VERSION': block.version,
+           'TOPICS': _recorded_topics_(getattr(block, 'TOPICS', None)),
+           **block._type_entries_()}
+    if getattr(block, '_paths_', None) is not None:
+        out['paths'] = block._paths_
+    spec = block._typed_specdict_(legacy=False)
+    for k in spec:
+        value = getattr(block.var, k)  # a specline standing for a datablock, evaluated
+        if isinstance(value, datablocks.Datablock):
+            spec[k] = manifest(value)
+    out['spec'] = spec
+    return out
+
+
+def recorded_spec(value):
+    """*value* -- a datablock's spec, or anything in it -- as an entry records it: as given, but for each nested datablock, its `manifest`.
+
+    Never yaml's dump of the object -- its whole state, its every kwarg, SPECIALIZATIONS and storage_options -- which
+    is what entries written before 2026-12-07 recorded. A dict's keys are sorted, as yaml's dump of a spec sorted
+    them; everything else is as it is. The spec as given: the manifest's is the whole VAR.
+    """
+    if isinstance(value, datablocks.Datablock):
+        return manifest(value)
+    if isinstance(value, dict):
+        items = sorted(value.items()) if all(isinstance(k, str) for k in value) else value.items()
+        return {k: recorded_spec(v) for k, v in items}
+    if isinstance(value, (list, tuple)):
+        return type(value)(recorded_spec(v) for v in value)
+    return value
+
+
+def _recorded_topics_(topics):
+    """A TOPICS declaration as `recorded_spec` records it: its nesting as dicts and lists, each marker as its text."""
+    if isinstance(topics, dict):
+        return {k: _recorded_topics_(v) for k, v in topics.items()}
+    if isinstance(topics, list):
+        return [_recorded_topics_(v) for v in topics]
+    # A marker, DIRTOPIC or any other object: as its text, never yaml's dump of the object.
+    return topics if isinstance(topics, (str, int, float, bool, type(None))) else datablocks.render_topics(topics)
+
+
+def _yaml_text_(data, sort_keys=True):
     """*data* as the yaml its side file would have held: what an entry records in a dict's column."""
-    return yaml.dump(data)
+    return yaml.dump(data, sort_keys=sort_keys)
 
 
 def _anchor_of_(cls_or_anchor) -> str:
@@ -2262,6 +2316,11 @@ class Pretty:
         return a.replace('\\', '') if isinstance(a, str) else a
 
     # 3. Accessors ---------------------------------------------------------
+
+    @property
+    def manifest(self) -> 'dict | None':
+        """The recorded manifest -- `dbx.journals.manifest` -- or None for an entry from before 2026-12-07."""
+        return self._entry.read('manifest') if self._entry.get('manifest') is not None else None
 
     @property
     def spec(self) -> dict:
@@ -3818,7 +3877,7 @@ class BuildJournal:
                                          'log': capture.path if capture is not None else None,
                                          'event': event,
                                          'redirection': redirection_value,
-                                         **{k: record[k] for k in ('spec', 'ops', 'quote', 'cite', 'signature',
+                                         **{k: record[k] for k in ('manifest', 'spec', 'ops', 'quote', 'cite', 'signature',
                                                               'type', 'repr')},
                                          'env': dj._env_(getattr(block, 'datalake', None),
                                                          getattr(block, 'storage_options', None)),
@@ -4183,7 +4242,7 @@ class BuildJournal:
     # `write_as` copies from an entry to the next one it writes.
     _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'hash', 'keyby', 'key',
                            'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
-                           'slices', 'spec', 'ops', 'quote', 'cite', 'signature', 'type', 'repr')
+                           'slices', 'manifest', 'spec', 'ops', 'quote', 'cite', 'signature', 'type', 'repr')
     # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
     # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
     _MAX_KEY_DEPTH_ = 5
@@ -4285,7 +4344,8 @@ class BuildJournal:
                 'topics': datablocks.render_topics(topics, doc=True),
                 'paths': str(block.paths()),
                 'slices': str(slices) if slices is not None else None,
-                'spec': _yaml_text_(block.spec),
+                'manifest': _yaml_text_(manifest(block), sort_keys=False),  # in its own order: what, then of what
+                'spec': _yaml_text_(recorded_spec(block.spec)),
                 'ops': _yaml_text_(block.ops),
                 'quote': block.quote(),
                 'cite': block.cite(),

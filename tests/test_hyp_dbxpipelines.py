@@ -1916,6 +1916,20 @@ def test_the_session_menu_offers_disks_of_the_session_the_pipeline_and_the_tree(
     assert [p for _, p in app._session_items_(viewer, row)] == ["/lake/pkg.A/a1"], "one is no disk"
 
 
+def test_the_tree_menu_lists_the_trees_datablocks_then_their_disk(pipelines_app):
+    app = pipelines_app
+    row = {"session": "s1", "datalake": "/lake", "anchorkeypath": "/lake/pkg.A/a1", "tree": "t1"}
+    viewer = SimpleNamespace(row=row, title_color=None)
+    app.sessions["s1"] = [("/lake/pkg.A/a1", "build:end", {"t1"}, set()), ("/lake/pkg.B/b1", "UNSAFE_redirect", {"t1"}, set()),
+                          ("/lake/pkg.C/c1", "build:end", {"t2"}, set())]
+    assert app._tree_items_(viewer, row) == [("pkg.A/a1   build:end", "/lake/pkg.A/a1"), ("pkg.B/b1   UNSAFE_redirect", "/lake/pkg.B/b1"),
+                                             ("── on a disk: this tree's 2 …", dbxpipelines.SESSION_DISKS["tree"])]
+    app.sessions["s1"] = app.sessions["s1"][:1]
+    assert app._tree_items_(viewer, row) == [("pkg.A/a1   build:end", "/lake/pkg.A/a1")], "one is no disk"
+    app.sessions.pop("s1")
+    assert app._tree_items_(viewer, row) is None, "while the session is read"
+
+
 def test_a_click_on_a_disk_viewers_point_opens_it_where_it_can(monkeypatch):
     import os
 
@@ -2006,3 +2020,27 @@ def test_the_read_menu_is_hidden_with_nothing_to_read(pipelines_app):
     window = TextViewer("T", "short\n\n── cite ──\nx")
     window.row = {"anchor": "pkg.T"}
     assert not pipelines_app._read_menu_(window).visible()
+
+
+def test_a_spec_recorded_before_shows_a_nested_datablock_by_its_anchor_and_spec_alone():
+    old = ("n: 3\nup: !!python/object:pkg.Up\n  SPECIALIZATIONS: null\n  anchor: null\n  debug: false\n"
+           "  spec:\n    x: 5\n  storage_options:\n    config: /home/me/.cfg\n  tag: t\n")
+    shown, compact = dbxpipelines._side_file_("spec", old, "")
+    assert "SPECIALIZATIONS" not in shown and "storage_options" not in shown and "debug" not in shown
+    assert dbxpipelines.unpacked_spec(dbxpipelines.load_dump(old)) == {"n": 3, "up": {"anchor": "pkg.Up", "spec": {"x": 5}}}
+    assert "storage_options" in compact, "embedded as recorded: no point moves"
+
+
+def test_an_entrys_manifest_follows_its_cite_in_place_of_its_spec():
+    import yaml
+
+    manifest = {"anchor": "pkg.T", "hash": "h", "VERSION": "2", "TOPICS": {"out": "DATAFILE('out.txt')"},
+                "spec": {"n": 1, "up": {"anchor": "pkg.U", "hash": "u", "VERSION": None, "TOPICS": {}, "spec": {"x": 5}}}}
+    row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00", "cite": "c", "spec": "n: 1\n",
+           "manifest": yaml.dump(manifest, sort_keys=False), "ops": "{}\n"}
+    text = dbxpipelines.entry(row).text
+    heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
+    assert heads == ["cite", "manifest", "ops"], "the spec is the manifest's"
+    body = text.split("── manifest ──\n", 1)[1]
+    assert [line.strip().split(":")[0] for line in body.split("\n")[1:6]] == ["'anchor'", "'hash'", "'VERSION'", "'TOPICS'", "'out'"]
+    assert "── spec ──" in dbxpipelines.entry({k: v for k, v in row.items() if k != "manifest"}).text, "an entry from before"

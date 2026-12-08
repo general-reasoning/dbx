@@ -1075,6 +1075,63 @@ class TestSessionIndex:
         assert {e['session'] for e in entries} == {row['session']}
 
 
+class Nesting(Datablock):
+    TOPICS = {'output': 'output.txt'}
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        up: Built = None
+        n: int = 2
+
+    def __build__(self):
+        with open(self.path('output', ensure_dirpath=True), 'w') as f:
+            f.write('nesting')
+
+
+class TestAnEntryRecordsItsDatablocksManifest:
+    """Since 2026-12-07 an entry records its datablock's manifest -- anchor, hash, VERSION, TOPICS, spec -- and its
+    spec records each nested datablock as that datablock's manifest: never its whole state."""
+
+    def test_the_manifest_and_the_spec_name_a_nested_datablock_by_its_manifest(self, tmp_path):
+        up = Built(datalake=str(tmp_path), spec={'x': 5}, tag='t', n_viz_workers=3)
+        up.build()
+        b = Nesting(datalake=str(tmp_path), spec={'up': up, 'n': 3})
+        b.build()
+        e = b.buildjournal(iloc=0)
+        child = {'anchor': up.anchor, 'hash': up.hash, 'VERSION': up.version, 'TOPICS': {'output': 'output.txt'},
+                 'spec': {'x': 5}}
+        assert e.read('spec') == {'n': 3, 'up': child}
+        assert e.pretty.manifest == {'anchor': b.anchor, 'hash': b.hash, 'VERSION': b.version,
+                                     'TOPICS': {'output': 'output.txt'}, 'spec': {'n': 3, 'up': child}}
+        assert list(e.pretty.manifest) == ['anchor', 'hash', 'VERSION', 'TOPICS', 'spec'], "in its own order"
+        assert e.pretty.manifest == dbx.journals.manifest(b)
+        for column in ('spec', 'manifest'):
+            assert not [w for w in ('!!python', 'n_viz_workers', 'storage_options', 'SPECIALIZATIONS') if w in e[column]]
+
+    def test_the_manifest_holds_what_the_type_does_defaults_included(self, tmp_path):
+        up = Built(datalake=str(tmp_path), spec={})
+        b = Nesting(datalake=str(tmp_path), spec={'up': up})
+        m = dbx.journals.manifest(b)
+        assert m['spec'] == {'n': 2, 'up': {**dbx.journals.manifest(up), 'spec': {'x': 1}}}, "every VAR field, as the type"
+        assert b.type()['signature']['spec'] == {'n': 2, 'up': {'x': 1}}
+        assert m['VERSION'] == b.version and m['hash'] == b.hash
+
+    def test_a_stacks_manifest_names_its_block_class(self, tmp_path):
+        m = dbx.journals.manifest(Stack(datalake=str(tmp_path), spec={'n': 2}))
+        assert list(m) == ['anchor', 'hash', 'VERSION', 'TOPICS', 'BLOCK', 'spec'] and m['BLOCK'] == Built.fqcn
+
+    def test_an_entry_from_before_has_no_manifest(self, tmp_path):
+        b = block(tmp_path)
+        b.build()
+        e = b.buildjournal(iloc=0)
+        e['manifest'] = None
+        assert e.pretty.manifest is None
+
+    def test_a_spec_without_one_is_recorded_as_it_is(self):
+        assert dbx.journals.recorded_spec({'x': 1, 'ys': [1, (2, 3)], 'line': '$pkg.f()'}) == {'x': 1, 'ys': [1, (2, 3)],
+                                                                                            'line': '$pkg.f()'}
+
+
 class TestAnEntryRecordsTheBlockInItself:
     """Since 2026-11-03 an entry records the block's spec, ops and renderings in itself, and its environment: no side files."""
 

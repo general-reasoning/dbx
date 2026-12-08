@@ -108,7 +108,7 @@ class TestOps:
 
 class TestRefusals:
 
-    @pytest.mark.parametrize('mode', ['hash', 'version', 'topics'])
+    @pytest.mark.parametrize('mode', ['hash', 'version', 'paths'])
     def test_an_unknown_mode(self, tmp_path, mode):
         a = built(tmp_path)
         with pytest.raises(ValueError):

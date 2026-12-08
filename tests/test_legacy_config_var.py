@@ -9,7 +9,7 @@ keep working unchanged:
     * `class CONFIG(Datablock.CONFIG)` still resolves, and `__setstate__`
       binds it to `self.VAR` so the rest of the machinery sees it;
     * `.cfg` and `.config` remain aliases of `.var`;
-    * neither alias changes the block's identity (spec/hash/key).
+    * neither alias changes the datablock's identity (spec/hash/key).
 
 The `validate_cfg` -> `validate_vars` rename keeps no alias, but state
 serialized under the old key is still read.  `VALIDATE_CFG_EXEMPTIONS` is
@@ -35,7 +35,7 @@ def url(tmp_path):
     return str(tmp_path)
 
 
-class LegacyBlock(Datablock):
+class LegacyDatablock(Datablock):
     """A subclass still written in terms of the deprecated CONFIG name."""
     TOPICS = {'output': 'output.txt'}
 
@@ -54,8 +54,8 @@ class LegacyBlock(Datablock):
             return f.read()
 
 
-class ModernBlock(Datablock):
-    """The same block written in terms of VAR."""
+class ModernDatablock(Datablock):
+    """The same datablock written in terms of VAR."""
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -73,8 +73,8 @@ class ModernBlock(Datablock):
             return f.read()
 
 
-class ParentBlock(Datablock):
-    """A block whose spec holds another Datablock, so validation descends."""
+class ParentDatablock(Datablock):
+    """A datablock whose spec holds another Datablock, so validation descends."""
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -87,12 +87,12 @@ class ParentBlock(Datablock):
             f.write('parent')
 
 
-class DerivedLegacyBlock(LegacyBlock):
-    """A subclass of a legacy block that does not redeclare the spec."""
+class DerivedLegacyDatablock(LegacyDatablock):
+    """A subclass of a legacy datablock that does not redeclare the spec."""
     pass
 
 
-class OverridingBlock(LegacyBlock):
+class OverridingDatablock(LegacyDatablock):
     """A modern VAR override on top of a legacy CONFIG base must win."""
 
     @dataclass
@@ -102,39 +102,39 @@ class OverridingBlock(LegacyBlock):
 
 
 def test_legacy_CONFIG_is_bound_to_VAR(url):
-    b = LegacyBlock(datalake=url)
-    assert b.VAR is LegacyBlock.CONFIG
+    b = LegacyDatablock(datalake=url)
+    assert b.VAR is LegacyDatablock.CONFIG
     assert b.var.label == "'legacy'"
     assert b.var.n == 3
 
 
 def test_cfg_and_config_alias_var(url):
-    b = LegacyBlock(datalake=url)
+    b = LegacyDatablock(datalake=url)
     assert b.cfg is b.var
     assert b.config is b.var
 
 
 def test_modern_VAR_is_not_shadowed_by_the_alias(url):
-    b = ModernBlock(datalake=url)
-    assert b.VAR is ModernBlock.VAR
+    b = ModernDatablock(datalake=url)
+    assert b.VAR is ModernDatablock.VAR
     assert b.var.label == "'legacy'"
 
 
 def test_legacy_and_modern_specs_agree(url):
-    legacy = LegacyBlock(datalake=url)
-    modern = ModernBlock(datalake=url)
+    legacy = LegacyDatablock(datalake=url)
+    modern = ModernDatablock(datalake=url)
     assert legacy.spec == modern.spec
 
 
 def test_legacy_CONFIG_inherited_through_a_subclass(url):
-    b = DerivedLegacyBlock(datalake=url)
-    assert b.VAR is LegacyBlock.CONFIG
+    b = DerivedLegacyDatablock(datalake=url)
+    assert b.VAR is LegacyDatablock.CONFIG
     assert b.var.n == 3
 
 
 def test_VAR_override_beats_an_inherited_legacy_CONFIG(url):
-    b = OverridingBlock(datalake=url)
-    assert b.VAR is OverridingBlock.VAR
+    b = OverridingDatablock(datalake=url)
+    assert b.VAR is OverridingDatablock.VAR
     assert b.var.label == "'overridden'"
     assert b.var.n == 7
 
@@ -144,18 +144,18 @@ def test_VAR_override_beats_an_inherited_legacy_CONFIG(url):
     lambda b: pickle.loads(pickle.dumps(b)),
     lambda b: type(b)(**b.__getstate__()),
 ])
-def test_legacy_block_survives_serialization(url, roundtrip):
-    original = LegacyBlock(datalake=url, spec=dict(label="'x'", n=5))
+def test_legacy_datablock_survives_serialization(url, roundtrip):
+    original = LegacyDatablock(datalake=url, spec=dict(label="'x'", n=5))
     restored = roundtrip(original)
-    assert restored.VAR is LegacyBlock.CONFIG
+    assert restored.VAR is LegacyDatablock.CONFIG
     assert restored.var.label == "'x'"
     assert restored.var.n == 5
     assert restored.hash == original.hash
     assert restored.key == original.key
 
 
-def test_legacy_block_builds(url):
-    b = LegacyBlock(datalake=url)
+def test_legacy_datablock_builds(url):
+    b = LegacyDatablock(datalake=url)
     b.build()
     assert b.valid()
     assert b.read('output') == "built:'legacy':3"
@@ -167,7 +167,7 @@ def test_legacy_block_builds(url):
 
 def _legacy_state(url):
     """A dfn/state dict as it was recorded before the rename."""
-    state = ModernBlock(datalake=url).__getstate__()
+    state = ModernDatablock(datalake=url).__getstate__()
     assert state.pop('validate_vars') is True
     state['validate_cfg'] = False
     return state
@@ -175,45 +175,45 @@ def _legacy_state(url):
 
 def test_legacy_validate_cfg_is_honored_by_init(url):
     """Reconstructing from a dfn recorded before the rename still works."""
-    restored = ModernBlock(**_legacy_state(url))
+    restored = ModernDatablock(**_legacy_state(url))
     assert restored.validate_vars is False
     # The legacy key must not survive as a dynamic kwarg: it does not reach
     # norm(), but it would be re-serialized forever and drift quote()/cite()
-    # -- and hence the journal -- from an otherwise identical block.
+    # -- and hence the journal -- from an otherwise identical datablock.
     assert 'validate_cfg' not in restored.__getstate__()
     assert 'validate_cfg' not in restored.ops
     assert restored.__getstate__()['validate_vars'] is False
     assert 'validate_cfg=' not in restored.quote()  # NB: tmp_path contains the test name
-    assert restored.hash == ModernBlock(datalake=url).hash
+    assert restored.hash == ModernDatablock(datalake=url).hash
 
 
 def test_legacy_validate_cfg_is_honored_by_setstate(url):
     """Unpickling bypasses __init__ and hands the old key straight to state."""
-    restored = ModernBlock.__new__(ModernBlock)
+    restored = ModernDatablock.__new__(ModernDatablock)
     restored.__setstate__(_legacy_state(url))
     assert restored.validate_vars is False
     assert 'validate_cfg' not in restored.__getstate__()
 
 
 def test_validate_vars_is_not_part_of_identity(url):
-    """It changes what build() checks, not what the block *is*.
+    """It changes what build() checks, not what the datablock *is*.
 
     norm() is built from url/anchor/hash and spec only, so neither the
     explicit params nor any dynamic kwarg reaches the hash.
     """
-    checked = ModernBlock(datalake=url)
-    unchecked = ModernBlock(datalake=url, validate_vars=False)
+    checked = ModernDatablock(datalake=url)
+    unchecked = ModernDatablock(datalake=url, validate_vars=False)
     assert checked.normstr() == unchecked.normstr()
     assert checked.hash == unchecked.hash
     assert checked.key == unchecked.key
 
 
 def test_TREE_SKIP_VALIDATION_replaces_it(url):
-    class Skipping(ParentBlock):
+    class Skipping(ParentDatablock):
         TREE_SKIP_VALIDATION = ('child',)
 
-    spec = dict(child=ModernBlock(datalake=url))
+    spec = dict(child=ModernDatablock(datalake=url))
     # The child is never built, so without the exemption it reports invalid.
-    assert ParentBlock(datalake=url, spec=spec).valid_var() == {'child': False}
+    assert ParentDatablock(datalake=url, spec=spec).valid_var() == {'child': False}
     assert Skipping(datalake=url, spec=spec).valid_var() == {}
     assert Skipping(datalake=url, spec=spec).valid_tree() == {}

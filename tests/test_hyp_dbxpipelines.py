@@ -63,7 +63,7 @@ def test_urls():
 
 
 def write_build(lake, entrypath, i, event="build:end"):
-    """An entry in the journal of the block at *entrypath*, as a Datablock writes its own."""
+    """An entry in the journal of the datablock at *entrypath*, as a Datablock writes its own."""
     jdir = lake / entrypath / ".journal" / "pkg.Model" / "journal" / "hm"
     jdir.mkdir(parents=True, exist_ok=True)
     row = {
@@ -264,7 +264,7 @@ def test_an_entry_recording_itself_reads_as_one_with_side_files(tmp_path, monkey
     [new] = dbxpipelines.pipelines(quiet)
     assert new.extra["name"] == old.extra["name"] == "gigapath clip"
     assert new.embed == old.embed
-    for shown in ("── cite ──\ncite 0", "── type ──\nSig(lr)", "'lr': 0.1"):  # a signature with no type is read as from August: a type
+    for shown in ("── cite ──\ncite 0", "── manifest ──\nSig(lr)", "'lr': 0.1"):  # a signature alone is read as from August: a manifest
         assert shown in new.text and shown in old.text
 
 
@@ -366,7 +366,7 @@ def test_the_output_button_follows_the_entry_shown():
     assert button.visible()
 
 
-def test_session_blocks_are_read_from_the_session_index(tmp_path):
+def test_session_datablocks_are_read_from_the_session_index(tmp_path):
     def entry_file(entrypath, i, event):
         write_build(tmp_path, entrypath, i, event)
         return next((tmp_path / entrypath).rglob(f"*-{i}-{event.replace(':', '-')}.parquet"))
@@ -385,16 +385,16 @@ def test_session_blocks_are_read_from_the_session_index(tmp_path):
         (index / f"m{j}.txt").write_text(f"{dt}\n{path}")
 
     row = {"session": "s1", "datalake": str(tmp_path), "journal_entry_path": str(tmp_path / "x.parquet")}
-    assert [b[:2] for b in dbxpipelines.session_blocks(row)] == [
+    assert [b[:2] for b in dbxpipelines.session_datablocks(row)] == [
         (f"{tmp_path}/pkg.Model/v1", "build:end"),
         (f"{tmp_path}/pkg.Data/d1", "build:end"),
     ]
-    assert dbxpipelines.session_blocks({**row, "session": "not-a-command"}) == []
-    assert dbxpipelines.session_blocks({**row, "session": "None"}) == []
+    assert dbxpipelines.session_datablocks({**row, "session": "not-a-command"}) == []
+    assert dbxpipelines.session_datablocks({**row, "session": "None"}) == []
 
 
-def block_row(tmp_path):
-    """A block's journal row as a window keeps one: strings, its topics and paths recorded as dbx records them."""
+def datablock_row(tmp_path):
+    """A datablock's journal row as a window keeps one: strings, its topics and paths recorded as dbx records them."""
     akp = tmp_path / "pkg.Probe" / "aa20"
     (akp / "fit" / "labels").mkdir(parents=True)
     (akp / "fit" / "labels" / "labels.npz").write_bytes(b"x" * 10)
@@ -410,13 +410,13 @@ def block_row(tmp_path):
 
 
 def test_topics_are_the_recorded_leaves(tmp_path):
-    assert dbxpipelines.topics(block_row(tmp_path)) == [(("fit", "labels"), True), (("coef",), True), (("cache",), False)]
+    assert dbxpipelines.topics(datablock_row(tmp_path)) == [(("fit", "labels"), True), (("coef",), True), (("cache",), False)]
     assert dbxpipelines.topics({"topics": "None"}) == []
     assert dbxpipelines.topics(None) == []
 
 
 def test_ls_lists_the_recorded_path(tmp_path):
-    text = dbxpipelines.ls_text(block_row(tmp_path), ("fit", "labels"))
+    text = dbxpipelines.ls_text(datablock_row(tmp_path), ("fit", "labels"))
     assert text.splitlines()[0].startswith("ls fit/labels of ")
     assert re.search(r"^\s+10  \S+/fit/labels/labels\.npz$", text, re.M)
 
@@ -451,7 +451,7 @@ def remote_dbx(monkeypatch):
             return Block()
 
         def read(self, thing, raw=False):
-            return "$pkg.Block()" if thing == "quote" else None
+            return "$pkg.Datablock()" if thing == "quote" else None
 
     monkeypatch.setattr(dbx.BuildJournal, "read_entries", lambda paths, **kw: [Entry(gitrepo="/home/me/dbx:/home/me/proj")])
     monkeypatch.setattr(dbx.BuildJournalEntry, "column", staticmethod(lambda entry, name: entry.get(name)))
@@ -463,14 +463,14 @@ def remote_dbx(monkeypatch):
 from types import SimpleNamespace  # noqa: E402
 
 
-def test_read_instantiates_on_the_datalakes_host_and_keeps_the_block(remote_dbx):
+def test_read_instantiates_on_the_datalakes_host_and_keeps_the_datablock(remote_dbx):
     row = {"journal_entry_path": "ssh://host/data/lake/e.parquet", "id": "e1", "anchorkeypath": "/data/lake/pkg.Probe/aa20"}
     text = dbxpipelines.read_text(row, ("classes",), python="~/envs/x/bin/python")
     assert text.splitlines()[0].endswith("trueinst() on host")
     assert text.splitlines()[1:] == ["(a proxy to the value on host)", "", "['a', 'b']"]
     assert remote_dbx["session"] == [("host", "~/envs/x/bin/python")]
     assert remote_dbx["trueinst"] == [{"address": "ray://localhost:9", "gitrepo": "/home/me/dbx:/home/me/proj"}]
-    # Read again: the same block, not another worker.
+    # Read again: the same datablock, not another worker.
     assert dbxpipelines.read_text(row, ("n",)).splitlines()[1:] == ["builtins.int", "", "3"]
     assert len(remote_dbx["trueinst"]) == 1
     # Another entry: instantiated afresh.
@@ -602,7 +602,7 @@ def test_reload_rereads_what_pipeline_windows_keep(pipelines_app):
     pipelines_app.sessions = {"s1": []}
     pipelines_app.__reload__()
     assert pipelines_app.journal is None and pipelines_app.constructed is None and pipelines_app.sessions == {}
-    assert len(reads) == 3, "the pipeline journal, the entry blocks, the anchors"
+    assert len(reads) == 3, "the pipeline journal, the entry datablocks, the anchors"
 
 
 class RestEmbedder:
@@ -847,31 +847,31 @@ def test_a_key_of_a_dict_column_labels_the_points(monkeypatch):
     assert L == ["c1"] * 3
 
 
-def test_a_dumps_blocks_are_shown_not_made(tmp_path, monkeypatch):
-    """A dfn holds its upstream blocks: reading it for show must not instantiate them -- here, with whatever code this process has."""
+def test_a_dumps_datablocks_are_shown_not_made(tmp_path, monkeypatch):
+    """A dfn holds its upstream datablocks: reading it for show must not instantiate them -- here, with whatever code this process has."""
     monkeypatch.setitem(sys.modules, "nowhere_pkg", None)  # not importable: making it would fail
     dump = tmp_path / "dfn.yaml"
     dump.write_text(
         "spec:\n"
         "  columns: !!python/tuple [annotations, case_id]\n"
-        "  upstream: !!python/object:nowhere_pkg.Block\n"
+        "  upstream: !!python/object:nowhere_pkg.Datablock\n"
         "    spec: {fold: 1}\n"
         "  fn: !!python/name:nowhere_pkg.fn ''\n"
     )
     data = dbxpipelines.read_dump(str(dump))
     assert data["spec"]["columns"] == ("annotations", "case_id")
-    assert repr(data["spec"]["upstream"]) == "nowhere_pkg.Block({'spec': {'fold': 1}})"
+    assert repr(data["spec"]["upstream"]) == "nowhere_pkg.Datablock({'spec': {'fold': 1}})"
     assert repr(data["spec"]["fn"]) == "nowhere_pkg.fn"
     shown, _ = dbxpipelines._side_file_("dfn", str(dump), "")
-    assert "nowhere_pkg.Block({" in shown and "'fold': 1" in shown
+    assert "nowhere_pkg.Datablock({" in shown and "'fold': 1" in shown
 
 
-def test_an_entry_blocks_title_takes_its_pipelines_color(pipelines_app, monkeypatch):
+def test_an_entry_datablocks_title_takes_its_pipelines_color(pipelines_app, monkeypatch):
     app = pipelines_app
     app.settings["title colors"] = True
     monkeypatch.setattr(app, "_show_entrypoint_", lambda window, row, p: None)
     pipeline_color = lambda: (1, 2, 3)  # noqa: E731
-    dbxpipelines.HypDbxJournal._open_entrypoint_(app, {"datalake": "/lake"}, "/lake/pkg.Block/aa", pipeline_color)
+    dbxpipelines.HypDbxJournal._open_entrypoint_(app, {"datalake": "/lake"}, "/lake/pkg.Datablock/aa", pipeline_color)
     assert app.viewers[-1].title_color is pipeline_color
 
 
@@ -898,7 +898,7 @@ def test_ece_is_the_short_of_extra_construction_events_and_is_for_pipejournal(mo
     assert parsed["extra_construction_events"] == ["ckpt", "fit:end"]
 
 
-def test_a_pipelines_window_lists_its_sessions_blocks_and_opens_them(pipelines_app, monkeypatch):
+def test_a_pipelines_window_lists_its_sessions_datablocks_and_opens_them(pipelines_app, monkeypatch):
     app = pipelines_app
     app.snap.positions = np.array([0.2 + 0j])
     row = {**app.snap.points[0]["row"], "session": "s1", "journal_entry_path": "/lake/.pipelines/x/e.parquet"}
@@ -938,13 +938,13 @@ def anchor_journal(monkeypatch):
     monkeypatch.setattr(dbxpipelines, "var_name", lambda row: None)
 
 
-def test_an_anchors_blocks_are_its_newest_entries_and_no_pipelines(anchor_journal):
-    found = dbxpipelines.blocks("pkg.Model", progress=lambda *a: None, n_workers=2)
+def test_an_anchors_datablocks_are_its_newest_entries_and_no_pipelines(anchor_journal):
+    found = dbxpipelines.datablocks("pkg.Model", progress=lambda *a: None, n_workers=2)
     assert [e.key for e in found] == ["/lake/pkg.Model/v2", "/lake/pkg.Model/v1"]
-    assert found[1].extra["row"]["event"] == "build:start", "a block's newest entry"
+    assert found[1].extra["row"]["event"] == "build:start", "a datablock's newest entry"
 
 
-def test_journal_without_an_anchor_is_the_pipelines_and_with_one_its_blocks(monkeypatch):
+def test_journal_without_an_anchor_is_the_pipelines_and_with_one_its_datablocks(monkeypatch):
     from hyp import app as app_mod
 
     chosen = []
@@ -1019,13 +1019,13 @@ def journal_app(anchor_journal, monkeypatch):
 
     monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
     app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker(), args=NS(journal="pkg.Model", n_workers=2))
-    found = dbxpipelines.blocks("pkg.Model", progress=lambda *a: None, n_workers=2)
+    found = dbxpipelines.datablocks("pkg.Model", progress=lambda *a: None, n_workers=2)
     app.snap = NS(positions=np.array([0.1 + 0j, 0.2 + 0j]), summaries=[e.summary for e in found], texts=[e.text for e in found],
                   points=[{**e.extra} for e in found])
     return app
 
 
-def test_a_click_on_a_block_opens_its_window_titled_by_the_anchors_blocks(journal_app):
+def test_a_click_on_a_datablock_opens_its_window_titled_by_the_anchors_datablocks(journal_app):
     app = journal_app
     assert app.title == "hyp: dbx pkg.Model" and app.constructed == {}
     app.__click_point__(1, 0.0)
@@ -1035,7 +1035,7 @@ def test_a_click_on_a_block_opens_its_window_titled_by_the_anchors_blocks(journa
     assert [v for _, v in title.current()] == ["/lake/pkg.Model/v2", "/lake/pkg.Model/v1"]
 
 
-def test_a_right_click_on_a_block_lists_its_sessions_blocks(journal_app):
+def test_a_right_click_on_a_datablock_lists_its_sessions_datablocks(journal_app):
     app = journal_app
     app.snap.points[0]["row"]["session"] = "s9"
     app.sessions["s9"] = [("/lake/pkg.Data/d1", "build:end")]
@@ -1045,7 +1045,7 @@ def test_a_right_click_on_a_block_lists_its_sessions_blocks(journal_app):
     assert app.viewers[-1].menus[0].value == "/lake/pkg.Data/d1"
 
 
-def test_a_blocks_tag_is_under_its_label_and_the_datetime_after_it_or_below(journal_app):
+def test_a_datablocks_tag_is_under_its_label_and_the_datetime_after_it_or_below(journal_app):
     app = journal_app
     assert app.__point_label__(0) == "models:SECOND" and app.__point_tag__(0) == "pkg.models:SECOND"
     assert app.sublabel(0) == "pkg.models:SECOND · 2026-10-13 10:00"
@@ -1075,7 +1075,7 @@ def test_a_pipeline_is_labeled_by_its_tag_already_and_shows_it_no_more(pipelines
 
 
 def test_a_quote_is_rerun_by_dbx_eval_as_recorded_quoted_for_bash():
-    """What bash hands dbx.pprint is dbx.eval of the quote, exactly as recorded: its nested blocks bare, as only dbx.eval reads them."""
+    """What bash hands dbx.pprint is dbx.eval of the quote, exactly as recorded: its nested datablocks bare, as only dbx.eval reads them."""
     import ast
     import subprocess
 
@@ -1151,7 +1151,7 @@ def test_an_anchors_filters_reach_its_journal(monkeypatch):
     monkeypatch.setattr(dbx, "default_datalake", lambda: "ssh://host/lake")
     monkeypatch.setattr(dbx.BuildJournal, "list", lambda anchor, **kw: [])
     monkeypatch.setattr(dbx.BuildJournal, "read_frame", lambda files, **kw: seen.update(kw) or pd.DataFrame())
-    assert dbxpipelines.blocks("pkg.Model", progress=lambda *a: None, filters={"tag": "first"}) == []
+    assert dbxpipelines.datablocks("pkg.Model", progress=lambda *a: None, filters={"tag": "first"}) == []
     assert seen["tag"] == "first"
 
 
@@ -1216,7 +1216,7 @@ def test_the_cli_flags_set_the_menu(monkeypatch, flags, entrypoints):
     assert sources == [{"n_workers": 4, "filters": {}, "entrypoints": entrypoints, "extra_events": ("ckpt",)}]
 
 
-def test_picking_an_anchor_switches_to_its_blocks(switching):
+def test_picking_an_anchor_switches_to_its_datablocks(switching):
     app, jobs = switching
     app.anchors = ["pkg.Model"]
     app.journal_menu.select("pkg.Model")
@@ -1228,7 +1228,7 @@ def test_picking_an_anchor_switches_to_its_blocks(switching):
     assert app.anchor is None and app.HINT == dbxpipelines.HypDbxJournal.HINTS["pipelines"] and len(jobs) == 2
 
 
-def test_a_filter_submitted_switches_to_the_filtered_blocks(switching):
+def test_a_filter_submitted_switches_to_the_filtered_datablocks(switching):
     app, jobs = switching
     app.switch("pkg.Model")
     app.filter_field.text = "tag=first, event=build:end"
@@ -1254,22 +1254,22 @@ def test_a_switch_opens_the_journals_own_corpus_and_shows_it(switching, monkeypa
     assert ("snapshot", ("SNAP", None)) in list(app.worker.events.queue)
 
 
-def test_a_block_of_a_switched_to_anchor_opens_its_window(switching, anchor_journal):
+def test_a_datablock_of_a_switched_to_anchor_opens_its_window(switching, anchor_journal):
     app, jobs = switching
     app.switch("pkg.Model")
-    found = dbxpipelines.blocks("pkg.Model", progress=lambda *a: None, n_workers=2)
+    found = dbxpipelines.datablocks("pkg.Model", progress=lambda *a: None, n_workers=2)
     app.snap = SimpleNamespace(positions=np.array([0.1 + 0j, 0.2 + 0j]), summaries=[e.summary for e in found],
                                texts=[e.text for e in found], points=[{**e.extra} for e in found])
     dbxpipelines.HypDbxJournal.__open_point__(app, 0)
-    assert app.opened == [("entrypoint", "/lake/pkg.Model/v2")], "the block's own window, as an entry block's"
+    assert app.opened == [("entrypoint", "/lake/pkg.Model/v2")], "the datablock's own window, as an entry datablock's"
 
 
-def test_a_block_menu_copies_the_anchorkey_a_journal_filter_matches():
-    """Right-click on a block menu's item: its path less the row's lake -- what anchorkeypath= matches by containment."""
+def test_a_datablock_menu_copies_the_anchorkey_a_journal_filter_matches():
+    """Right-click on a datablock menu's item: its path less the row's lake -- what anchorkeypath= matches by containment."""
     cls = dbxpipelines.HypDbxJournal
     kw = cls._copies_anchorkey_(cls, {"datalake": "ssh://host/lake"})
-    assert kw["copy"]("ssh://host/lake/pkg.Block/version=2/1234abcd") == "pkg.Block/version=2/1234abcd"
-    assert kw["copy"]("/elsewhere/pkg.Block/1234abcd") == "/elsewhere/pkg.Block/1234abcd", "another lake's, whole"
+    assert kw["copy"]("ssh://host/lake/pkg.Datablock/version=2/1234abcd") == "pkg.Datablock/version=2/1234abcd"
+    assert kw["copy"]("/elsewhere/pkg.Datablock/1234abcd") == "/elsewhere/pkg.Datablock/1234abcd", "another lake's, whole"
     assert "anchorkey" in kw["copy_hint"]
 
 
@@ -1289,14 +1289,14 @@ def test_an_anchors_journal_is_listed_then_read_against_the_total(anchor_journal
     monkeypatch.setattr(dbx.BuildJournal, "list", list_)
     monkeypatch.setattr(dbx.BuildJournal, "read_frame", read_frame)
     told = []
-    dbxpipelines.blocks("pkg.Model", progress=lambda msg, done=None, total=None: told.append((msg, done, total)), n_workers=2)
+    dbxpipelines.datablocks("pkg.Model", progress=lambda msg, done=None, total=None: told.append((msg, done, total)), n_workers=2)
     listing, reading = "dbx.BuildJournal.list('pkg.Model')", "dbx.BuildJournal.read_frame(3 journal files of pkg.Model)"
     assert told[:5] == [(listing, None, None), (listing, 1, None), (listing, 3, None), (reading, 0, 3), (reading, 1, 3)]
     assert told[-1][1:] == (2, 2), "and then the side files, counted"
 
 
 def test_a_pipelines_exec_menu_lists_every_command_that_touched_it(tmp_path, monkeypatch):
-    """Not only the command that wrote the entry shown: the one that built its entry block, too; and no other."""
+    """Not only the command that wrote the entry shown: the one that built its entry datablock, too; and no other."""
     import dbx
     from test_pipelines import Flat
 
@@ -1522,7 +1522,7 @@ def test_the_exec_journal_is_titled_and_listed_in_the_journal_menu(exec_app):
     assert [v for _, v in app.journal_menu.current()] == [dbxpipelines.PIPELINES, dbxpipelines.EXEC, "pkg.Apple"]
 
 
-def test_a_click_on_a_command_opens_its_record_its_sessions_blocks_and_output(exec_app):
+def test_a_click_on_a_command_opens_its_record_its_sessions_datablocks_and_output(exec_app):
     app = exec_app
     app.__click_point__(0, 0.0)
     [window] = app.viewers
@@ -1530,12 +1530,12 @@ def test_a_click_on_a_command_opens_its_record_its_sessions_blocks_and_output(ex
     assert window.row["id"] == "e1" and output.visible()
     assert [v for _, v in session.current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1", dbxpipelines.SESSION_DISKS["session"]], "then all of them, on a disk"
     session.select("/lake/pkg.Pear/p1")
-    block = app.viewers[-1]
-    assert block.menus[0].value == "/lake/pkg.Pear/p1"
-    assert [v for _, v in block.menus[0].current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1"], "its title: the session's blocks"
+    dblk = app.viewers[-1]
+    assert dblk.menus[0].value == "/lake/pkg.Pear/p1"
+    assert [v for _, v in dblk.menus[0].current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1"], "its title: the session's datablocks"
 
 
-def test_a_right_click_on_a_command_lists_its_sessions_blocks(exec_app):
+def test_a_right_click_on_a_command_lists_its_sessions_datablocks(exec_app):
     app = exec_app
     app.__context_point__(0, (10, 10))
     assert [v for _, v in app.popup.current()] == ["/lake/pkg.Apple/a1", "/lake/pkg.Pear/p1"]
@@ -1609,12 +1609,14 @@ def test_a_filter_keeps_the_journals_corpus_open_and_reads_only_the_journal(swit
     assert opened[-1] == "ssh://host/lake/.hyp" and read == [1], "another journal: its own corpus"
 
 
-def test_a_window_shows_cite_spec_ops_quote_signature_type_repr_in_that_order():
-    row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00",
-           **{c: f"{c} text" for c in ("repr", "type", "signature", "ops", "spec", "quote", "cite")}}
+def test_a_window_shows_cite_spec_ops_quote_signature_manifest_repr_in_that_order():
+    row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-08T09-00-00",
+           **{c: f"{c} text" for c in ("repr", "manifest", "signature", "ops", "spec", "quote", "cite")}}
     text = dbxpipelines.entry(row).text
     heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
-    assert heads == ["cite", "spec", "ops", "quote", "signature", "type", "repr"]
+    assert heads == ["cite", "spec", "ops", "quote", "signature", "manifest", "repr"]
+    old = dbxpipelines.entry({**{k: v for k, v in row.items() if k != "manifest"}, "type": "manifest text"}).text
+    assert "── manifest ──\nmanifest text" in old and "── type ──" not in old, "type, as entries before 2026-12-08 name it"
 
 
 def test_a_window_shows_cluster_run_and_log_at_the_bottom_just_above_python():
@@ -1658,7 +1660,7 @@ def test_a_compacted_datablocks_window_shows_its_entries_from_its_anchors_compac
     assert compacted["hash"] == newest["hash"] and compacted["event"] == "note"
 
 
-def test_session_blocks_read_a_commands_references_even_compacted(tmp_path, monkeypatch):
+def test_session_datablocks_read_a_commands_references_even_compacted(tmp_path, monkeypatch):
     import dbx
     from tests.test_journal_compact import Leaf
 
@@ -1670,10 +1672,10 @@ def test_session_blocks_read_a_commands_references_even_compacted(tmp_path, monk
     assert refs and all(r.startswith("{") for r in refs), "references, not paths"
     row = {"session": command["session"], "datalake": str(tmp_path), "journal_entry_path": str(tmp_path)}
     path = Leaf(spec={"n": 5}).anchorkeypath
-    assert [b[:2] for b in dbxpipelines.session_blocks(row)] == [(path, "build:end")]
-    assert len(dbxpipelines.session_blocks(row)[0][2]) == 1, "its build's tree"
+    assert [b[:2] for b in dbxpipelines.session_datablocks(row)] == [(path, "build:end")]
+    assert len(dbxpipelines.session_datablocks(row)[0][2]) == 1, "its build's tree"
     dbx.BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
-    assert [b[:2] for b in dbxpipelines.session_blocks(row)] == [(path, "build:end")], "from the anchor's compacted journal"
+    assert [b[:2] for b in dbxpipelines.session_datablocks(row)] == [(path, "build:end")], "from the anchor's compacted journal"
 
 
 @pytest.mark.parametrize("anchor, filters, entrypoints, extra, line", [
@@ -1707,7 +1709,7 @@ def test_the_equivalent_line_reads_what_hyp_shows(tmp_path, monkeypatch):
             read = eval(dbxpipelines.journal_call(None, filters, entrypoints), {"dbx": dbx})
             assert shown == [str(h) for h in read["hash"]], (filters, entrypoints)
     anchor = Leaf().anchor
-    shown = [e.extra["row"]["anchorkeypath"] for e in dbxpipelines.blocks(anchor, quiet, n_workers=2, filters={"event": "build:end"})]
+    shown = [e.extra["row"]["anchorkeypath"] for e in dbxpipelines.datablocks(anchor, quiet, n_workers=2, filters={"event": "build:end"})]
     read = eval(dbxpipelines.journal_call(anchor, {"event": "build:end"}), {"dbx": dbx})
     assert shown == list(read["anchorkeypath"]) and len(shown) == 2
 
@@ -1916,18 +1918,36 @@ def test_the_session_menu_offers_disks_of_the_session_the_pipeline_and_the_tree(
     assert [p for _, p in app._session_items_(viewer, row)] == ["/lake/pkg.A/a1"], "one is no disk"
 
 
-def test_the_tree_menu_lists_the_trees_datablocks_then_their_disk(pipelines_app):
+def test_the_tree_menu_lists_the_trees_datablocks_each_under_the_one_nesting_it_then_their_disk(pipelines_app, monkeypatch):
     app = pipelines_app
+    app.run_async = lambda fn, then, failed=None: then(fn())
     row = {"session": "s1", "datalake": "/lake", "anchorkeypath": "/lake/pkg.A/a1", "tree": "t1"}
     viewer = SimpleNamespace(row=row, title_color=None)
-    app.sessions["s1"] = [("/lake/pkg.A/a1", "build:end", {"t1"}, set()), ("/lake/pkg.B/b1", "UNSAFE_redirect", {"t1"}, set()),
-                          ("/lake/pkg.C/c1", "build:end", {"t2"}, set())]
-    assert app._tree_items_(viewer, row) == [("pkg.A/a1   build:end", "/lake/pkg.A/a1"), ("pkg.B/b1   UNSAFE_redirect", "/lake/pkg.B/b1"),
-                                             ("── on a disk: this tree's 2 …", dbxpipelines.SESSION_DISKS["tree"])]
-    app.sessions["s1"] = app.sessions["s1"][:1]
-    assert app._tree_items_(viewer, row) == [("pkg.A/a1   build:end", "/lake/pkg.A/a1")], "one is no disk"
+    app.sessions["s1"] = [("/lake/pkg.B/b1", "build:end", {"t1"}, set()), ("/lake/pkg.A/a1", "build:end", {"t1"}, set()),
+                          ("/lake/pkg.C/c1", "UNSAFE_redirect", {"t1"}, set()), ("/lake/pkg.D/d1", "build:end", {"t2"}, set())]
+    reads = {"/lake/pkg.A/a1": {"anchor": "pkg.A", "hash": "a", "spec": "n: 1\n"},
+             "/lake/pkg.B/b1": {"anchor": "pkg.B", "hash": "b", "spec": "up: !!python/object:pkg.A\n  anchor: null\n  debug: false\n  spec:\n    n: 1\n"},
+             "/lake/pkg.C/c1": {"anchor": "pkg.C", "hash": "c",
+                                "manifest": "anchor: pkg.C\nhash: c\nspec:\n  b:\n    anchor: pkg.B\n    hash: b\n    spec: {}\n"}}
+    monkeypatch.setattr(dbxpipelines, "entrypoint_entries",
+                        lambda paths, r, n: [SimpleNamespace(extra={"read": {**reads[p], "anchorkeypath": p}}) for p in paths])
+    assert app._tree_items_(viewer, row) == [
+        ("pkg.C/c1   UNSAFE_redirect", "/lake/pkg.C/c1"),       # its passport, recorded as manifest, names B by its hash
+        ("└─ pkg.B/b1   build:end", "/lake/pkg.B/b1"),          # B's spec, from before passports, nests A's
+        ("    └─ pkg.A/a1   build:end", "/lake/pkg.A/a1"),
+        ("── on a disk: this tree's 3 …", dbxpipelines.SESSION_DISKS["tree"]),
+    ]
+    app.sessions["s1"] = app.sessions["s1"][1:2]
+    assert app._tree_items_(viewer, row) == [("pkg.A/a1   build:end", "/lake/pkg.A/a1")], "one is no tree, nor a disk"
     app.sessions.pop("s1")
+    app.run_async = lambda fn, then, failed=None: None
     assert app._tree_items_(viewer, row) is None, "while the session is read"
+
+
+def test_a_tree_shows_a_shared_child_under_each_parent_and_a_cycle_once():
+    children = {"r": ["a", "b"], "a": ["s"], "b": ["s"], "s": [], "x": ["y"], "y": ["x"]}
+    assert dbxpipelines.tree_order(["r", "a", "b", "s"], children) == [(0, "r"), (1, "a"), (2, "s"), (1, "b"), (2, "s")]
+    assert dbxpipelines.tree_order(["x", "y"], children) == [(0, "x"), (1, "y")]
 
 
 def test_a_click_on_a_disk_viewers_point_opens_it_where_it_can(monkeypatch):
@@ -1956,7 +1976,7 @@ def test_a_remote_read_instantiates_the_rows_own_entry_of_a_compacted_journal(mo
     class E(dict):
         def trueinst(self, **kw):
             picked.append(self["id"])
-            return "block"
+            return "datablock"
 
         def read(self, name, raw=False):
             return self["quote"]
@@ -1964,8 +1984,8 @@ def test_a_remote_read_instantiates_the_rows_own_entry_of_a_compacted_journal(mo
     monkeypatch.setattr(dbx.BuildJournal, "read_entries", classmethod(lambda cls, paths, **kw: [E(x) for x in entries]))
     monkeypatch.setattr(dbx.BuildJournalEntry, "column", staticmethod(lambda e, c: e.get(c)))
     monkeypatch.setitem(dbxpipelines._REMOTE_, "key", None)
-    assert dbxpipelines._remote_block_({"journal_entry_path": "/lake/A/.journal/A/journal/A-journal-compacted.parquet",
-                                        "id": "mine"}, None) == "block"
+    assert dbxpipelines._remote_datablock_({"journal_entry_path": "/lake/A/.journal/A/journal/A-journal-compacted.parquet",
+                                        "id": "mine"}, None) == "datablock"
     assert picked == ["mine"]
 
 
@@ -2031,16 +2051,18 @@ def test_a_spec_recorded_before_shows_a_nested_datablock_by_its_anchor_and_spec_
     assert "storage_options" in compact, "embedded as recorded: no point moves"
 
 
-def test_an_entrys_manifest_follows_its_cite_in_place_of_its_spec():
+def test_an_entrys_passport_follows_its_cite_in_place_of_its_spec():
     import yaml
 
-    manifest = {"anchor": "pkg.T", "hash": "h", "VERSION": "2", "TOPICS": {"out": "DATAFILE('out.txt')"},
+    passport = {"anchor": "pkg.T", "hash": "h", "VERSION": "2", "TOPICS": {"out": "DATAFILE('out.txt')"},
                 "spec": {"n": 1, "up": {"anchor": "pkg.U", "hash": "u", "VERSION": None, "TOPICS": {}, "spec": {"x": 5}}}}
     row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00", "cite": "c", "spec": "n: 1\n",
-           "manifest": yaml.dump(manifest, sort_keys=False), "ops": "{}\n"}
+           "passport": yaml.dump(passport, sort_keys=False), "ops": "{}\n"}
     text = dbxpipelines.entry(row).text
     heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
-    assert heads == ["cite", "manifest", "ops"], "the spec is the manifest's"
-    body = text.split("── manifest ──\n", 1)[1]
+    assert heads == ["cite", "passport", "ops"], "the spec is the passport's"
+    body = text.split("── passport ──\n", 1)[1]
     assert [line.strip().split(":")[0] for line in body.split("\n")[1:6]] == ["'anchor'", "'hash'", "'VERSION'", "'TOPICS'", "'out'"]
-    assert "── spec ──" in dbxpipelines.entry({k: v for k, v in row.items() if k != "manifest"}).text, "an entry from before"
+    assert "── spec ──" in dbxpipelines.entry({k: v for k, v in row.items() if k != "passport"}).text, "an entry from before"
+    as_recorded = {**{k: v for k, v in row.items() if k != "passport"}, "manifest": row["passport"]}
+    assert dbxpipelines.entry(as_recorded).text == text, "a passport recorded as manifest, on 2026-12-07"

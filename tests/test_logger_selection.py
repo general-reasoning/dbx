@@ -104,17 +104,17 @@ def test_datablock_logger_has_working_stack_depth(monkeypatch, tmp_path):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
     monkeypatch.setenv('DBX_LOG_SELECTED', 'True')
 
-    class SimpleBlock(Datablock):
+    class SimpleDatablock(Datablock):
         TOPICS = {'out': 'out.txt'}
         def __build__(self, *a, **kw): return self
         def __read__(self, topic): return None
 
-    block = SimpleBlock(datalake=str(tmp_path))
-    assert block.log.stack_depth is not None
-    assert isinstance(block.log.stack_depth, int)
+    dblk = SimpleDatablock(datalake=str(tmp_path))
+    assert dblk.log.stack_depth is not None
+    assert isinstance(dblk.log.stack_depth, int)
 
     # selected() should not raise
-    block.log.selected("Test message from Datablock")
+    dblk.log.selected("Test message from Datablock")
 
 
 # ---------------------------------------------------------------------------

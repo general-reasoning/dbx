@@ -1,5 +1,5 @@
 """
-Finding a specialization without installing it; a stack deciding its blocks'
+Finding a specialization without installing it; a stack deciding its datablocks'
 use_specializations; clearing a redirection.
 """
 import os
@@ -15,7 +15,7 @@ from test_specializations import (  # noqa: E402
     TABLE_ANCHOR, RowTablet, RowTableV1, TestOneJournalReadForAWholeTable, adopted, v1, v1table,
 )
 
-from dbx.datablocks import DATAFILE, Datablock, InvalidBlocksError  # noqa: E402
+from dbx.datablocks import DATAFILE, Datablock, InvalidDatablocksError  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +32,7 @@ def grown(tmp_path, monkeypatch):
 
 
 def _redirected(table):
-    return [table._form_block_(i, use_specializations=False).redirected() for i in range(table.n_tablets)]
+    return [table._form_datablock_(i, use_specializations=False).redirected() for i in range(table.n_tablets)]
 
 
 class TestFindSpecialization:
@@ -56,7 +56,7 @@ class TestFindSpecialization:
         found = table.find_tablet_specializations(parallelization='inline')
         assert found.index.tolist() == [0, 1, 2]
         assert all(list(sp.topics) == ['rows'] for sp in found)
-        assert table.find_block_specializations(found_only=True).index.tolist() == [0, 1, 2]
+        assert table.find_datablock_specializations(found_only=True).index.tolist() == [0, 1, 2]
         assert _redirected(table) == [False, False, False]
 
     def test_forming_installs_nothing_and_adopting_installs_what_was_found(self, grown):
@@ -68,34 +68,34 @@ class TestFindSpecialization:
         assert _redirected(table) == [True, True, True]
 
 
-class TestUseBlockSpecializations:
+class TestUseDatablockSpecializations:
 
-    def test_the_stack_sets_its_blocks(self, grown):
-        assert v1table(grown, spec={'n': 3}, use_block_specializations=False).tablet(1).use_specializations is False
+    def test_the_stack_sets_its_datablocks(self, grown):
+        assert v1table(grown, spec={'n': 3}, use_datablock_specializations=False).tablet(1).use_specializations is False
         assert v1table(grown, spec={'n': 3}, use_tablet_specializations='memory').tablet(1).use_specializations == 'memory'
 
-    def test_left_unset_it_is_the_blocks_own(self, grown):
+    def test_left_unset_it_is_the_datablocks_own(self, grown):
         assert v1table(grown, spec={'n': 3}).tablet(1).use_specializations == RowTablet.USE_SPECIALIZATIONS
 
     def test_the_two_names_are_one_setting(self, grown):
-        t = v1table(grown, spec={'n': 3}, use_tablet_specializations=False, use_block_specializations=False)
-        assert t.use_tablet_specializations is False and t.use_block_specializations is False
+        t = v1table(grown, spec={'n': 3}, use_tablet_specializations=False, use_datablock_specializations=False)
+        assert t.use_tablet_specializations is False and t.use_datablock_specializations is False
         with pytest.raises(ValueError, match="disagree"):
-            v1table(grown, spec={'n': 3}, use_tablet_specializations=False, use_block_specializations=True)
+            v1table(grown, spec={'n': 3}, use_tablet_specializations=False, use_datablock_specializations=True)
 
     def test_it_is_not_in_the_quote_unless_given(self, grown):
-        assert 'use_block_specializations' not in v1table(grown, spec={'n': 3}).quote()
-        assert 'use_block_specializations=False' in v1table(
-            grown, spec={'n': 3}, use_block_specializations=False).quote()
+        assert 'use_datablock_specializations' not in v1table(grown, spec={'n': 3}).quote()
+        assert 'use_datablock_specializations=False' in v1table(
+            grown, spec={'n': 3}, use_datablock_specializations=False).quote()
 
-    def test_nor_in_the_blocks_quote(self, grown):
-        quiet = v1table(grown, spec={'n': 3}, use_block_specializations=False).tablet(0)
-        assert quiet.quote() == v1table(grown, spec={'n': 3}, use_block_specializations=False).tablet(0).quote()
+    def test_nor_in_the_datablocks_quote(self, grown):
+        quiet = v1table(grown, spec={'n': 3}, use_datablock_specializations=False).tablet(0)
+        assert quiet.quote() == v1table(grown, spec={'n': 3}, use_datablock_specializations=False).tablet(0).quote()
         assert 'use_specializations=False' not in quiet.quote()
 
 
     def test_off_the_stack_looks_for_no_past(self, grown, monkeypatch):
-        """use_block_specializations=False: no journal handed out, no tablet adopts -- each is built."""
+        """use_datablock_specializations=False: no journal handed out, no tablet adopts -- each is built."""
         from dbx.datastacks import DatablockSpecializationInstaller
         installs, init = [], DatablockSpecializationInstaller.__init__
 
@@ -103,7 +103,7 @@ class TestUseBlockSpecializations:
             installs.append(install)
             init(self, *args, install=install, **kwargs)
         monkeypatch.setattr(DatablockSpecializationInstaller, '__init__', spy)
-        table = v1table(grown, spec={'n': 3}, use_block_specializations=False)
+        table = v1table(grown, spec={'n': 3}, use_datablock_specializations=False)
         table.build()
         assert installs and not any(installs), "its tablets classified, none looking for a past"
         assert _redirected(table) == [False, False, False]
@@ -117,7 +117,7 @@ class TestUseBlockSpecializations:
 
 class TestClearRedirection:
 
-    def test_a_block_reads_its_own_again(self, grown):
+    def test_a_datablock_reads_its_own_again(self, grown):
         table = v1table(grown, spec={'n': 3})
         tablet = adopted(table.tablet(0))
         assert tablet.redirected() and tablet.get_redirection() is not None
@@ -140,7 +140,7 @@ class TestClearRedirection:
         cleared = table.UNSAFE_clear_tablet_redirections(OVERRIDE=True, parallelization='inline')
         assert cleared.tolist() == [True, True, True]
         assert _redirected(v1table(grown, spec={'n': 3}, use_tablet_specializations=False)) == [False, False, False]
-        assert v1table(grown, spec={'n': 3}).block_buildjournal(event='^UNSAFE_clear_redirection$', index=None) is not None
+        assert v1table(grown, spec={'n': 3}).datablock_buildjournal(event='^UNSAFE_clear_redirection$', index=None) is not None
 
     def test_without_override_it_does_nothing(self, grown, monkeypatch):
         monkeypatch.setattr('builtins.input', lambda *_: 'n')
@@ -149,7 +149,7 @@ class TestClearRedirection:
         assert tablet.redirected()
 
 
-def test_a_query_does_not_reach_the_blocks_a_stack_caches(grown):
+def test_a_query_does_not_reach_the_datablocks_a_stack_caches(grown):
     """Finding forms tablets with specializations off; the tablets the table caches must not inherit that."""
     table = v1table(grown, spec={'n': 3})
     table.find_tablet_specializations(parallelization='inline')
@@ -184,7 +184,7 @@ class TestSpecializeMethod:
         assert tablet.redirected()
         assert tablet.validtopic('rows')
 
-    def test_find_specialization_on_redirected_block_resolves(self, grown):
+    def test_find_specialization_on_redirected_datablock_resolves(self, grown):
         table = v1table(grown, spec={'n': 3}, tag='spec_redirected')
         tablet = table.tablet(0)
         tablet.specialize()
@@ -194,7 +194,7 @@ class TestSpecializeMethod:
         assert row.resolved is True
         assert 'rows' in row.paths
 
-    def test_valid_block_not_re_specialized(self, grown):
+    def test_valid_datablock_not_re_specialized(self, grown):
         table = v1table(grown, spec={'n': 3}, tag='valid_tablet', use_tablet_specializations=False)
         tablet = table.tablet(0)
         tablet.build()
@@ -210,30 +210,30 @@ class TestSpecializeMethod:
         with tablet_to_spec.fs.open(tablet_to_spec.path('rows'), 'r') as f:
             assert f.read() == "rows-0\n"
 
-    def test_datastack_specialize_with_a_journal_for_its_blocks_does_not_crash(self, grown):
+    def test_datastack_specialize_with_a_journal_for_its_datablocks_does_not_crash(self, grown):
         from dbx.journals import BuildJournalFrame
         table = v1table(grown, spec={'n': 3}, tag='bj_test')
         bj = BuildJournalFrame(None, read_anchor='nonexistent', read_datalake=str(grown))
         table.specialize(journal=bj)
 
-    def test_valid_stack_skips_block_specializations(self, grown):
+    def test_valid_stack_skips_datablock_specializations(self, grown):
         table = v1table(grown, spec={'n': 3}, tag='all_valid')
         table.build()
         assert table.valid()
-        res = table._install_block_specializations_()
+        res = table._install_datablock_specializations_()
         assert res is not None
         assert all(v is None for v in res)
 
-    def test_stack_with_own_specializations_and_a_journal_for_its_blocks_does_not_crash(self, grown):
+    def test_stack_with_own_specializations_and_a_journal_for_its_datablocks_does_not_crash(self, grown):
         from dbx.journals import BuildJournalFrame
         from test_specializations import v2table
 
         table = v2table(grown, tag='stack_spec_test')
         bj = BuildJournalFrame(None, read_anchor=RowTablet.anchor, read_datalake=str(grown))
-        # The blocks' journal is the blocks', not the stack's own: it must not reach the stack's specialize.
+        # The datablocks' journal is the datablocks', not the stack's own: it must not reach the stack's specialize.
         table.specialize(journal=bj)
 
-    def test_install_block_specializations_skips_valid_and_specializes_invalid(self, grown):
+    def test_install_datablock_specializations_skips_valid_and_specializes_invalid(self, grown):
         # Build tablet 0 directly without specializations
         tablet0 = v1table(grown, spec={'n': 3}, tag='mixed_valid', use_tablet_specializations=False).tablet(0)
         tablet0.build()
@@ -242,7 +242,7 @@ class TestSpecializeMethod:
 
         # Table with use_tablet_specializations=True has tablet 0 valid, tablets 1 and 2 unbuilt
         table = v1table(grown, spec={'n': 3}, tag='mixed_valid')
-        res = table._install_block_specializations_()
+        res = table._install_datablock_specializations_()
         assert res is not None
         # tablet 0 was already valid, so not specialized
         assert res[0] is None
@@ -300,7 +300,7 @@ class TestSpecializeMethod:
             "anchor='old.RowTab', legacy=['all'], note='Legacy build')]"
         )
         table = v1table(grown, spec={'n': 3}, TABLET_SPECIALIZATIONS=spec_str)
-        specs = table._block_specializations_()
+        specs = table._datablock_specializations_()
         assert len(specs) == 1
         assert isinstance(specs[0], Datablock.Specialization)
         assert specs[0].anchor == 'old.RowTab'
@@ -309,7 +309,7 @@ class TestSpecializeMethod:
         q = table.quote()
         assert "TABLET_SPECIALIZATIONS=" in q
 
-    def test_stack_already_valid_skips_install_block_specializations(self, grown, monkeypatch):
+    def test_stack_already_valid_skips_install_datablock_specializations(self, grown, monkeypatch):
         table = v1table(grown, spec={'n': 3}, tag='already_valid_test')
         table.build()
         assert table.valid()
@@ -318,28 +318,28 @@ class TestSpecializeMethod:
         t2 = v1table(grown, spec={'n': 3}, tag='already_valid_test')
         assert t2.valid()
 
-        def fail_blocks_journal(*args, **kwargs):
-            raise AssertionError("_blocks_buildjournal_ should not be called when stack is already valid!")
-        monkeypatch.setattr(t2, '_blocks_buildjournal_', fail_blocks_journal)
+        def fail_datablocks_journal(*args, **kwargs):
+            raise AssertionError("_datablocks_buildjournal_ should not be called when stack is already valid!")
+        monkeypatch.setattr(t2, '_datablocks_buildjournal_', fail_datablocks_journal)
 
-        res = t2._install_block_specializations_()
+        res = t2._install_datablock_specializations_()
         assert res is not None
         assert len(res) == 3
         assert all(x is None for x in res)
 
     def test_chased_redirections(self, grown):
-        # Create block C with actual data
-        b_c = v1(grown, tag='block_c').build()
+        # Create datablock C with actual data
+        b_c = v1(grown, tag='datablock_c').build()
         assert b_c.valid()
         c_path = b_c.path('spectra')
 
-        # Block B redirects to Block C
-        b_b = v1(grown, tag='block_b')
+        # Datablock B redirects to Datablock C
+        b_b = v1(grown, tag='datablock_b')
         assert b_b.UNSAFE_redirect(paths={'spectra': c_path}, OVERRIDE=True)
         assert b_b._redirected_paths_['spectra'] == c_path
 
-        # Block A redirects to Block B (which is itself redirected)
-        b_a = v1(grown, tag='block_a')
+        # Datablock A redirects to Datablock B (which is itself redirected)
+        b_a = v1(grown, tag='datablock_a')
         b_intermediate = os.path.join(b_b.anchorkeypath, 'spectra')
         assert b_a.UNSAFE_redirect(paths={'spectra': b_intermediate}, OVERRIDE=True)
 
@@ -475,7 +475,7 @@ class TestCombineSpecializations:
             SourceA.anchor: sa.buildjournal(),
             SourceB.anchor: sb.buildjournal(),
         }
-        # Tag-keyed, so the two are two blocks, each to install its own.
+        # Tag-keyed, so the two are two datablocks, each to install its own.
         target_dict = Target(datalake=lake, tag="multi_j", keyby='tag_version_shorthash', use_specializations=True)
         res = target_dict._install_specialization_(journal=j_dict)
         assert res is not None
@@ -529,7 +529,7 @@ class TestAValidStackSpecializesItsTablets:
         assert table.tablet(1).read('rows') == "rows-1\n", "adopted"
         assert table.tablet(1).read('extra') == "extra-1\n", "built"
         assert table.valid_tablets(parallelization='inline', validation='valid').all()
-        assert table._blocks_cross_checked_()
+        assert table._datablocks_cross_checked_()
 
     def test_a_tablet_its_build_leaves_invalid_is_an_error(self, rekeyed, monkeypatch):
         # Said by the tablet's own build, where it failed -- not by the stack after the fact.
@@ -537,18 +537,18 @@ class TestAValidStackSpecializesItsTablets:
         with pytest.raises(ValueError, match=r"Tablet 0 of .*failed to validate"):
             nomarkers(rekeyed).build()
 
-    def test_build_blocks_builds_what_the_adopted_tablets_owe_and_vouches_for_them(self, rekeyed):
-        nomarkers(rekeyed).build_blocks()
+    def test_build_datablocks_builds_what_the_adopted_tablets_owe_and_vouches_for_them(self, rekeyed):
+        nomarkers(rekeyed).build_datablocks()
         table = nomarkers(rekeyed)
         assert table.valid_tablets(parallelization='inline', validation='valid').all()
-        assert table._blocks_cross_checked_()
+        assert table._datablocks_cross_checked_()
         nomarkers(rekeyed).build()      # done, and quiet about it
 
     def test_a_rekeyed_tablet_fails_the_cross_check(self, rekeyed, monkeypatch):
-        nomarkers(rekeyed).build_blocks()
-        assert nomarkers(rekeyed)._blocks_cross_checked_()
+        nomarkers(rekeyed).build_datablocks()
+        assert nomarkers(rekeyed)._datablocks_cross_checked_()
         monkeypatch.setattr(RowTablet, 'VERSION', 2)
-        assert not nomarkers(rekeyed)._blocks_cross_checked_()
+        assert not nomarkers(rekeyed)._datablocks_cross_checked_()
 
     def test_specialize_tablets_adopts_them_and_builds_nothing(self, rekeyed):
         found = nomarkers(rekeyed).specialize_tablets(parallelization='inline')
@@ -564,7 +564,7 @@ class TestAValidStackSpecializesItsTablets:
 
 
 class Over(Datablock):
-    """A block over the table -- as a clip's fold is over its bags' table: built on it, its hash not the tablets'."""
+    """A datablock over the table -- as a clip's fold is over its bags' table: built on it, its hash not the tablets'."""
 
     TOPICS = {'over': DATAFILE('over.txt')}
 
@@ -596,7 +596,7 @@ class TestBuildTreeSpecializesUnderAValidChild:
         assert not nomarkers(built).tablets_redirected(parallelization='inline').any()
 
     def test_try_specialize_children_adopts_them_and_builds_nothing(self, built, monkeypatch):
-        monkeypatch.setattr(Over, '__build__', lambda self: pytest.fail("a valid block is not built"))
+        monkeypatch.setattr(Over, '__build__', lambda self: pytest.fail("a valid datablock is not built"))
         over(built).build_tree(deep='try_specialize_children')
         table = nomarkers(built)
         assert table.tablets_redirected(parallelization='inline').all()
@@ -612,8 +612,8 @@ class TestBuildTreeSpecializesUnderAValidChild:
             over(built).build_tree(deep='adopt')
 
 
-class TestTheBlocksBuildJournalIsAFrame:
-    """What a stack hands the workers forming its blocks is a BuildJournalFrame, its read_anchor theirs."""
+class TestTheDatablocksBuildJournalIsAFrame:
+    """What a stack hands the workers forming its datablocks is a BuildJournalFrame, its read_anchor theirs."""
 
     @staticmethod
     def frame(**kwargs):
@@ -633,7 +633,7 @@ class TestTheBlocksBuildJournalIsAFrame:
                                                             by_hash=True)))
         assert (frame.read_anchor, frame.read_datalake, frame.by_hash) == ('pkg.A', '/lake', True)
 
-    def test_only_its_own_blocks_resolve_against_it(self):
+    def test_only_its_own_datablocks_resolve_against_it(self):
         from dbx.datablocks import BY_HASH, _forming_journal_, forming_with_journal
         from dbx.journals import BuildJournalFrame
         with forming_with_journal(BuildJournalFrame(None, read_anchor='pkg.A', read_datalake='/lake', by_hash=True)):
@@ -642,14 +642,14 @@ class TestTheBlocksBuildJournalIsAFrame:
             assert _forming_journal_('pkg.A', '/elsewhere') is None
         assert _forming_journal_('pkg.A', '/lake') is None
 
-    def test_a_block_gets_it_as_a_journal_given(self):
+    def test_a_datablock_gets_it_as_a_journal_given(self):
         from dbx.datablocks import _forming_journal_, forming_with_journal
         from dbx.journals import BuildJournalFrame
         with forming_with_journal(self.frame(read_anchor='pkg.A', read_datalake='/lake')):
             got = _forming_journal_('pkg.A', '/lake')
         assert isinstance(got, BuildJournalFrame) and got.read_anchor is None and list(got['hash']) == ['h']
 
-    def test_a_journal_given_is_not_one_read_for_blocks(self):
+    def test_a_journal_given_is_not_one_read_for_datablocks(self):
         from dbx.datablocks import forming_with_journal, _forming_journal_
         with forming_with_journal(self.frame()):
             assert _forming_journal_('pkg.A', '/lake') is None

@@ -1,7 +1,7 @@
-"""`Datablock.pretty`: a live block, read as its journal entry reads it.
+"""`Datablock.pretty`: a live datablock, read as its journal entry reads it.
 
 `blk.pretty` is a `Pretty`, as `entry.pretty` is, over what an entry written
-for the block now would record. So `blk.pretty.quote()` is the `quote()` of
+for the datablock now would record. So `blk.pretty.quote()` is the `quote()` of
 the entry its build writes, and so for the rest. `quote()` and `cite()` both
 take `specline=False`, which drops the leading specline anchor.
 """
@@ -61,9 +61,9 @@ def entry(top):
     return BuildJournal.read_refs([ref]).get(0, dropna=True)
 
 
-class TestBlockPretty:
+class TestDatablockPretty:
 
-    def test_a_block_has_one(self, top):
+    def test_a_datablock_has_one(self, top):
         assert isinstance(top.pretty, Pretty)
 
     @pytest.mark.pinned
@@ -90,8 +90,8 @@ class TestBlockPretty:
         """By their text: a topic marker, `DATAFILE(...)`, is equal to another only as itself."""
         assert str(top.pretty.TOPICS) == str(entry.pretty.TOPICS)
 
-    def test_unquoted_quote_evaluates_as_the_block(self, top):
-        """`pretty=False` is the record: the evaluable specline, as the block's own quote."""
+    def test_unquoted_quote_evaluates_as_the_datablock(self, top):
+        """`pretty=False` is the record: the evaluable specline, as the datablock's own quote."""
         assert top.pretty.quote(pretty=False) == top.quote()
 
     def test_it_writes_nothing(self, top, tmp_path):
@@ -115,7 +115,7 @@ class TestSpecline:
         assert top.pretty.cite(specline=False) == top.pretty.cite()[1:]
 
     def test_only_the_leading_anchor_goes(self, top):
-        """A nested block's own `$` stays: it is not the leading one."""
+        """A nested datablock's own `$` stays: it is not the leading one."""
         quote = top.pretty.quote(specline=False)
         assert not quote.startswith('$')
         assert '$' in quote

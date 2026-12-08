@@ -59,7 +59,7 @@ class CallableWithoutTo:
 # Sample Datablock subclasses (for builder tests)
 # ---------------------------------------------------------------------------
 
-class BlockWithTo(Datablock):
+class DatablockWithTo(Datablock):
     """Datablock that implements .to(device) as TorchXXX builders require."""
     TOPICS = {'output': 'output.txt'}
 
@@ -78,7 +78,7 @@ class BlockWithTo(Datablock):
         return self
 
 
-class BlockWithoutTo(Datablock):
+class DatablockWithoutTo(Datablock):
     """Datablock that does NOT implement .to(device)."""
     TOPICS = {'output': 'output.txt'}
 

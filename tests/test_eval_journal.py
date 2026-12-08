@@ -41,7 +41,7 @@ class TestBuildJournalEntryMethods:
         assert entry.pretty.typestr() == 'test.Anchor(spec={})/version=1.0'
         assert entry.pretty.tpstr() == "{'paths': None, 'signature': {'spec': {}}, 'topics': (), 'version': '1.0'}"
 
-        # The BLOCK: Datablock-shaped, so these are calls, not properties.
+        # The DATABLOCK: Datablock-shaped, so these are calls, not properties.
         assert entry.pretty.signaturestr() == 'test.Anchor(spec={})'
         assert entry.pretty.typestr() == 'test.Anchor(spec={})/version=1.0'
         assert entry.pretty.sigstr() == "{'spec': {}}"
@@ -64,8 +64,8 @@ class TestEvalJournal:
         dbx_url = str(tmp_path / 'dbx_root')
         monkeypatch.setenv('DBX_DATALAKE', dbx_url)
 
-        block = Built(datalake=dbx_url, spec={'x': 1})
-        block.build()
+        dblk = Built(datalake=dbx_url, spec={'x': 1})
+        dblk.build()
 
         # Execute dbx expression string
         expr = f"dbx.datablocks.Datablock(datalake={dbx_url!r}, spec={{'x': 1}})"
@@ -73,9 +73,9 @@ class TestEvalJournal:
         assert isinstance(res, Datablock)
 
         # Verify no note eval string injection in build journal
-        j_block = block.buildjournal()
-        if 'note' in j_block.columns:
-            notes = j_block['note'].dropna().tolist()
+        j_datablock = dblk.buildjournal()
+        if 'note' in j_datablock.columns:
+            notes = j_datablock['note'].dropna().tolist()
             assert expr not in notes
 
         # Verify eval journal recorded entry

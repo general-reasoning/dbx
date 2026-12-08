@@ -1,9 +1,9 @@
 """Journals: what was built (BuildJournal), what was run (ExecJournal), and what was said (Datalog).
 
-- `BuildJournal` -- the handle a block writes its build records through,
+- `BuildJournal` -- the handle a datablock writes its build records through,
   and reads them back with; `BuildJournalFrame` / `BuildJournalEntry`
   are those records as a frame and as a row, and `Pretty` is an entry's
-  view of the block it recorded. `buildjournal` / `journal` read one.
+  view of the datablock it recorded. `buildjournal` / `journal` read one.
 - `execjournal` / `ExecJournalFrame` / `ExecJournalEntry` --
   the record of each `dbx.exec()` run, written by `write_exec_journal`.
 - `PipeJournal` / `pipejournal` / `PipeJournalFrame` / `PipeJournalEntry` --
@@ -152,9 +152,9 @@ class Datalog:
     view is made, so a `log=` default made at import still hears:
 
         with dbx.Datalog(verbose=True):
-            stack.build_tree()      # every block's VERBOSE lines, however deep
+            stack.build_tree()      # every datablock's VERBOSE lines, however deep
 
-    `Datablock.log` is such a view: named for the block, with the block's own
+    `Datablock.log` is such a view: named for the datablock, with the datablock's own
     `info`/`verbose`/`debug`/`detailed` over the scope's.
 
     `subtree` brackets the build of a subtree. Its banners carry no level
@@ -720,11 +720,11 @@ def filter_journal_frame(df: pd.DataFrame, **filter_kwargs) -> pd.DataFrame:
 
 
 # The events a build journal entry holds when the command that wrote it
-# CONSTRUCTED the block: built it, made it readable by redirection, copied
+# CONSTRUCTED the datablock: built it, made it readable by redirection, copied
 # its data in, updated it, touched it, or noted it (`Datablock.note`, whose
 # event is 'note' unless told otherwise; `update` and `touch` are notes too). Anchored, because a filter string is a pattern and a bare
-# 'UNSAFE_redirect' would also match a stack's 'UNSAFE_redirect_blocks:end'.
-# A block instance rewrites its one entry file, so a build that failed ends
+# 'UNSAFE_redirect' would also match a stack's 'UNSAFE_redirect_datablocks:end'.
+# A datablock instance rewrites its one entry file, so a build that failed ends
 # at 'build:exception', and one that never finished at 'build:start': neither
 # is here.
 CONSTRUCTED_EVENTS = ['^build:end$', '^UNSAFE_redirect$', '^UNSAFE_copy_from:END$', '^update$', '^touch$', '^note$']
@@ -823,7 +823,7 @@ class ExecJournalEntry(pd.Series):
         Takes what `buildjournal` takes, and means the same by it, over
         this command's entries instead of an anchor's whole journal: one row
         per entry, in the order written. *anchor* -- a Datablock class, an
-        anchor string or a block -- keeps that anchor's entries, and None all
+        anchor string or a datablock -- keeps that anchor's entries, and None all
         of them. *filter_kwargs* are build journal filters; *loc* / *iloc*
         answer with the one `BuildJournalEntry`; *index* defaults to `'id'`,
         as there. *datalake* is where the command's
@@ -848,9 +848,9 @@ class ExecJournalEntry(pd.Series):
         given: `{anchor: BuildJournalFrame}` for every anchor with any.
 
         *filters* are `BuildJournalFrame` filters. `event` defaults to
-        `CONSTRUCTED_EVENTS` -- a block built, redirected, copied in, updated, touched, or noted -- and
+        `CONSTRUCTED_EVENTS` -- a datablock built, redirected, copied in, updated, touched, or noted -- and
         applies alongside any other filter unless given itself;
-        `event=None` drops it. A block the command found already built was
+        `event=None` drops it. A datablock the command found already built was
         not constructed by it, and wrote no entry: it is not here.
         """
         return _constructed_(self.buildjournal(index=None), anchor, filters)
@@ -957,7 +957,7 @@ class ExecJournalEntry(pd.Series):
         it, or run in a process it started. A row from before the index has
         only `buildjournal_entries`; one from before that column, neither.
         One from before entries were referenced by `id` names their paths: a
-        path whose file is gone -- compacted since -- is its block's entries
+        path whose file is gone -- compacted since -- is its datablock's entries
         under this session (`_legacy_ref_`).
         """
         listed = row.get('buildjournal_entries')
@@ -974,10 +974,10 @@ class ExecJournalEntry(pd.Series):
 
     @staticmethod
     def _legacy_ref_(ref: str, session, storage_options) -> str:
-        """*ref* as it is, unless it is a path whose file is gone: then its block's entries under *session*.
+        """*ref* as it is, unless it is a path whose file is gone: then its datablock's entries under *session*.
 
-        The path says the block: `<datalake>/<anchor>/.../.journal/<fqcn>/journal/<hash>/<file>`,
-        the anchor being the block's class, `<fqcn>`.
+        The path says the datablock: `<datalake>/<anchor>/.../.journal/<fqcn>/journal/<hash>/<file>`,
+        the anchor being the datablock's class, `<fqcn>`.
         """
         if ref.lstrip().startswith('{'):
             return ref
@@ -1055,7 +1055,7 @@ class ExecJournalFrame(pd.DataFrame):
         """Print this frame: compactly, as its repr does, or *full* -- every column, every value as it is.
 
         *width* (default: the terminal's) is how wide a line may be before
-        pandas wraps the columns onto another block; *max_colwidth* (default:
+        pandas wraps the columns onto another block of lines; *max_colwidth* (default:
         pandas' `display.max_colwidth`) truncates a long value, the `exec`
         string above all; *max_rows* (default: pandas') how many rows before it
         elides the middle, and 0 for every row.
@@ -1188,7 +1188,7 @@ class ExecJournalFrame(pd.DataFrame):
 def _index_label_(index, entry):
     """*entry* as a label of a journal frame's *index*: itself, or the one label it is a PREFIX of.
 
-    What `loc=` means to `buildjournal`, `execjournal` and a block's
+    What `loc=` means to `buildjournal`, `execjournal` and a datablock's
     `buildjournal()`, and a label to `BuildJournalFrame.get` and
     `ExecJournalFrame.get`: an id is long, and its first few characters -- the
     8 an `ExecJournalFrame` displays, `…` and all -- are enough when no other
@@ -1516,24 +1516,27 @@ class CallableStr(str):
 
 
 def normalize_journal_frame(df: pd.DataFrame) -> pd.DataFrame:
-    """Canonical `type` and `signature` columns, decided per ROW.
+    """Canonical `manifest`, `signature` and `passport` columns, decided per ROW.
 
-    The two names have meant different things at different times:
+    The names have meant different things at different times:
 
-        <= 2026-08-03          type is 'hashstr',   signature is 'norm'
-        2026-08-03 .. 08-27    type is 'signature', signature is 'subsignature'/'norm'
-        >= 2026-08-27          type is 'type',      signature is 'signature'
+        <= 2026-08-03          manifest is 'hashstr',   signature is 'norm'
+        2026-08-03 .. 08-27    manifest is 'signature', signature is 'subsignature'/'norm'
+        2026-08-27 .. 12-07    manifest is 'type',      signature is 'signature'
+        2026-12-07             manifest is 'type',      passport is 'manifest'
+        >= 2026-12-08          manifest is 'manifest',  passport is 'passport'
 
     So a column literally named `signature` holds today's TYPE in the middle
     era. A journal frame concatenates rows from every era and a column is
     frame-wide, so no rename can sort that out: `df['signature']` would still
     mean one thing on some rows and another on the rest. Deciding it per row
-    can, and the discriminator is in the data -- a row carrying a `type`
-    value is a modern one.
+    can, and the discriminator is in the data -- a row carrying a `manifest`
+    or `type` value is a modern one, and a `manifest` that is a passport
+    (`_is_recorded_passport_`) is a 2026-12-07 one.
 
     `BuildJournalEntry.COLUMN_CHAINS` resolves the same thing lazily, per
     access, which is why the ACCESSORS are right either way. This is for the
-    frame itself, so that filtering on `type` or reading `df['signature']`
+    frame itself, so that filtering on `manifest` or reading `df['signature']`
     means what it says -- most of the point of a journal being a DataFrame.
     """
     if hasattr(df, 'journal'):
@@ -1544,21 +1547,34 @@ def normalize_journal_frame(df: pd.DataFrame) -> pd.DataFrame:
     def col(name):
         return df[name] if name in df.columns else pd.Series(pd.NA, index=df.index)
 
-    modern = col('type').notna()
-    middle = ~modern & col('signature').notna()
-
     # Vectorised, not row-wise: a journal runs to thousands of rows and this
     # happens on every read.
-    type_col = col('type').where(modern, col('signature').where(middle, col('hashstr')))
+    recorded = col('manifest')
+    in_manifest = recorded.astype('string').str.startswith(_PASSPORT_START_).fillna(False).astype(bool)
+    manifest_col = recorded.where(recorded.notna() & ~in_manifest, col('type'))
+    modern = manifest_col.notna()
+    middle = ~modern & col('signature').notna()
+    manifest_col = manifest_col.where(modern, col('signature').where(middle, col('hashstr')))
     # where(), not fillna(): fillna on an object column warns that its downcast will change.
     middle_signature = col('subsignature')
     sig_col = col('signature').where(
         modern, middle_signature.where(middle_signature.notna(), col('norm')).where(middle, col('norm')))
 
     df = df.copy()
-    df['type'] = type_col
+    df['manifest'] = manifest_col
     df['signature'] = sig_col
+    if in_manifest.any():
+        df['passport'] = col('passport').where(col('passport').notna(), recorded.where(in_manifest))
     return df
+
+
+# How a recorded passport starts -- its anchor first -- as no manifest does: a manifest starts with `(`.
+_PASSPORT_START_ = 'anchor:'
+
+
+def _is_recorded_passport_(value) -> bool:
+    """Whether the recorded *value* is a passport: what entries written on 2026-12-07 recorded as `manifest`."""
+    return isinstance(value, str) and value.startswith(_PASSPORT_START_)
 
 
 def buildjournal(cls_anchor_or_df, loc=None, *, iloc=None, datalake=None, storage_options=None, log=None, n_workers=8, index: 'str | None' = ..., unnormalized: bool = False, **filter_kwargs):
@@ -1567,7 +1583,7 @@ def buildjournal(cls_anchor_or_df, loc=None, *, iloc=None, datalake=None, storag
     Parameters
     ----------
     cls_anchor_or_df : type | str | Datablock | pd.DataFrame
-        A Datablock class, an anchor string, a block (whose datalake, storage
+        A Datablock class, an anchor string, a datablock (whose datalake, storage
         options and log are then the defaults), or a raw DataFrame to wrap.
     loc : int, optional
         If given, return a single `BuildJournalEntry` at this label index.
@@ -1602,7 +1618,7 @@ def buildjournal(cls_anchor_or_df, loc=None, *, iloc=None, datalake=None, storag
     journal is `execjournal`.
     """
     if cls_anchor_or_df is None:
-        raise TypeError("buildjournal() needs an anchor, a Datablock class or block, or a frame; "
+        raise TypeError("buildjournal() needs an anchor, a Datablock class or datablock, or a frame; "
                         "the exec journal is execjournal()")
     if loc is not None and iloc is not None:
         raise ValueError("Specify at most one of 'loc' and 'iloc', not both.")
@@ -1668,8 +1684,8 @@ def _datalakes_seen_(recorded, read_from):
 
 
 # An entry's columns recorded in it as dicts -- the yaml their side files held -- and as text.
-RECORDED_DICTS = ('manifest', 'spec', 'ops', 'env')
-RECORDED_TEXTS = ('quote', 'cite', 'repr', 'signature', 'type')
+RECORDED_DICTS = ('passport', 'spec', 'ops', 'env')
+RECORDED_TEXTS = ('quote', 'cite', 'repr', 'signature', 'manifest')
 
 
 def side_file(value):
@@ -1721,42 +1737,42 @@ def recorded_env(environ=None):
             for k, v in sorted(environ.items())}
 
 
-def manifest(block) -> dict:
-    """What *block* is, and what it is made of: `{'anchor', 'hash', 'VERSION', 'TOPICS', ..., 'spec'}`, in that order.
+def passport(dblk) -> dict:
+    """Who *dblk* is, what it is and what it is made of: `{'anchor', 'hash', 'VERSION', 'TOPICS', ..., 'spec'}`, in that order.
 
-    Everything its `type` holds, and its anchor and hash: its spec is the type's -- every VAR field, defaults
+    Its `manifest`, unpacked, with its anchor and hash: its spec is the manifest's -- every VAR field, defaults
     included, each value its declared type, a specline standing for something else as its line -- but for each
-    nested datablock, which is its own manifest: so a datablock's record and its record in a parent read the same,
+    nested datablock, which is its own passport: so a datablock's record and its record in a parent read the same,
     and a parent names each child by its hash. TOPICS are each topic's declaration as text; a stack's or table's
-    BLOCK or TABLET, and a datablock's own `paths`, follow them where it has them. Nothing operational: its ops,
-    SPECIALIZATIONS and storage_options are its entry's to record. An entry records it as `manifest`, since
-    2026-12-07.
+    DATABLOCK or TABLET, and a datablock's own `paths`, follow them where it has them. Nothing operational: its ops,
+    SPECIALIZATIONS and storage_options are its entry's to record. An entry records it as `passport`, since
+    2026-12-08; as `manifest` on 2026-12-07 (`_is_recorded_passport_`).
     """
-    out = {'anchor': block.anchor,
-           'hash': block.hash,
-           'VERSION': block.version,
-           'TOPICS': _recorded_topics_(getattr(block, 'TOPICS', None)),
-           **block._type_entries_()}
-    if getattr(block, '_paths_', None) is not None:
-        out['paths'] = block._paths_
-    spec = block._typed_specdict_(legacy=False)
+    out = {'anchor': dblk.anchor,
+           'hash': dblk.hash,
+           'VERSION': dblk.version,
+           'TOPICS': _recorded_topics_(getattr(dblk, 'TOPICS', None)),
+           **dblk._manifest_entries_()}
+    if getattr(dblk, '_paths_', None) is not None:
+        out['paths'] = dblk._paths_
+    spec = dblk._typed_specdict_(legacy=False)
     for k in spec:
-        value = getattr(block.var, k)  # a specline standing for a datablock, evaluated
+        value = getattr(dblk.var, k)  # a specline standing for a datablock, evaluated
         if isinstance(value, datablocks.Datablock):
-            spec[k] = manifest(value)
+            spec[k] = passport(value)
     out['spec'] = spec
     return out
 
 
 def recorded_spec(value):
-    """*value* -- a datablock's spec, or anything in it -- as an entry records it: as given, but for each nested datablock, its `manifest`.
+    """*value* -- a datablock's spec, or anything in it -- as an entry records it: as given, but for each nested datablock, its `passport`.
 
     Never yaml's dump of the object -- its whole state, its every kwarg, SPECIALIZATIONS and storage_options -- which
     is what entries written before 2026-12-07 recorded. A dict's keys are sorted, as yaml's dump of a spec sorted
-    them; everything else is as it is. The spec as given: the manifest's is the whole VAR.
+    them; everything else is as it is. The spec as given: the passport's is the whole VAR.
     """
     if isinstance(value, datablocks.Datablock):
-        return manifest(value)
+        return passport(value)
     if isinstance(value, dict):
         items = sorted(value.items()) if all(isinstance(k, str) for k in value) else value.items()
         return {k: recorded_spec(v) for k, v in items}
@@ -1781,7 +1797,7 @@ def _yaml_text_(data, sort_keys=True):
 
 
 def _anchor_of_(cls_or_anchor) -> str:
-    """The anchor a Datablock class, an anchor string, or a block names."""
+    """The anchor a Datablock class, an anchor string, or a datablock names."""
     if isinstance(cls_or_anchor, str):
         return cls_or_anchor
     if isinstance(cls_or_anchor, type) and issubclass(cls_or_anchor, datablocks.Datablock):
@@ -1792,7 +1808,7 @@ def _anchor_of_(cls_or_anchor) -> str:
 
 
 def journal(cls_anchor_or_df=None, loc=None, **kwargs):
-    """`buildjournal` for an anchor, class, block or frame; `execjournal` with none; `pipejournal` for `'pipelines'`.
+    """`buildjournal` for an anchor, class, datablock or frame; `execjournal` with none; `pipejournal` for `'pipelines'`.
 
     The one entry point both journals used to share, kept so code written
     against it goes on working. Say which journal you mean instead.
@@ -1837,7 +1853,7 @@ def constructed(anchor=None,
                 **filters) -> 'BuildJournalFrame':
     """The build journal entries of what was CONSTRUCTED: built, redirected, copied in, or noted.
 
-    *anchor* -- a Datablock class, an anchor string or a block -- reads that
+    *anchor* -- a Datablock class, an anchor string or a datablock -- reads that
     anchor's journal; None reads every anchor in the datalake (`anchors`)
     into one frame, newest first. An anchor with no journal contributes
     nothing.
@@ -1875,8 +1891,8 @@ class CallableSignature(CallableStr):
 
     `legacy=` selects which rendering to PRODUCE, so it has nothing to act
     on here -- the rendering happened before this string was stored. Passing
-    it raises rather than being quietly ignored; ask the block itself
-    (`block.signaturestr(legacy=...)`) for the other rendering.
+    it raises rather than being quietly ignored; ask the datablock itself
+    (`datablock.signaturestr(legacy=...)`) for the other rendering.
     """
 
     def __call__(self, *, deslash: bool = False, legacy: bool | None = None, pretty: bool = False, **kwargs):
@@ -1884,7 +1900,7 @@ class CallableSignature(CallableStr):
             raise TypeError(
                 f"{type(self).__name__}: legacy= chooses how a signature is "
                 f"rendered, but this one is already rendered and stored. Call "
-                f"signaturestr(legacy={legacy!r}) on the block instead."
+                f"signaturestr(legacy={legacy!r}) on the datablock instead."
             )
         s = str(self)
         # Before parsing, not after: stripping backslashes from the formatted
@@ -1903,8 +1919,8 @@ class CallableSig(CallableStr):
 
     `legacy=` selects which rendering to PRODUCE, so it has nothing to act
     on here -- the rendering happened before this string was stored. Passing
-    it raises rather than being quietly ignored; ask the block itself
-    (`block.signaturestr(legacy=...)`) for the other rendering.
+    it raises rather than being quietly ignored; ask the datablock itself
+    (`datablock.signaturestr(legacy=...)`) for the other rendering.
     """
 
     def __call__(self, *, deslash: bool = False, legacy: bool | None = None, pretty: bool = True, **kwargs):
@@ -1912,7 +1928,7 @@ class CallableSig(CallableStr):
             raise TypeError(
                 f"{type(self).__name__}: legacy= chooses how a signature is "
                 f"rendered, but this one is already rendered and stored. Call "
-                f"signaturestr(legacy={legacy!r}) on the block instead."
+                f"signaturestr(legacy={legacy!r}) on the datablock instead."
             )
         s = str(self)
         # Before parsing, not after: stripping backslashes from the formatted
@@ -1927,9 +1943,9 @@ class CallableSig(CallableStr):
 
 
 class CallableType(CallableStr):
-    def __new__(cls, val='', block=None):
+    def __new__(cls, val='', dblk=None):
         instance = super().__new__(cls, val)
-        instance._block = block
+        instance._datablock = dblk
         return instance
 
     def __call__(self, *, deslash: bool = False, pretty: bool = False, **kwargs):
@@ -1939,8 +1955,8 @@ class CallableType(CallableStr):
                 parts = t_str.split(os.sep) if os.sep in t_str else t_str.split('/')
                 topics = []
                 paths = None
-                version = self._block.version if self._block is not None else None
-                sig_part = str(self._block.signaturestr()) if self._block is not None else ''
+                version = self._datablock.version if self._datablock is not None else None
+                sig_part = str(self._datablock.signaturestr()) if self._datablock is not None else ''
                 for p in parts:
                     if p.startswith('topic:'):
                         topics.append(p)
@@ -1968,9 +1984,9 @@ class CallableType(CallableStr):
 
 
 class CallableTp(CallableStr):
-    def __new__(cls, val='', block=None):
+    def __new__(cls, val='', dblk=None):
         instance = super().__new__(cls, val)
-        instance._block = block
+        instance._datablock = dblk
         return instance
 
     def __call__(self, *, deslash: bool = False, pretty: bool = True, **kwargs):
@@ -1980,8 +1996,8 @@ class CallableTp(CallableStr):
                 parts = t_str.split(os.sep) if os.sep in t_str else t_str.split('/')
                 topics = []
                 paths = None
-                version = self._block.version if self._block is not None else None
-                sig_part = str(self._block.signaturestr()) if self._block is not None else ''
+                version = self._datablock.version if self._datablock is not None else None
+                sig_part = str(self._datablock.signaturestr()) if self._datablock is not None else ''
                 for p in parts:
                     if p.startswith('topic:'):
                         topics.append(p)
@@ -2009,10 +2025,10 @@ class CallableTp(CallableStr):
 
 
 def cite_specline(text: str, *, deslash: bool = True) -> str:
-    """*text* -- an evaluable `$fqcn(...)` specline, a recorded quote -- laid out as `Datablock.cite` lays out a block.
+    """*text* -- an evaluable `$fqcn(...)` specline, a recorded quote -- laid out as `Datablock.cite` lays out a datablock.
 
-    A keyword a line, `spec` an entry a line, and every nested block an
-    indented block of its own. A nested block is a call with keywords: written
+    A keyword a line, `spec` an entry a line, and every nested datablock an
+    indented block of its own. A nested datablock is a call with keywords: written
     bare, `fqcn(...)`, as a quote writes it now, or -- as recorded before --
     a `'$fqcn(...)'` string, escaped once more at every level, so laid out
     nothing is left to escape. `"$dbx.getenv('X')"` stays as it is. *deslash* strips what
@@ -2030,26 +2046,26 @@ def cite_specline(text: str, *, deslash: bool = True) -> str:
             return None
         return node if isinstance(node, ast.Call) and node.keywords else None
 
-    def block_of(node):
-        """The call *node* holds when it is a nested block: a string holding one, or one written bare."""
+    def datablock_of(node):
+        """The call *node* holds when it is a nested datablock: a string holding one, or one written bare."""
         if isinstance(node, ast.Constant):
             return call_of(node.value)
         return node if isinstance(node, ast.Call) and node.keywords else None
 
-    def holds_a_block(node):
-        return any(block_of(n) is not None for n in ast.walk(node))
+    def holds_a_datablock(node):
+        return any(datablock_of(n) is not None for n in ast.walk(node))
 
     def entries(pairs, indent):
         inner = indent + IND
         return '\n'.join(f"{inner}{k}{v}," for k, v in pairs)
 
     def value(node, indent):
-        if block_of(node) is not None:
-            return call(block_of(node), indent)
-        if isinstance(node, ast.Dict) and holds_a_block(node):
+        if datablock_of(node) is not None:
+            return call(datablock_of(node), indent)
+        if isinstance(node, ast.Dict) and holds_a_datablock(node):
             pairs = [(f"{ast.unparse(k)}: ", value(v, indent + IND)) for k, v in zip(node.keys, node.values)]
             return '{\n' + entries(pairs, indent) + f'\n{indent}}}'
-        if isinstance(node, (ast.List, ast.Tuple)) and holds_a_block(node):
+        if isinstance(node, (ast.List, ast.Tuple)) and holds_a_datablock(node):
             opening, closing = ('[', ']') if isinstance(node, ast.List) else ('(', ')')
             return opening + '\n' + entries([('', value(e, indent + IND)) for e in node.elts], indent) + f'\n{indent}{closing}'
         return ast.unparse(node)
@@ -2075,8 +2091,8 @@ def cite_specline(text: str, *, deslash: bool = True) -> str:
 class Pretty:
     """A `Datablock`-shaped view of one journal entry.
 
-    Everything here is READ OFF THE ROW -- the block as it was when the entry
-    was written -- and nothing is recomputed. That is the point: a live block
+    Everything here is READ OFF THE ROW -- the datablock as it was when the entry
+    was written -- and nothing is recomputed. That is the point: a live datablock
     recomputes its identity from today's rendering, which is how
     `inst().paths()` comes back naming a directory that was never written.
     This answers with what was actually built.
@@ -2091,17 +2107,17 @@ class Pretty:
     `Datablock` is a property here, what is a method there is a method here.
     So `paths()`, `signature()`, `type()` and their `*str()` renderings
     are calls and `hash`, `anchor`, `key` are not, and code written
-    against a live block reads one of these unchanged. Accessors with no `Datablock` counterpart
+    against a live datablock reads one of these unchanged. Accessors with no `Datablock` counterpart
     (`gitrepo`, `id`, `keyby`) are here too, because they
-    describe the block rather than the journal.
+    describe the datablock rather than the journal.
     """
 
     # 1. Protocol and hooks ------------------------------------------------
 
     def __init__(self, entry: 'BuildJournalEntry'):
         self._entry = entry
-        # The live block a `Datablock.pretty` reads, for what only it can answer -- `topics(bound=True)`.
-        self._block = None
+        # The live datablock a `Datablock.pretty` reads, for what only it can answer -- `topics(bound=True)`.
+        self._datablock = None
 
     def __repr__(self):
         return f"Pretty({self.anchor}/{self.hash})"
@@ -2109,17 +2125,17 @@ class Pretty:
     # 2. Declared API ------------------------------------------------------
 
     @classmethod
-    def of(cls, block) -> 'Pretty':
-        """*block* as an entry written for it now would read: `Datablock.pretty`.
+    def of(cls, dblk) -> 'Pretty':
+        """*datablock* as an entry written for it now would read: `Datablock.pretty`.
 
-        Over what `BuildJournal.write` records of a block (`_block_record_`),
-        held in memory and written nowhere, so `block.pretty.quote()` is the
+        Over what `BuildJournal.write` records of a datablock (`_datablock_record_`),
+        held in memory and written nowhere, so `datablock.pretty.quote()` is the
         `quote()` of the entry its next build writes.
         """
-        record = BuildJournal._block_record_(block)
+        record = BuildJournal._datablock_record_(dblk)
         pretty = cls(BuildJournalEntry(pd.Series(record, dtype=object),
-                                       storage_options=getattr(block, 'storage_options', None)))
-        pretty._block = block
+                                       storage_options=getattr(dblk, 'storage_options', None)))
+        pretty._datablock = dblk
         return pretty
 
     def signaturestr(self, *, deslash: bool = False, **kwargs):
@@ -2137,15 +2153,15 @@ class Pretty:
         val = self._signature_text_(self._entry)
         return CallableSig(val)(deslash=deslash, pretty=pretty) if val else None
 
-    def typestr(self, *, deslash: bool = False, **kwargs):
-        """The recorded type TEXT."""
-        self._reject_rendering_choice_('typestr', kwargs)
-        val = self._type_text_(self._entry)
+    def manifeststr(self, *, deslash: bool = False, **kwargs):
+        """The recorded manifest TEXT."""
+        self._reject_rendering_choice_('manifeststr', kwargs)
+        val = self._manifest_text_(self._entry)
         return val.replace('\\', '') if (deslash and val) else val
 
     def tpstr(self, *, deslash: bool = False, pretty: bool = True, **kwargs):
-        val = self._type_text_(self._entry)
-        return CallableTp(val, block=self)(deslash=deslash, pretty=pretty) if val else None
+        val = self._manifest_text_(self._entry)
+        return CallableTp(val, dblk=self)(deslash=deslash, pretty=pretty) if val else None
 
     def signature(self, *, deslash: bool = False, **kwargs) -> dict:
         """As `Datablock.signature`, over the signature this row records."""
@@ -2159,12 +2175,12 @@ class Pretty:
     def sig(self, *, deslash: bool = False, **kwargs) -> dict:
         return self.signature(deslash=deslash, **kwargs)
 
-    def type(self, *, deslash: bool = False, **kwargs) -> dict:
-        self._reject_rendering_choice_('type', kwargs)
+    def manifest(self, *, deslash: bool = False, **kwargs) -> dict:
+        self._reject_rendering_choice_('manifest', kwargs)
         version, paths, topics, entries = self.version, None, [], {}
-        for part in self._type_parts_(self._type_text_(self._entry) or ''):
+        for part in self._manifest_parts_(self._manifest_text_(self._entry) or ''):
             if part.startswith('TAB='):
-                entries['TAB'] = part[len('TAB='):]      # see Datatable._type_entries_
+                entries['TAB'] = part[len('TAB='):]      # see Datatable._manifest_entries_
             elif part.startswith('topic:'):
                 topics.append(part)
             elif part.startswith('_paths_='):
@@ -2180,7 +2196,11 @@ class Pretty:
         }
 
     def tp(self, *, deslash: bool = False, **kwargs) -> dict:
-        return self.type(deslash=deslash, **kwargs)
+        return self.manifest(deslash=deslash, **kwargs)
+
+    # The names from before `type` was `manifest` (2026-12-08).
+    type = manifest
+    typestr = manifeststr
 
     def paths(self) -> dict:
         """Recorded `{topic: path}` mapping.
@@ -2198,17 +2218,17 @@ class Pretty:
         ending in `/`, and a `{placeholder}` stands for any number of names.
         *doc* adds each topic's and child's `doc=`, and the ranges its
         placeholders take (`over=`), as a `#` comment; *bound* -- on a live
-        block's `pretty` only -- shows a `VAR` range's values, read off the
-        block. In declaration order throughout, as the identity takes them.
+        datablock's `pretty` only -- shows a `VAR` range's values, read off the
+        datablock. In declaration order throughout, as the identity takes them.
         """
         topics = self._dict_column_(self._entry, 'topics', parse=datablocks.literal_topics)
         if short:
             return list(topics)
-        if bound and self._block is None:
-            raise ValueError("topics(bound=True) reads the block's VAR: ask a live block, dblk.pretty, "
+        if bound and self._datablock is None:
+            raise ValueError("topics(bound=True) reads the datablock's VAR: ask a live datablock, dblk.pretty, "
                              "not a journal entry's")
         rows = []
-        Pretty._topic_rows_(topics, 0, rows, doc=doc, block=self._block if bound else None)
+        Pretty._topic_rows_(topics, 0, rows, doc=doc, dblk=self._datablock if bound else None)
         width = min(max((len(code) for code, _ in rows), default=0), 64)
         return '\n'.join(f"{code:<{width}}  # {comment}" if comment else code for code, comment in rows)
 
@@ -2216,7 +2236,7 @@ class Pretty:
         """The recorded `Datablock.quote`, laid out to be read as a cite is, or None.
 
         *pretty* lays it out as `Datablock.cite` does (`cite_specline`): a
-        keyword a line, every nested block an indented block of its own,
+        keyword a line, every nested datablock an indented block of its own,
         nothing left escaped. `pretty=False` is the TEXT as recorded -- the
         evaluable specline. *deslash* strips backslashes: by default when
         *pretty*, as `cite` does, and not otherwise. `specline=False` drops
@@ -2240,7 +2260,7 @@ class Pretty:
         return text if specline or text is None else self._unanchored_(text)
 
     def repr(self, *, deslash: bool = False):
-        """The recorded `Datablock.repr` TEXT -- every kwarg the block had -- or None.
+        """The recorded `Datablock.repr` TEXT -- every kwarg the datablock had -- or None.
 
         Rows written before `repr()` existed recorded `__repr__()` in this
         column instead, and that is what they answer with.
@@ -2296,7 +2316,7 @@ class Pretty:
         d['spec'], d['ops'] = self.spec, self.ops
         # The TEXT of each rendering, not the path of the file it was written to.
         d['signature'] = self.signaturestr()
-        d['type'] = self.typestr()
+        d['manifest'] = self.manifeststr()
         d['quote'] = self.quote(pretty=False)     # the record: the evaluable text
         d['cite'] = self.cite()
         d['repr'] = self.repr()
@@ -2318,9 +2338,9 @@ class Pretty:
     # 3. Accessors ---------------------------------------------------------
 
     @property
-    def manifest(self) -> 'dict | None':
-        """The recorded manifest -- `dbx.journals.manifest` -- or None for an entry from before 2026-12-07."""
-        return self._entry.read('manifest') if self._entry.get('manifest') is not None else None
+    def passport(self) -> 'dict | None':
+        """The recorded passport -- `dbx.journals.passport` -- or None for an entry from before 2026-12-07."""
+        return self._entry.read('passport') if BuildJournalEntry.column(self._entry, 'passport') is not None else None
 
     @property
     def spec(self) -> dict:
@@ -2362,8 +2382,8 @@ class Pretty:
     def tree(self):
         """The build tree that wrote this entry, or None.
 
-        Shared by every entry of that tree, across blocks -- unlike `id`,
-        which is unique per row, and `hash`, which is per block.
+        Shared by every entry of that tree, across datablocks -- unlike `id`,
+        which is unique per row, and `hash`, which is per datablock.
         """
         return BuildJournalEntry.column(self._entry, 'tree')
 
@@ -2402,16 +2422,16 @@ class Pretty:
 
     @property
     def gitrepo(self):
-        """The repo(s) the block was built from.
+        """The repo(s) the datablock was built from.
 
-        No live counterpart: a block knows which revision produced it only for
+        No live counterpart: a datablock knows which revision produced it only for
         as long as the journal remembers.
         """
         return self._entry.get('gitrepo')
 
     @property
     def datalake(self):
-        """The datalake the block was stored in -- recorded as `url` before the rename."""
+        """The datalake the datablock was stored in -- recorded as `url` before the rename."""
         return BuildJournalEntry.column(self._entry, 'datalake')
 
     @property
@@ -2540,57 +2560,57 @@ class Pretty:
         return str(raw) if raw is not None else None
 
     @staticmethod
-    def _type_text_(entry):
-        """The type TEXT, read through the column when it holds a path."""
-        val = entry.read('type', safe=True)
+    def _manifest_text_(entry):
+        """The manifest TEXT, read through the column when it holds a path."""
+        val = entry.read('manifest', safe=True)
         if val:
             return val
-        raw = BuildJournalEntry.column(entry, 'type')
+        raw = BuildJournalEntry.column(entry, 'manifest')
         return str(raw) if raw is not None else None
 
     @staticmethod
-    def _topic_rows_(topics, depth, rows, *, doc, block):
+    def _topic_rows_(topics, depth, rows, *, doc, dblk):
         """`(code, comment)` for every topic of *topics*, and every child of a directory's, depth-first in order."""
         pad = '  ' * depth
         items = topics.items() if isinstance(topics, dict) else ((t, None) for t in topics)
         for name, node in items:
             if isinstance(node, dict):
                 rows.append((f"{pad}{name}:", ''))
-                Pretty._topic_rows_(node, depth + 1, rows, doc=doc, block=block)
+                Pretty._topic_rows_(node, depth + 1, rows, doc=doc, dblk=dblk)
             elif datablocks.is_topicmarker(node):
                 subdirs = node.__dict__.get('subdirs')
                 note = node.__dict__.get('note')
                 code = (f"{node.__name__}" + (f"(note={note!r})" if note is not None else "")) if subdirs \
                     else repr(node)
-                rows.append((f"{pad}{name}: {code}", Pretty._topic_comment_(node, doc, block)))
-                Pretty._child_rows_(subdirs or (), depth + 1, rows, doc=doc, block=block)
+                rows.append((f"{pad}{name}: {code}", Pretty._topic_comment_(node, doc, dblk)))
+                Pretty._child_rows_(subdirs or (), depth + 1, rows, doc=doc, dblk=dblk)
             else:
                 rows.append((f"{pad}{name}: {node!r}" if node is not None or isinstance(topics, dict)
                              else f"{pad}{name}", ''))
 
     @staticmethod
-    def _child_rows_(subdirs, depth, rows, *, doc, block):
+    def _child_rows_(subdirs, depth, rows, *, doc, dblk):
         """The rows of a directory's declared children: a file as its marker, a level as its name and `/`."""
         pad = '  ' * depth
         for entry in subdirs:
             if datablocks.is_topicmarker(entry):
-                rows.append((f"{pad}{entry!r}", Pretty._topic_comment_(entry, doc, block)))
+                rows.append((f"{pad}{entry!r}", Pretty._topic_comment_(entry, doc, dblk)))
                 continue
             name, node = entry
             marker = None if isinstance(node, tuple) else node
-            rows.append((f"{pad}{name}/", Pretty._topic_comment_(marker, doc, block) if marker else ''))
-            Pretty._child_rows_(datablocks._children_(node), depth + 1, rows, doc=doc, block=block)
+            rows.append((f"{pad}{name}/", Pretty._topic_comment_(marker, doc, dblk) if marker else ''))
+            Pretty._child_rows_(datablocks._children_(node), depth + 1, rows, doc=doc, dblk=dblk)
 
     @staticmethod
-    def _topic_comment_(marker, doc, block) -> str:
-        """A marker's documentation as a comment: its `doc=`, then each placeholder's range, bound on *block* if given."""
+    def _topic_comment_(marker, doc, dblk) -> str:
+        """A marker's documentation as a comment: its `doc=`, then each placeholder's range, bound on *datablock* if given."""
         if not doc:
             return ''
         parts = [marker.__dict__.get('doc')] if marker.__dict__.get('doc') else []
         for field_name, binding in (marker.__dict__.get('over') or {}).items():
-            if block is not None and isinstance(binding, datablocks._VarRef_):
+            if dblk is not None and isinstance(binding, datablocks._VarRef_):
                 try:
-                    values = binding._resolve_(block)
+                    values = binding._resolve_(dblk)
                     values = list(values) if not isinstance(values, (str, dict)) else values
                     shown = (repr(values) if not isinstance(values, list) or len(values) <= 6
                              else f"[{', '.join(map(repr, values[:3]))}, ... {len(values)} in all]")
@@ -2618,7 +2638,7 @@ class Pretty:
         return (parse or ast.literal_eval)(raw)
 
     @staticmethod
-    def _type_parts_(text):
+    def _manifest_parts_(text):
         return text.split(os.sep) if os.sep in text else text.split('/')
 
     @staticmethod
@@ -2683,7 +2703,7 @@ class Pretty:
         if offending:
             raise TypeError(
                 f"Pretty.{what}: {offending} choose how a signature is rendered, "
-                f"but this row records one already rendered. Ask the block "
+                f"but this row records one already rendered. Ask the datablock "
                 f"itself ({what}(legacy_typing=...)) for another rendering."
             )
 
@@ -2695,7 +2715,7 @@ class BuildJournalEntry(pd.Series):
     operations work, among them attribute access to the row's columns
     (`entry.anchor`, `entry.hash`, `entry.revision`, …) -- the raw
     recorded values, absent where the column was null. The Datablock-shaped
-    view of the entry is `block`.
+    view of the entry is `datablock`.
     """
     # pandas carries only the attributes named here across operations that
     # rebuild the object -- pickling among them. Without this, an entry that
@@ -2710,7 +2730,8 @@ class BuildJournalEntry(pd.Series):
     COLUMN_CHAINS = {
         'note': ('note', 'message'),
         'signature': ('signature', 'subsignature', 'norm'),
-        'type': ('type', 'signature', 'hashstr'),
+        'manifest': ('manifest', 'type', 'signature', 'hashstr'),
+        'passport': ('passport', 'manifest'),
         'tree': ('tree', 'session', 'uuid'),
         'datalake': ('datalake', 'url'),
     }
@@ -2813,7 +2834,7 @@ class BuildJournalEntry(pd.Series):
         """Rebuild this entry's Datablock by re-running its recorded `quote`.
 
         The default evaluates the quote in THIS interpreter. That can rewind the
-        project repo but never `dbx`, which is already imported -- so a block
+        project repo but never `dbx`, which is already imported -- so a datablock
         whose hash depends on `dbx` rendering that has since changed comes back
         with a DIFFERENT hash, and therefore different paths, than the entry
         records. `rinst` (aka `trueinst`, `originst`) is the way around that.
@@ -2834,7 +2855,7 @@ class BuildJournalEntry(pd.Series):
         return self.instantiate(gitrepo=gitrepo, revision=revision)
 
     def rinst(self, gitrepo=None, revision='journal_entry', *, handle=None, **remote_kwargs):
-        """Instantiate on a pinned Ray worker; return a proxy to the block THERE.
+        """Instantiate on a pinned Ray worker; return a proxy to the datablock THERE.
 
         Exactly equivalent to `inst` with `remote=`; that method does
         nothing but translate `remote=True` to `handle=None` and
@@ -2843,10 +2864,10 @@ class BuildJournalEntry(pd.Series):
         `remote` identically -- there is no behaviour reachable through one
         that is not reachable through the other.
 
-        The block is constructed in a worker whose `dbx` and project repo were
+        The datablock is constructed in a worker whose `dbx` and project repo were
         both pinned -- before that interpreter started -- to *revision*, which
         defaults to the one this entry recorded. Nothing but a handle comes back,
-        so the block never has to survive a trip into an interpreter running
+        so the datablock never has to survive a trip into an interpreter running
         different code. That is what makes the hash come out right:
 
             i = entry.inst(remote=True)
@@ -2857,8 +2878,8 @@ class BuildJournalEntry(pd.Series):
         per call; it is the caller's job to ensure it was pinned compatibly.
 
         The worker's `DBX_DATALAKE` is the datalake this entry recorded --
-        the one the block was built in, as its host names it -- rather than
-        this process's, which `remote` would otherwise pass on: a block whose
+        the one the datablock was built in, as its host names it -- rather than
+        this process's, which `remote` would otherwise pass on: a datablock whose
         quote leaves its datalake to the environment then finds its data
         wherever the worker is. Read over ssh, this process's names the host
         from outside, and a worker on that host could not reach it. An
@@ -2871,7 +2892,7 @@ class BuildJournalEntry(pd.Series):
 
             python = BuildJournalEntry.column(entry, 'python')
             cluster = dbx.SshRay.session('host', python=python)
-            block = entry.trueinst(address=cluster.address, gitrepo=BuildJournalEntry.column(entry, 'gitrepo'))
+            datablock = entry.trueinst(address=cluster.address, gitrepo=BuildJournalEntry.column(entry, 'gitrepo'))
 
         The proxy forwards attribute and method access, but it is a
         `Remote`, not an `IJEPAsaurUSPoseStill`: `isinstance` is false,
@@ -2905,8 +2926,8 @@ class BuildJournalEntry(pd.Series):
             return dbx.eval(quote)
 
         proxy = handle.run(_build)
-        # Keep the pinned worker alive for as long as the caller holds the block.
-        # The block lives in an actor of its own, but its class was imported from
+        # Keep the pinned worker alive for as long as the caller holds the datablock.
+        # The datablock lives in an actor of its own, but its class was imported from
         # the pinned worker's path, and the pin clones are owned by this process.
         if isinstance(proxy, Remote):
             proxy._origin = handle
@@ -2916,10 +2937,10 @@ class BuildJournalEntry(pd.Series):
         """Alias for `rinst` -- the instantiation whose hash is the recorded one.
 
         Named for what distinguishes it from `inst`: the local one cannot
-        rewind `dbx`, which is already imported, so a block whose identity
+        rewind `dbx`, which is already imported, so a datablock whose identity
         depends on rendering that has since changed comes back under a hash the
         entry never had -- and paths that hold nothing. This one is pinned
-        before its interpreter starts, so it comes back as the block that was
+        before its interpreter starts, so it comes back as the datablock that was
         actually built.
         """
         return self.rinst(gitrepo=gitrepo, revision=revision, handle=handle, **remote_kwargs)
@@ -2928,7 +2949,7 @@ class BuildJournalEntry(pd.Series):
         """Alias for `trueinst`, naming the same thing from the other side.
 
         `trueinst` says which of the two instantiations is the true one; `originst`
-        says what it reconstructs -- the ORIGINAL block, as the entry recorded it,
+        says what it reconstructs -- the ORIGINAL datablock, as the entry recorded it,
         under the rendering of its own revision.
         """
         return self.trueinst(gitrepo=gitrepo, revision=revision, handle=handle,
@@ -2945,15 +2966,19 @@ class BuildJournalEntry(pd.Series):
         """
         for candidate in BuildJournalEntry.COLUMN_CHAINS.get(name, (name,)):
             value = entry.get(candidate)
-            if value is not None and not (isinstance(value, float) and pd.isna(value)):
-                return value
+            if value is None or (isinstance(value, float) and pd.isna(value)):
+                continue
+            # A `manifest` recorded on 2026-12-07 is a passport: never a manifest, and the only passport there is.
+            if candidate == 'manifest' and _is_recorded_passport_(value) != (name == 'passport'):
+                continue
+            return value
         return None
 
     # 3. Accessors ---------------------------------------------------------
 
     @property
     def pretty(self):
-        """This entry's `Pretty`: the block as it was when the entry was written.
+        """This entry's `Pretty`: the datablock as it was when the entry was written.
 
         The Datablock-shaped API lives there and ONLY there: nothing on this
         class forwards to it. `entry.paths` is the row's `paths` column --
@@ -2996,17 +3021,17 @@ class BuildJournalFrame(pd.DataFrame):
         """*df* read into a journal frame: normalized, filtered by *filter_kwargs*, indexed by *index*.
 
         *read_anchor* and *read_datalake* say what a stack read it for, when it
-        hands it to the workers forming its blocks: a block of that anchor, in
+        hands it to the workers forming its datablocks: a datablock of that anchor, in
         that datalake, resolves its specializations against it, and any other
-        block reads its own (`dbx.datablocks.forming_with_journal`). *by_hash*,
-        for an empty frame read for no one, is `BY_HASH`: each block looks its
+        datablock reads its own (`dbx.datablocks.forming_with_journal`). *by_hash*,
+        for an empty frame read for no one, is `BY_HASH`: each datablock looks its
         own entries up by hash.
         """
         # Guard against an empty journal (no parquet files written yet).
         if df is None:
             df = pd.DataFrame()
 
-        # Before filtering: a filter on 'type' or 'signature' should mean the
+        # Before filtering: a filter on 'manifest' or 'signature' should mean the
         # same thing on every row, which is what normalising decides.
         if not unnormalized:
             df = normalize_journal_frame(df)
@@ -3192,7 +3217,7 @@ class BuildJournalFrame(pd.DataFrame):
 
 # The BuildJournals opened by `with` in the MAIN thread, innermost last. Every
 # thread's scope unless it opened one of its own, and process-wide for that
-# reason: a thread does not inherit context variables, and the blocks a thread
+# reason: a thread does not inherit context variables, and the datablocks a thread
 # pool builds would otherwise write under another session -- silently.
 _PROCESS_BUILDJOURNALS = []
 
@@ -3202,7 +3227,7 @@ _SESSION_ENVS_ = {}
 
 # How a command session reaches a process dbx did not start -- a subprocess, a Slurm job, a cluster's
 # Job: `dbx.exec` exports it for as long as the command runs, and a process that finds it set at import
-# makes that session its default -- its blocks, and any `dbx.exec` it runs, are the command's. Its
+# makes that session its default -- its datablocks, and any `dbx.exec` it runs, are the command's. Its
 # datalake is the process's own DBX_DATALAKE. See `BuildJournal.command_session`.
 SESSION_ENV = 'DBX_SESSION'
 
@@ -3219,9 +3244,9 @@ class BuildJournal:
     """The build journal: how its entries are written and read, and the sessions they are written under.
 
     Reading and writing are class-level: `read`, `read_frame` and
-    `read_entries` query storage, and `write` is how a block adds
+    `read_entries` query storage, and `write` is how a datablock adds
     an entry. Both keep to ONE on-disk layout, which is why they live
-    together: an entry of block B is:
+    together: an entry of datablock B is:
 
         {B.anchorkeypath}/.journal/{fqcn}/journal/{hash}/{fqcn}-journal-{hash}-{dt}-{id}.parquet
 
@@ -3233,30 +3258,30 @@ class BuildJournal:
     under it, and references to those entries (`written_entries`,
     `entry_ref`) -- what each is, never where it is filed.
     Constructing one touches no storage. Which session an entry goes under is
-    never a block's to say -- a block has no journal of its own -- but
+    never a datablock's to say -- a datablock has no journal of its own -- but
     `current`'s: the innermost `with BuildJournal()` open for this
     thread; else the innermost the main thread has open; else
     `DEFAULT_BUILDJOURNAL`, one per process, the bottom of every stack. So:
 
         with BuildJournal() as dj:
-            run_pipeline()          # every block it builds, however deep
+            run_pipeline()          # every datablock it builds, however deep
         dj.written_entries()        # ... wrote here, under dj.session: references
 
-    which is how `dbx.exec` puts one command's blocks under one session.
+    which is how `dbx.exec` puts one command's datablocks under one session.
     Another process has a stack of its own, and a dbx executor that sends
     work there (multiprocessing, torch_multiprocessing, ray) opens the
     current session around it and brings its written entries back
     (`carry`); a multithreading executor does the same for its threads.
     `read_refs` reads the entries back, wherever they are filed by then.
     A session is operational, like `tree`: nothing about it reaches a
-    block's identity.
+    datablock's identity.
 
     Every session also indexes what is written under it, in storage: one
     marker per entry, under `{datalake}/.sessions/{session}/`. A
     COMMAND session's -- the one a `dbx.exec` runs under, see
     `command_session` -- is under the datalake its exec journal is in; any
     other's -- a process's default, outside `dbx.exec` -- under the datalake
-    of the block whose entry it is. It is written by whichever process
+    of the datablock whose entry it is. It is written by whichever process
     writes the entry, so it holds what a worker wrote even when that worker
     never returned -- killed, or started by something other than a dbx
     executor -- and `session_entries` reads it back.
@@ -3462,7 +3487,7 @@ class BuildJournal:
         The files `list` lists. *progress*: whether to show the read -- an INFO
         line around listing the files and a bar over reading them. None, the
         default, shows them only when *log* is verbose; a caller whose read
-        the user is waiting on -- a stack resolving its blocks'
+        the user is waiting on -- a stack resolving its datablocks'
         specializations -- passes True. A callable is told instead, as
         `progress(desc, done, total)`: while listing, *total* None and *done*
         the files found so far, as `list` tells it; while reading, the files
@@ -3525,16 +3550,16 @@ class BuildJournal:
                   storage_options=None,
                   log=None,
                   n_workers=None) -> 'BuildJournalFrame | None':
-        """The entries *anchor*'s journal holds for one block hash -- read from where that block's are filed.
+        """The entries *anchor*'s journal holds for one datablock hash -- read from where that datablock's are filed.
 
-        `read` reads every entry under *anchor* -- a walk of every block's
-        directory -- and is then filtered. A block resolving its own
+        `read` reads every entry under *anchor* -- a walk of every datablock's
+        directory -- and is then filtered. A datablock resolving its own
         specialization wants one hash's entries, and the path says where those
         are: `<anchor>/.dbx/<anchor>/journal/<hash>/` (where they were filed
-        first) and the block's own `<anchor>/[<tag>/]version=<version>/<hash...>
+        first) and the datablock's own `<anchor>/[<tag>/]version=<version>/<hash...>
         /.journal/<anchor>/journal/<hash>/`. The tag is in that path when
         *keyby* puts it there; when it does not, the directory under the tag
-        is listed as well, where a build keyed by tag -- as every block was
+        is listed as well, where a build keyed by tag -- as every datablock was
         before 'version_shorthash' -- is filed. Those directories, and no
         others, are listed here.
 
@@ -3543,7 +3568,7 @@ class BuildJournal:
         that file's rows for *hash* are read too -- only those, filtered as the
         file is read.
 
-        None when none of them holds an entry -- the block was built under
+        None when none of them holds an entry -- the datablock was built under
         another tag, say, as a specialization allows -- and the caller reads
         the whole journal instead.
         """
@@ -3555,7 +3580,7 @@ class BuildJournal:
             url = eval(url)
         fs, root = fsspec.url_to_fs(url, **(storage_options or {}))
         base = fs_full_path(fs, os.path.join(root, anchor))
-        # Not the untagged directory for a tag-keyed block: one of thousands
+        # Not the untagged directory for a tag-keyed datablock: one of thousands
         # under its anchor -- as tablets were, until 2026-10-17 -- and listing the
         # anchor for each is what looking by hash is there to avoid.
         if not tag:
@@ -3564,13 +3589,13 @@ class BuildJournal:
             keydirs = [os.path.join(base, tag)]
         else:
             keydirs = [base, os.path.join(base, tag)]
-        blockdirs = [d for k in keydirs
+        datablock_dirs = [d for k in keydirs
                      for d in ([os.path.join(k, f"version={version}")] if version is not None else []) + [k]]
         # Expanded a level at a time, listing only where a level is a wildcard:
         # fs.glob walks everything under a pattern's last literal directory --
-        # all of `.dbx/`, every block's journal -- to match a handful of files.
+        # all of `.dbx/`, every datablock's journal -- to match a handful of files.
         patterns = [(base, [".dbx", "*", "journal", hash, "*.parquet"])] + [
-            (d, [f"{hash[:8]}*", ".journal", "*", "journal", hash, "*.parquet"]) for d in blockdirs]
+            (d, [f"{hash[:8]}*", ".journal", "*", "journal", hash, "*.parquet"]) for d in datablock_dirs]
         files = []
         for prefix, levels in patterns:
             try:
@@ -3658,18 +3683,18 @@ class BuildJournal:
         return [frame.get(i, dropna=True) for i in range(len(frame))]
 
     @staticmethod
-    def entry_ref(block, entry_id, journal=None) -> str:
-        """The entry *entry_id* of *block*, as what it is and not where it is filed: a JSON string.
+    def entry_ref(dblk, entry_id, journal=None) -> str:
+        """The entry *entry_id* of *datablock*, as what it is and not where it is filed: a JSON string.
 
-        Its block -- `anchor`, `hash` -- and its `id`, with what finding a
-        block's entries by hash takes (`version`, `tag`, `keyby`,
+        Its datablock -- `anchor`, `hash` -- and its `id`, with what finding a
+        datablock's entries by hash takes (`version`, `tag`, `keyby`,
         `datalake`): `read_refs` finds it again in its own file or, compacted
         since, in its anchor's compacted journal. *journal* is the directory
         under the datalake a journal of another kind keeps its anchors in --
-        `PipeJournal.ANCHOR` -- and is left out for a block's own.
+        `PipeJournal.ANCHOR` -- and is left out for a datablock's own.
         """
-        ref = {'anchor': block.anchor, 'hash': block.hash, 'id': entry_id, 'version': block.version,
-               'tag': block.tag, 'keyby': block.keyby, 'datalake': block.datalake}
+        ref = {'anchor': dblk.anchor, 'hash': dblk.hash, 'id': entry_id, 'version': dblk.version,
+               'tag': dblk.tag, 'keyby': dblk.keyby, 'datalake': dblk.datalake}
         if journal is not None:
             ref['journal'] = journal
         return json.dumps(ref, sort_keys=True, default=str)
@@ -3688,8 +3713,8 @@ class BuildJournal:
         """The entries *refs* name, in the order given, as one `BuildJournalFrame`: as `read_frame` reads files.
 
         A reference is `entry_ref`'s: one entry. One with a `session`
-        and no `id` is every entry of its block written under that session.
-        Each block's entries are read once, by hash (`read_hash`), or from its
+        and no `id` is every entry of its datablock written under that session.
+        Each datablock's entries are read once, by hash (`read_hash`), or from its
         anchor's whole journal when it is filed nowhere `read_hash` looks. A
         reference recording its `journal` -- a pipeline's, `PipeJournal.ANCHOR`
         -- is looked for there; one from before references recorded it, under
@@ -3713,25 +3738,25 @@ class BuildJournal:
             storage_options = default_storage_options()
         parsed = [json.loads(str(r)) if str(r).lstrip().startswith('{') else str(r) for r in refs]
         keys = ('datalake', 'journal', 'anchor', 'hash', 'tag', 'version', 'keyby')
-        blocks = {}
+        dblks = {}
         for ref in parsed:
             if isinstance(ref, dict):
-                blocks.setdefault(tuple(str(ref.get(k)) for k in keys), ref)
-        def read_block(ref):
-            # Where its journal keeps the anchor: said, or -- a reference from before it was -- a block's, then a pipeline's.
+                dblks.setdefault(tuple(str(ref.get(k)) for k in keys), ref)
+        def read_datablock(ref):
+            # Where its journal keeps the anchor: said, or -- a reference from before it was -- a datablock's, then a pipeline's.
             places = ([os.path.join(ref['journal'], ref['anchor'])] if ref.get('journal')
                       else [ref['anchor'], os.path.join(PipeJournal.ANCHOR, ref['anchor'])])
             for lake in _datalakes_seen_(ref.get('datalake'), read_from):
                 for anchor in places:
-                    found = cls._read_block_({**ref, 'datalake': lake}, anchor, storage_options=storage_options,
-                                             log=log, n_workers=1)  # the blocks are read in parallel: not their files too
+                    found = cls._read_datablock_({**ref, 'datalake': lake}, anchor, storage_options=storage_options,
+                                             log=log, n_workers=1)  # the datablocks are read in parallel: not their files too
                     if found is not None:
                         return found
             return None
 
-        # The blocks at once, *n_workers* at a time: each is a few round trips to the datalake, over ssh seconds each.
-        with ThreadPoolExecutor(max_workers=max(1, min(n_workers or 8, len(blocks)))) as pool:
-            entries = dict(zip(blocks, pool.map(read_block, blocks.values())))
+        # The datablocks at once, *n_workers* at a time: each is a few round trips to the datalake, over ssh seconds each.
+        with ThreadPoolExecutor(max_workers=max(1, min(n_workers or 8, len(dblks)))) as pool:
+            entries = dict(zip(dblks, pool.map(read_datablock, dblks.values())))
         dfs = []
         for ref in parsed:
             if isinstance(ref, str):
@@ -3764,7 +3789,7 @@ class BuildJournal:
 
     @classmethod
     def write(cls,
-              block,
+              dblk,
               event: str,
               *,
               note: str = None,
@@ -3780,16 +3805,16 @@ class BuildJournal:
         """Write one journal entry for *event*, under `current`'s session, and return its `id`.
 
         `id` is a fresh uuid per call, and it is the only field that
-        identifies a *row*.  Everything else on an entry describes the block
+        identifies a *row*.  Everything else on an entry describes the datablock
         or the moment: `hash` and `key` are shared by every entry of that
-        block, `tree` by every entry of one build tree, and `datetime`
+        datablock, `tree` by every entry of one build tree, and `datetime`
         is only as unique as its resolution -- two entries written inside the
         same microsecond, or by two processes at once, collide.  So a caller
         holding an `id` can address exactly the row it wrote, wherever it
         is filed -- its own file, or a compacted journal:
 
-            id = block.write_journal_entry(event='note')
-            entry = block.buildjournal(id=id, iloc=0)
+            id = datablock.write_journal_entry(event='note')
+            entry = datablock.buildjournal(id=id, iloc=0)
 
         *id* is for an entry whose `id` is known before it is written: a
         pipeline's `create` entry has the pipeline's `id`, which the entries
@@ -3801,11 +3826,11 @@ class BuildJournal:
         it is and not where it is filed -- for `read_refs` to find again.
         *journal_prefix* only prefixes the file's name.
 
-        The block's spec, kwargs, quote, cite, repr, signature and type are
+        The datablock's spec, kwargs, quote, cite, repr, signature and type are
         recorded IN the entry -- the dicts as their yaml -- and so is the
         environment it was built in, `env`, as a dict, with the values of
         its secrets withheld: see `recorded_env`. Entries written before
-        recorded the block's in side files, and the column the path; `read`
+        recorded the datablock's in side files, and the column the path; `read`
         reads either. Only a *note* not `inline_note` is still a side file.
 
         *redirection* -- an `entry_code` or a journal filter, normally passed
@@ -3839,33 +3864,33 @@ class BuildJournal:
         # parquet column cannot hold both a string and a mapping.
         redirection_value = redirection if (redirection is None or isinstance(redirection, str)) else str(redirection)
         dj = cls.current()
-        entry_id = id if id is not None else (uuid.uuid4().hex[:16] if getattr(block, '_uuid16_', False)
+        entry_id = id if id is not None else (uuid.uuid4().hex[:16] if getattr(dblk, '_uuid16_', False)
                                               else str(uuid.uuid4()))
         dt = datetime.datetime.now().isoformat().replace(' ', '-').replace(':', '-')
-        code_seed = f"{block.hash}:{block.tree}:{dt}:{event}:{entry_id}"
+        code_seed = f"{dblk.hash}:{dblk.tree}:{dt}:{event}:{entry_id}"
         code = hashlib.sha256(code_seed.encode('utf-8')).hexdigest()[:32]
 
         # A note is the entry's own, not the instance's: named by the entry's id too, so a second note
-        # from the same instance -- same `block.dt` -- is a file of its own, not the first one overwritten.
+        # from the same instance -- same `datablock.dt` -- is a file of its own, not the first one overwritten.
         if note is not None and not inline_note:
-            cls._write_text_(block, 'note', note, filename_prefix=f"{entry_id}-")
-            note_path = cls.path(block, 'note', 'txt', filename_prefix=f"{entry_id}-")
+            cls._write_text_(dblk, 'note', note, filename_prefix=f"{entry_id}-")
+            note_path = cls.path(dblk, 'note', 'txt', filename_prefix=f"{entry_id}-")
             note_val = note_path
         else:
             note_val = note
-        # The capture this process's output is going to, if any -- a block
+        # The capture this process's output is going to, if any -- a datablock
         # does no capturing of its own. Its path is recorded before it exists:
         # a capture is uploaded when it closes, after the build that wrote here.
         capture = OutputCapture.current()
-        record = cls._block_record_(block)
+        record = cls._datablock_record_(dblk)
         # A file per entry, named by it: no entry overwrites another, whatever instance writes it.
-        journal_dir = cls.dirpath(block, 'journal')
-        cls._lake_(block)[0].makedirs(journal_dir, exist_ok=True)
+        journal_dir = cls.dirpath(dblk, 'journal')
+        cls._lake_(dblk)[0].makedirs(journal_dir, exist_ok=True)
         journal_path = os.path.join(journal_dir,
-                                    f'{journal_prefix}{block.fqcn}-journal-{block.hash}-{dt}-{entry_id}.parquet')
+                                    f'{journal_prefix}{dblk.fqcn}-journal-{dblk.hash}-{dt}-{entry_id}.parquet')
         df = pd.DataFrame.from_records([{'datetime': dt,
-                                         'build:start:datetime': block._build_start_dt,
-                                         'build:end:datetime': block._build_end_dt,
+                                         'build:start:datetime': dblk._build_start_dt,
+                                         'build:end:datetime': dblk._build_end_dt,
                                          **{k: record[k] for k in ('version', 'dbx_version', 'revision', 'datalake',
                                                               'anchor', 'hash', 'keyby', 'key', 'anchorkeypath',
                                                               'code', 'tree', 'pipeline')},
@@ -3877,16 +3902,16 @@ class BuildJournal:
                                          'log': capture.path if capture is not None else None,
                                          'event': event,
                                          'redirection': redirection_value,
-                                         **{k: record[k] for k in ('manifest', 'spec', 'ops', 'quote', 'cite', 'signature',
-                                                              'type', 'repr')},
-                                         'env': dj._env_(getattr(block, 'datalake', None),
-                                                         getattr(block, 'storage_options', None)),
+                                         **{k: record[k] for k in ('passport', 'spec', 'ops', 'quote', 'cite', 'signature',
+                                                              'manifest', 'repr')},
+                                         'env': dj._env_(getattr(dblk, 'datalake', None),
+                                                         getattr(dblk, 'storage_options', None)),
                                          'note': note_val,
                                          'gitrepo': databits.DBX_GIT_REPO,
                                          'wrkrepo': databits.DBX_USE_WORK_REPO,
                                          # The interpreter that wrote this -- the build's own, in
                                          # whatever env it ran -- and its host: where trueinst()
-                                         # can run the block again, its code pinned by revision.
+                                         # can run the datablock again, its code pinned by revision.
                                          'python': sys.executable,
                                          'host': socket.gethostname(),
         }])
@@ -3896,15 +3921,15 @@ class BuildJournal:
                 raise ValueError(f"{cls.__name__}.write: columns {clash} are the entry's own")
             for name, value in columns.items():
                 df[name] = [value]
-        fs, _, _ = cls._lake_(block)
+        fs, _, _ = cls._lake_(dblk)
         with fs.open(journal_path, 'wb') as f:
             df.to_parquet(f)
-        ref = cls.entry_ref(block, entry_id, journal=getattr(cls, 'ANCHOR', None))
+        ref = cls.entry_ref(dblk, entry_id, journal=getattr(cls, 'ANCHOR', None))
         if dj._record_(ref):
-            dj._index_(block, ref, entry_id, dt)
+            dj._index_(dblk, ref, entry_id, dt)
         
-        tagstr = f"with tag {repr(block.tag)} " if block.tag is not None else ""
-        block.log.debug(f"WROTE JOURNAL entry {entry_id} for event {repr(event)} {tagstr}"
+        tagstr = f"with tag {repr(dblk.tag)} " if dblk.tag is not None else ""
+        dblk.log.debug(f"WROTE JOURNAL entry {entry_id} for event {repr(event)} {tagstr}"
                          f"to journal_path {journal_path}")
         return entry_id
 
@@ -3962,23 +3987,23 @@ class BuildJournal:
             self.collect(payload)
 
     @classmethod
-    def path(cls, block, x, ext=None, *, ensure_dirpath: bool = True, filename_prefix: str = ''):
-        """The file *block*'s artefact *x* is written to: `.journal/{fqcn}/{x}/{hash}/`, per instance.
+    def path(cls, dblk, x, ext=None, *, ensure_dirpath: bool = True, filename_prefix: str = ''):
+        """The file *datablock*'s artefact *x* is written to: `.journal/{fqcn}/{x}/{hash}/`, per instance.
 
-        Named by `block.dt`, which is fixed per live instance -- so every
+        Named by `datablock.dt`, which is fixed per live instance -- so every
         write of *x* from one instance lands on the same file.
         """
-        xdir = cls.dirpath(block, x)
+        xdir = cls.dirpath(dblk, x)
         if ensure_dirpath:
-            cls._lake_(block)[0].makedirs(xdir, exist_ok=True)
+            cls._lake_(dblk)[0].makedirs(xdir, exist_ok=True)
         if ext is None:
             ext = x
-        return os.path.join(xdir, f'{filename_prefix}{block.fqcn}-{x}-{block.hash}-{block.dt}.{ext}')
+        return os.path.join(xdir, f'{filename_prefix}{dblk.fqcn}-{x}-{dblk.hash}-{dblk.dt}.{ext}')
 
     @classmethod
-    def dirpath(cls, block, x='journal'):
-        """The directory holding *block*'s artefact *x* -- for `'journal'`, this block's entries and no others."""
-        return os.path.join(cls._lake_(block)[2], ".journal", block.fqcn, x, block.hash)
+    def dirpath(cls, dblk, x='journal'):
+        """The directory holding *datablock*'s artefact *x* -- for `'journal'`, this datablock's entries and no others."""
+        return os.path.join(cls._lake_(dblk)[2], ".journal", dblk.fqcn, x, dblk.hash)
 
     @classmethod
     def write_as(cls,
@@ -4238,11 +4263,11 @@ class BuildJournal:
 
     # 4. Helpers -----------------------------------------------------------
 
-    # What an entry records of its datablock (`_block_record_`'s columns, and the repo it came from): what
+    # What an entry records of its datablock (`_datablock_record_`'s columns, and the repo it came from): what
     # `write_as` copies from an entry to the next one it writes.
     _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'hash', 'keyby', 'key',
                            'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
-                           'slices', 'manifest', 'spec', 'ops', 'quote', 'cite', 'signature', 'type', 'repr')
+                           'slices', 'passport', 'spec', 'ops', 'quote', 'cite', 'signature', 'manifest', 'repr')
     # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
     # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
     _MAX_KEY_DEPTH_ = 5
@@ -4313,49 +4338,49 @@ class BuildJournal:
         return dblk, None
 
     @staticmethod
-    def _block_record_(block) -> dict:
-        """What an entry records of *block* itself, column by column, as `write` records it.
+    def _datablock_record_(dblk) -> dict:
+        """What an entry records of *datablock* itself, column by column, as `write` records it.
 
-        The block's half of an entry: not the moment (`datetime`, `event`,
+        The datablock's half of an entry: not the moment (`datetime`, `event`,
         `session`, `id`), nor the process (`env`, `log`, `host`). A live
-        block's `pretty` is a `Pretty` over this, so it reads as an entry
+        datablock's `pretty` is a `Pretty` over this, so it reads as an entry
         written for it now would.
         """
-        TOPICS = getattr(block, 'TOPICS', None)
+        TOPICS = getattr(dblk, 'TOPICS', None)
         topics = ({name: copy.deepcopy(node) for name, node in TOPICS.items()} if isinstance(TOPICS, dict)
-                  else {topic: datablocks.DIRTOPIC for topic in block.topics()})
+                  else {topic: datablocks.DIRTOPIC for topic in dblk.topics()})
         # What can be read from it, which a table's TOPICS do not say: its tablets' slices, and upstream's.
-        readable = getattr(block, 'readable_slices', None)
+        readable = getattr(dblk, 'readable_slices', None)
         slices = readable() if readable is not None else None
-        return {'version': block.version,
-                'dbx_version': block.dbx_version,
-                'revision': block.revision,
-                'datalake': block.datalake,
-                'anchor': block.anchor,
-                'hash': block.hash,
-                'keyby': block.keyby,
-                'key': block.key,
-                'anchorkeypath': block.anchorkeypath,
-                'code': block.code,
-                'tree': block.tree,
-                'pipeline': block.pipeline,
-                'tag': block.tag,
-                'description': block.description,
+        return {'version': dblk.version,
+                'dbx_version': dblk.dbx_version,
+                'revision': dblk.revision,
+                'datalake': dblk.datalake,
+                'anchor': dblk.anchor,
+                'hash': dblk.hash,
+                'keyby': dblk.keyby,
+                'key': dblk.key,
+                'anchorkeypath': dblk.anchorkeypath,
+                'code': dblk.code,
+                'tree': dblk.tree,
+                'pipeline': dblk.pipeline,
+                'tag': dblk.tag,
+                'description': dblk.description,
                 'topics': datablocks.render_topics(topics, doc=True),
-                'paths': str(block.paths()),
+                'paths': str(dblk.paths()),
                 'slices': str(slices) if slices is not None else None,
-                'manifest': _yaml_text_(manifest(block), sort_keys=False),  # in its own order: what, then of what
-                'spec': _yaml_text_(recorded_spec(block.spec)),
-                'ops': _yaml_text_(block.ops),
-                'quote': block.quote(),
-                'cite': block.cite(),
-                'signature': block.signaturestr(),
-                'type': block.typestr(),
-                'repr': block.repr()}
+                'passport': _yaml_text_(passport(dblk), sort_keys=False),  # in its own order: who, then of what
+                'spec': _yaml_text_(recorded_spec(dblk.spec)),
+                'ops': _yaml_text_(dblk.ops),
+                'quote': dblk.quote(),
+                'cite': dblk.cite(),
+                'signature': dblk.signaturestr(),
+                'manifest': dblk.manifeststr(),
+                'repr': dblk.repr()}
 
     @classmethod
-    def _read_block_(cls, ref, anchor, *, storage_options, log, n_workers):
-        """The entries of the block *ref* names under *anchor* -- by hash, else from the anchor's whole journal -- as a DataFrame; None for none."""
+    def _read_datablock_(cls, ref, anchor, *, storage_options, log, n_workers):
+        """The entries of the datablock *ref* names under *anchor* -- by hash, else from the anchor's whole journal -- as a DataFrame; None for none."""
         found = cls.read_hash(anchor, ref['hash'], tag=ref.get('tag'), version=ref.get('version'),
                               keyby=ref.get('keyby') or 'tag_version_shorthash', datalake=ref.get('datalake'),
                               storage_options=storage_options, log=log, n_workers=n_workers)
@@ -4415,7 +4440,7 @@ class BuildJournal:
     def _read_compacted_hash_(cls, fs, base, anchor, hash, *, log) -> 'pd.DataFrame | None':
         """The rows for *hash* of *anchor*'s compacted journal under *base*, filtered as the file is read; None for none.
 
-        A compacted journal is every block's entries of an anchor -- tens of
+        A compacted journal is every datablock's entries of an anchor -- tens of
         thousands of rows, for a table's tablets -- so only the rows of one hash
         are read, by pyarrow's filter on the `hash` column. It is named by the
         anchor's last component: a pipeline's anchor is `.pipelines/{fqcn}`,
@@ -4439,7 +4464,7 @@ class BuildJournal:
     # modification time -- the most recent `_COMPACTED_KEPT_` of them. See `_compacted_frame_`.
     _COMPACTED_FRAMES_: 'collections.OrderedDict' = collections.OrderedDict()
     _COMPACTED_KEPT_ = 16
-    # Guards `_COMPACTED_FRAMES_` and `_COMPACTED_READING_`: `read_refs` reads blocks from several threads at once.
+    # Guards `_COMPACTED_FRAMES_` and `_COMPACTED_READING_`: `read_refs` reads datablocks from several threads at once.
     _COMPACTED_LOCK_ = threading.Lock()
     # {key: lock} of the files being read: a second thread asking for one waits for the first's read, not reads it again.
     _COMPACTED_READING_: dict = {}
@@ -4448,7 +4473,7 @@ class BuildJournal:
     def _compacted_frame_(cls, fs, path) -> pd.DataFrame:
         """The compacted journal at *path*, whole: read once per process, while the file is as it was.
 
-        Looking for a block's pasts reads one anchor's compacted journal for
+        Looking for a datablock's pasts reads one anchor's compacted journal for
         every past of every tablet -- the same file, hundreds of times a stack
         -- so it is read once and filtered by hash in memory, which a filtered
         read did on every call. Keyed by the file's path, size and
@@ -4498,7 +4523,7 @@ class BuildJournal:
         compacted file among them -- is read, and its rows are written back,
         as they are, to `COMPACTED`; the entry files read are removed, with the
         directories under the anchor they leave empty -- an
-        entry recording a redirection too, since a block finds its own by
+        entry recording a redirection too, since a datablock finds its own by
         hash (`read_hash`), compacted or not. An unreadable entry file -- empty,
         say -- is left as it is. Side files are not touched. *anchors* -- anchor names, Datablock classes or datablocks, one or several, as `buildjournal` takes them -- default to `dbx.anchors`, and the anchors are
         compacted on a *parallelization* executor of *n_workers*.
@@ -4603,7 +4628,7 @@ class BuildJournal:
 
         Each removed file's directory, and its parents up to -- not including
         -- *root*, are removed deepest first while they are empty: a directory
-        holding anything else -- a block's data, another entry -- stays, and so
+        holding anything else -- a datablock's data, another entry -- stays, and so
         do its parents. One that is no longer there, or will not go -- a
         writer's file landed in it, say -- is left as it is. A bar, *desc*
         the path of what is compacted, counts the directories as each is looked at.
@@ -4657,9 +4682,9 @@ class BuildJournal:
     def _anchordir_(anchor, datalake, storage_options, log):
         """`(fs, anchordirpath, storage_options)`: where *anchor*'s journal is under *datalake*, `DBX_DATALAKE` by default."""
         url = datalake if datalake is not None else default_datalake()
-        # A url may arrive as a specline -- a block's `_url_` is one whenever it
+        # A url may arrive as a specline -- a datablock's `_url_` is one whenever it
         # was constructed with env(...) -- and it is resolved here as
-        # __setstate__ resolves a block's own. Without this, fsspec takes
+        # __setstate__ resolves a datablock's own. Without this, fsspec takes
         # "$dbx.getenv('LAKE')" for a protocol-less relative path and roots the
         # journal at the CWD: a directory that cannot exist, reported as a
         # journal that is merely missing.
@@ -4700,7 +4725,7 @@ class BuildJournal:
 
         *progress*, if given, is told `progress(desc, n, None)` as each
         directory is listed, *n* the files found so far: a level of an anchor
-        with thousands of blocks is thousands of round trips, and is not
+        with thousands of datablocks is thousands of round trips, and is not
         passed in silence. An exception it raises cancels the directories not
         yet begun, and is raised on.
         """
@@ -4782,25 +4807,25 @@ class BuildJournal:
             return None
         return [line for line in out.splitlines() if line]
 
-    # The keybys that put a block's tag in its path.
+    # The keybys that put a datablock's tag in its path.
     _TAG_KEYBYS_ = ('tag', 'taghash', 'tag_hash', 'tag_version_hash', 'tag_version_shorthash')
 
     @staticmethod
-    def _lake_(block):
-        """Where *block*'s entries go: `(fs, storage_options, anchorkeypath)`, the last the directory `.journal` is under.
+    def _lake_(dblk):
+        """Where *datablock*'s entries go: `(fs, storage_options, anchorkeypath)`, the last the directory `.journal` is under.
 
-        The block's own. A journal kept elsewhere -- `PipeJournal` -- says so
+        The datablock's own. A journal kept elsewhere -- `PipeJournal` -- says so
         here, and every path, side file and entry it writes follows.
         """
-        return block.fs, block.storage_options, block.anchorkeypath
+        return dblk.fs, dblk.storage_options, dblk.anchorkeypath
 
     @classmethod
-    def _write_text_(cls, block, name, text, *, filename_prefix: str = ''):
-        fs, storage_options, _ = cls._lake_(block)
-        path = cls.path(block, name, 'txt', filename_prefix=filename_prefix)
+    def _write_text_(cls, dblk, name, text, *, filename_prefix: str = ''):
+        fs, storage_options, _ = cls._lake_(dblk)
+        path = cls.path(dblk, name, 'txt', filename_prefix=filename_prefix)
         write_str(text, path, storage_options=storage_options)
         assert fs.exists(path), f"scopepath {path} does not exist after writing"
-        block.log.detailed(f"WROTE: {name.upper()}: txt: {path}")
+        dblk.log.detailed(f"WROTE: {name.upper()}: txt: {path}")
 
     def _record_(self, ref) -> bool:
         """Add the entry reference *ref* to `written_entries`; True when it was not there already."""
@@ -4810,20 +4835,20 @@ class BuildJournal:
             self._written[ref] = None
             return True
 
-    def _index_(self, block, ref, entry_id, dt):
+    def _index_(self, dblk, ref, entry_id, dt):
         """Drop this session's marker for the entry *ref*, written at *dt*.
 
         Under the datalake a command session is pinned to, where its exec
-        journal is; under *block*'s own, for a session no command opened --
+        journal is; under *datablock*'s own, for a session no command opened --
         a process's default, outside `dbx.exec`, or a `with BuildJournal()`
-        -- so that its blocks too are found by session. One file per entry,
+        -- so that its datablocks too are found by session. One file per entry,
         named by its *entry_id*, so concurrent writers never share one. A
         failure is a warning: the build it records has already succeeded.
         """
         if self._datalake is not None:
             datalake, storage_options = self._datalake, default_storage_options()
         else:
-            datalake, storage_options = getattr(block, 'datalake', None), getattr(block, 'storage_options', None) or {}
+            datalake, storage_options = getattr(dblk, 'datalake', None), getattr(dblk, 'storage_options', None) or {}
         if not datalake:
             return
         marker = os.path.join(self._index_dirpath_(datalake, self._session), f"{entry_id}.txt")
@@ -4833,7 +4858,7 @@ class BuildJournal:
             with fs.open(marker, 'w') as f:
                 f.write(f"{dt}\n{ref}")
         except Exception as exc:
-            block.log.warning(f"Journal session index: could not write {marker}: {exc}")
+            dblk.log.warning(f"Journal session index: could not write {marker}: {exc}")
 
     def _env_(self, datalake, storage_options) -> str:
         """An entry's `env`: the path of this session's file of `recorded_env()`, written once; the yaml itself where there is none.
@@ -5034,15 +5059,15 @@ class _CompactAnchorCallable:
 class PipeJournal(BuildJournal):
     """The pipeline journal: a `BuildJournal` anchored under `{datalake}/.pipelines`.
 
-    An entry of pipeline P is laid out as any block's is, with
+    An entry of pipeline P is laid out as any datablock's is, with
     `{datalake}/.pipelines/{P.anchorkey}` standing where `P.anchorkeypath`
     -- `{datalake}/{P.anchorkey}` -- would:
 
         {datalake}/.pipelines/{anchor}/{key}/.journal/{fqcn}/journal/{hash}/...parquet
 
     so every pipeline in a datalake is found by scanning one directory. The
-    datalake is the pipeline's own, resolved as any block's is. Each entry
-    records one more column than a block's: `entrypath`, the
+    datalake is the pipeline's own, resolved as any datablock's is. Each entry
+    records one more column than a datablock's: `entrypath`, the
     anchorkeypath of the entrypoint the creation returned.
     """
 
@@ -5072,9 +5097,9 @@ class PipeJournal(BuildJournal):
     # 2. Declared API ------------------------------------------------------
 
     @classmethod
-    def write(cls, block, event: str, *, entrypath: str, **kwargs):
-        """Write one entry for pipeline *block*'s *event*, recording *entrypath*. See `BuildJournal.write`."""
-        return super().write(block, event, columns={'entrypath': entrypath}, **kwargs)
+    def write(cls, dblk, event: str, *, entrypath: str, **kwargs):
+        """Write one entry for pipeline *datablock*'s *event*, recording *entrypath*. See `BuildJournal.write`."""
+        return super().write(dblk, event, columns={'entrypath': entrypath}, **kwargs)
 
     @classmethod
     def collect(cls,
@@ -5326,14 +5351,14 @@ class PipeJournal(BuildJournal):
         return rf"(?:{'|'.join(map(re.escape, names))})(?:[=:].*)?" if names else None
 
     @classmethod
-    def _lake_(cls, block):
-        """`(fs, storage_options, {datalake}/.pipelines/{anchorkey})`, in *block*'s own datalake."""
-        return (block.fs, block.storage_options,
-                fs_full_path(block.fs, os.path.join(block.root, cls.ANCHOR, block.anchorkey)))
+    def _lake_(cls, dblk):
+        """`(fs, storage_options, {datalake}/.pipelines/{anchorkey})`, in *datablock*'s own datalake."""
+        return (dblk.fs, dblk.storage_options,
+                fs_full_path(dblk.fs, os.path.join(dblk.root, cls.ANCHOR, dblk.anchorkey)))
 
     @classmethod
     def _entrypoint_entries_(cls, entrypath, datalake, *, storage_options, n_workers, log) -> 'pd.DataFrame | None':
-        """The build journal entries of the block at *entrypath*, as read from its files; None for none.
+        """The build journal entries of the datablock at *entrypath*, as read from its files; None for none.
 
         Its own, under `{entrypath}/.journal/`, and its anchor's compacted
         journal's rows of it (`BuildJournal.UNSAFE_compact`), by `anchorkeypath`.
@@ -5445,7 +5470,7 @@ class PipeJournalEntry(BuildJournalEntry):
     The counterpart of `ExecJournalEntry` for the pipeline journal: as an
     exec entry follows its command to the build journal entries written
     under it, `buildjournal` and `dataentries` follow the pipeline to those
-    of its entrypoints -- every block it was created to, read where each
+    of its entrypoints -- every datablock it was created to, read where each
     files its entries. A raw pipeline journal row, with one `entrypath`,
     is followed to that one.
     """
@@ -5486,7 +5511,7 @@ class PipeJournalEntry(BuildJournalEntry):
         Takes what `buildjournal` takes, and means the same by it, over the
         entries of the pipeline's entrypoints -- each of its `entrypaths` --
         instead of an anchor's whole journal. *anchor* -- a Datablock class,
-        an anchor string or a block -- keeps that anchor's entries, and None
+        an anchor string or a datablock -- keeps that anchor's entries, and None
         all of them; *filter_kwargs* are build journal filters; *loc* /
         *iloc* answer with the one `BuildJournalEntry`; *index* defaults to
         `'id'`, as there. *datalake* is where an entrypath recorded without a
@@ -5592,7 +5617,7 @@ def _entrypoint_buildjournal_(places,
                               index,
                               unnormalized,
                               filters):
-    """The build journal entries of the blocks *places* name -- `(entrypath, datalake)` -- newest first, narrowed and indexed as `buildjournal` would be.
+    """The build journal entries of the datablocks *places* name -- `(entrypath, datalake)` -- newest first, narrowed and indexed as `buildjournal` would be.
 
     *anchor* is matched exactly, as in `_written_buildjournal_`. An entry
     read twice -- an entrypath two pipelines share -- is kept once.
@@ -5704,7 +5729,7 @@ class OutputCapture:
     it, in the order collected: what the exec journal records as
     `output_captures`, with the master at index 0.
 
-    A block records `current`'s path in its journal entry, as `log`: it
+    A datablock records `current`'s path in its journal entry, as `log`: it
     does not capture anything itself.
     """
 
@@ -5891,7 +5916,7 @@ class JournaledCallable:
     """A callable handed to a worker with the `BuildJournal` session it was dispatched under.
 
     A worker process has a stack of its own, and a worker thread sees the main
-    thread's but not the dispatching thread's: a block built there would write
+    thread's but not the dispatching thread's: a datablock built there would write
     under another session -- and to paths nobody in the dispatcher lists. Made by
     `BuildJournal.carry`, this runs the callable inside the handle it carries
     and returns a `JournaledResult` -- its value, and the entries the call
@@ -5966,7 +5991,7 @@ class JournaledResult:
 
 # The session an entry goes under when no `with` is open: one per process,
 # and the bottom of every stack. No command's -- it indexes its entries under
-# each block's datalake -- unless this process was started while a command
+# each datablock's datalake -- unless this process was started while a command
 # ran, and so is part of it.
 DEFAULT_BUILDJOURNAL = BuildJournal()
 if _env_.DBX_SESSION:

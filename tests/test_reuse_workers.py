@@ -63,7 +63,7 @@ def test_a_failure_raises_stops_the_workers_and_the_next_call_starts_anew():
 
 
 def test_the_journal_is_carried_to_reused_workers(tmp_path, monkeypatch):
-    from test_buildjournal import _built_under_the_scope, block
+    from test_buildjournal import _built_under_the_scope, block as dblk
     monkeypatch.setenv('DBX_DATALAKE', str(tmp_path))
     ex = callable_executor('multiprocessing', n_workers=2, reuse_workers=True, tag='journaled')
     try:
@@ -72,7 +72,7 @@ def test_the_journal_is_carried_to_reused_workers(tmp_path, monkeypatch):
             second = ex.exec_callables([functools.partial(_built_under_the_scope, i) for i in range(2, 4)])
     finally:
         ex.close()
-    assert first + second == [block(tmp_path, x=100 + i).hash for i in range(4)]
+    assert first + second == [dblk(tmp_path, x=100 + i).hash for i in range(4)]
     assert len(dj.written_entries()) == 8, "each build's start and end"
 
 

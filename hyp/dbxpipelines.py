@@ -1,4 +1,4 @@
-"""Hyp over a journal of a dbx datalake (`HypDbxJournal`): its pipelines, `hyp --journal`, or an anchor's blocks, `hyp --journal ANCHOR`.
+"""Hyp over a journal of a dbx datalake (`HypDbxJournal`): its pipelines, `hyp --journal`, or an anchor's datablocks, `hyp --journal ANCHOR`.
 
 `dbx.pipejournal()` reads the datalake's pipeline journal and aggregates it:
 one row per pipeline, its newest entry, with `entrypaths` -- every entrypoint
@@ -45,24 +45,24 @@ from .docview import DocViewer, MarkdownDoc, Message
 # then the side files, then TAIL_COLUMNS.
 HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "entrypaths")
 TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
-# Columns holding what the block recorded -- in the entry, or, before
+# Columns holding what the datablock recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
-# below the table -- cite first, the manifest -- what it is and of what, since
+# below the table -- cite first, the passport -- who it is, what it is and of what, since
 # 2026-12-07 -- or else the spec, the identity, right after it, then
 # ops, then quote and dfn, which only entries from before 2026-11 record;
 # env, the environment, last. `ops` -- the
 # operational kwargs, against `spec`, the identity -- is what entries from
 # before its rename record as `kwargs`, and is shown under its name now. The note is shown in the table, right after what can be
-# read from the block: NOTE_AFTER.
+# read from the datablock: NOTE_AFTER.
 # In the order a window shows them: what it is and how to make it again, then its configuration, then the forms it
 # is hashed and diffed by. A dfn, from before November 2026, is a quote of its own; kwargs, ops' old name.
-SIDE_FILES = ("cite", "manifest", "spec", "ops", "kwargs", "quote", "dfn", "signature", "type", "repr", "env")
+SIDE_FILES = ("cite", "passport", "spec", "ops", "kwargs", "quote", "dfn", "signature", "manifest", "repr", "env")
 # The note follows the first of these the row has: as dbx records it.
 NOTE_AFTER = ("slices", "paths", "topics")
 # Side files shown deslashed: a dfn's speclines are dumped with their quotes escaped.
 DESLASHED = ("dfn",)
 # Those that are yaml dumps of dicts: shown as the dicts they hold.
-DICT_FILES = ("manifest", "spec", "dfn", "ops", "kwargs", "env")
+DICT_FILES = ("passport", "spec", "dfn", "ops", "kwargs", "env")
 # Path columns shown relative to the datalake, which is shown once.
 LAKE_PATHS = ("anchorkeypath", "entrypaths")
 # Columns holding a dict's repr: shown one key per line.
@@ -91,7 +91,7 @@ TABLET_FRACTIONS = (None, 0.01, 0.1, 0.25, 0.5, 1.0)
 WORKERS = (1, 4, 8, 16, 32)
 DEFAULT_WORKERS = 16
 # The interpreter on the datalake's host whose Ray -- started there, for the
-# session, by dbx.SshRay -- trueinst() instantiates blocks in: it needs dbx,
+# session, by dbx.SshRay -- trueinst() instantiates datablocks in: it needs dbx,
 # ray (the version this one is) and the project's package. An entry records
 # the one its build ran in, `python`, and that one is used; HYP_REMOTE_PYTHON
 # -- or --remote-python, for one launch -- overrides it, and FALLBACK_PYTHON
@@ -287,8 +287,8 @@ def without_topic_docs(text):
     if start is None:
         return text
     end = next((i for i in range(start + 1, len(lines)) if not lines[i].startswith(" ")), len(lines))
-    block = drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS)
-    return "\n".join(lines[:start] + [block] + lines[end:])
+    dblk = drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS)
+    return "\n".join(lines[:start] + [dblk] + lines[end:])
 
 
 def tail(tag):
@@ -342,7 +342,7 @@ def _inert_loader_():
     """A yaml loader making only data of a dbx dump: tuples as tuples, any other python tag as a `_Tagged_` -- importing and running nothing.
 
     The unsafe loader, which dbx reads its dumps back with, makes the objects
-    a dump names -- a block's dfn holds its upstream blocks, and making them
+    a dump names -- a datablock's dfn holds its upstream datablocks, and making them
     instantiates each, here, with whatever of their code this process has.
     """
 
@@ -401,7 +401,7 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
     pretty-printed, as points have always been embedded from: a change to
     how it is shown must not move every point. A spec's nested datablocks
     are shown unpacked (`unpacked_spec`). A quote is shown laid out as
-    a cite is -- a keyword a line, each nested block indented
+    a cite is -- a keyword a line, each nested datablock indented
     (`dbx.journals.cite_specline`) -- and embedded as recorded. Otherwise
     both are the text.
     A note recorded in the entry is not read here: it is shown as it is.
@@ -417,7 +417,7 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
     if column in DICT_FILES and (side_file(value) is None or value.endswith((".yaml", ".yml"))):
         try:
             # As data: the dumps hold python tuples, which the safe
-            # loader does not make, and blocks, which must not be made.
+            # loader does not make, and datablocks, which must not be made.
             data = load_dump(text)
             # Shown with each nested datablock unpacked; embedded as recorded, which moves no point.
             shown = "\n".join(dict_lines(repr(unpacked_spec(data) if column == "spec" else data)))
@@ -492,16 +492,36 @@ def var_name(row):
     return None if name is None or str(name) == "" else str(name)
 
 
+def is_passport(value):
+    """Whether a recorded *value* is a passport: what entries of 2026-12-07 recorded as `manifest`, before there was a
+    `passport` -- its anchor first, as no manifest, which starts with `(`, has it."""
+    return isinstance(value, str) and value.startswith("anchor:")
+
+
+def renamed(row):
+    """*row*, a journal row, its columns under today's names: `manifest` what entries before 2026-12-08 record as
+    `type`, and `passport` what those of 2026-12-07 record as `manifest`."""
+    row = dict(row)
+    if is_passport(row.get("manifest")):
+        row.setdefault("passport", row.pop("manifest"))
+    if "type" in row:
+        manifest = row.pop("type")
+        if _is_blank_(row.get("manifest")):
+            row["manifest"] = manifest
+    return row
+
+
 def entry(row):
     """One `dbx.pipejournal()` row, or any journal row, with its side files read, as an Entry."""
     row = {k: v for k, v in dict(row).items() if not _is_blank_(v)}
     if "kwargs" in row and "ops" not in row:  # as dbx reads an entry from before the rename
         row["ops"] = row.pop("kwargs")
+    row = renamed(row)
     url = row.get("journal_entry_path", "")
     read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url))}
     sides = {c: shown.replace("\\", "") if c in DESLASHED else shown for c, (shown, _) in read.items()}
-    if "manifest" in sides:
-        sides.pop("spec", None)  # the manifest's spec is all of it, the nested datablocks the same way
+    if "passport" in sides:
+        sides.pop("spec", None)  # the passport's spec is all of it, the nested datablocks the same way
     # The note, inline or in a side file of its own: shown as its text.
     note = row.get("note")
     if isinstance(note, str) and (t := _side_file_("note", note, url)):
@@ -546,7 +566,7 @@ def entry(row):
     # The label first, on a line of its own: what LabelFirstEmbedder clusters by.
     embed = [label, str(row.get("anchor", ""))]
     embed += [compact[c] for c in ("spec",) if c in compact]
-    embed += [compact[c] for c in ("signature", "type") if c in compact][:1]
+    embed += [compact[c] for c in ("signature", "manifest") if c in compact][:1]
     name = var_name(row)
     return Entry(
         key=key,
@@ -664,12 +684,12 @@ def _constructed_(df, progress, n_workers, extra_events=(), journaled=False):
     return out[[bool(ps) for ps in kept]].reset_index(drop=True)
 
 
-def blocks(anchor, progress=print, n_workers=16, filters=None):
-    """Every block of *anchor* in dbx's datalake, from its build journal: one each, its newest entry, newest first.
+def datablocks(anchor, progress=print, n_workers=16, filters=None):
+    """Every datablock of *anchor* in dbx's datalake, from its build journal: one each, its newest entry, newest first.
 
     *filters* -- `{column: pattern}`, as `parse_filters` makes them -- are
     the journal's own: `BuildJournal.read` applies them, to the entries, before
-    a block's newest is taken. A pipeline's entries -- filed under the pipeline
+    a datablock's newest is taken. A pipeline's entries -- filed under the pipeline
     journal, `.pipelines` -- are not among them.
     """
 
@@ -795,13 +815,13 @@ def journal_call(anchor=None, filters=None, entrypoints="all", extra_events=()):
 
 def journal_source(anchor=None, filters=None, n_workers=16, entrypoints="all", extra_events=()):
     """The corpus source of a journal: the pipelines -- by their *entrypoints* (`ENTRYPOINTS`) -- the `dbx.exec` commands,
-    or *anchor*'s blocks, with *filters*."""
+    or *anchor*'s datablocks, with *filters*."""
     if anchor is None:
         return lambda progress: pipelines(progress, n_workers=n_workers, filters=filters, entrypoints=entrypoints,
                                           extra_events=extra_events)
     if anchor == EXEC:
         return lambda progress: execs(progress, n_workers=n_workers, filters=filters)
-    return lambda progress: blocks(anchor, progress, n_workers=n_workers, filters=filters)
+    return lambda progress: dblks(anchor, progress, n_workers=n_workers, filters=filters)
 
 
 def entrypoints_of(args):
@@ -852,7 +872,7 @@ def journal_entries(n_workers=16):
 
 
 def constructed_entrypaths(n_workers=16, extra_events=()):
-    """`{anchorkeypath: [entrypath]}`: each pipeline's entry blocks that were built, redirected or noted -- or have an event of *extra_events*."""
+    """`{anchorkeypath: [entrypath]}`: each pipeline's entry datablocks that were built, redirected or noted -- or have an event of *extra_events*."""
     df = _dbx_().pipejournal(constructed_entrypoints_only=True, extra_construction_events=extra_events, n_workers=n_workers)
     if not len(df):
         return {}
@@ -865,7 +885,7 @@ def has_output(row):
 
 
 def has_quote(row):
-    """Whether *row*'s entry recorded its block's quote -- the specline that makes the block again -- as dbx does, in a side file."""
+    """Whether *row*'s entry recorded its datablock's quote -- the specline that makes the datablock again -- as dbx does, in a side file."""
     return bool(row) and not _is_blank_(row.get("quote", None))
 
 
@@ -878,16 +898,16 @@ def quote_text(row):
 
 
 def rerun_line(quote, cite=False, revision=None):
-    """A bash line that makes the block *quote* names again and prints it -- `dbx.pprint "..."` -- or, with *cite*, prints its cite.
+    """A bash line that makes the datablock *quote* names again and prints it -- `dbx.pprint "..."` -- or, with *cite*, prints its cite.
 
     The quote is evaluated as `dbx.eval` evaluates a specline, not as
-    Python: its nested blocks are written bare, and only `dbx.eval` reads
+    Python: its nested datablocks are written bare, and only `dbx.eval` reads
     them back as the speclines they were -- run as Python, they would be made
-    into blocks, and the block made would not be the one quoted. The cite is
-    made from the quote, as the block's `.cite()`: the quote is the faithful
+    into datablocks, and the datablock made would not be the one quoted. The cite is
+    made from the quote, as the datablock's `.cite()`: the quote is the faithful
     form, and a cite recorded before dbx kept speclines in it named this
     machine's values. With *revision* -- an entry's `dbxsha:projsha` -- it
-    runs pinned to it, `--revision=`, as the block was built; without, at
+    runs pinned to it, `--revision=`, as the datablock was built; without, at
     today's checkout.
     """
 
@@ -930,6 +950,82 @@ def output_text(row, limit=OUTPUT_LIMIT):
     return "\n".join(head + [""] + lines)
 
 
+def _nested_(spec):
+    """The nested datablocks a recorded spec names, outermost only -- each a dict with an `anchor` and a `spec`, and,
+    in a passport, a `hash` -- in the order the spec has them; a nested one's own are its own."""
+    if isinstance(spec, dict) and "anchor" in spec and "spec" in spec:
+        return [spec]
+    values = spec.values() if isinstance(spec, dict) else spec if isinstance(spec, (list, tuple)) else ()
+    return [n for v in values for n in _nested_(v)]
+
+
+def _recorded_spec_(read):
+    """The spec an entry -- *read*, its row as read -- records: its passport's, or, before there were any, its spec
+    unpacked (`unpacked_spec`); None where neither can be read."""
+    read = renamed(read)
+    url = str(read.get("journal_entry_path", ""))
+    for column in ("passport", "spec"):
+        value = read.get(column)
+        if _is_blank_(value) or (text := recorded(str(value), url)) is None:
+            continue
+        try:
+            data = load_dump(text)
+        except yaml.YAMLError:
+            continue
+        return data.get("spec") if column == "passport" and isinstance(data, dict) else unpacked_spec(data)
+    return None
+
+
+def tree_children(reads):
+    """`{anchorkeypath: [anchorkeypath, ...]}`: the datablocks of a build tree -- *reads*, each's newest entry as
+    read -- each with those of them its spec nests, in the order it nests them.
+
+    A child is found by the hash a parent's passport names it by; in an entry from before passports, by its anchor
+    and its spec, which the parent's records as the child's own entry does.
+    """
+    by_hash, specs = {}, {}
+    for r in reads:
+        path = str(r.get("anchorkeypath", ""))
+        by_hash[str(r.get("hash", ""))] = path
+        specs[path] = (str(r.get("anchor", "")), _recorded_spec_(r))
+    children = {}
+    for r in reads:
+        path, found = str(r.get("anchorkeypath", "")), []
+        for nested in _nested_(specs[path][1]):
+            if nested.get("hash") is not None:
+                child = by_hash.get(str(nested["hash"]))
+            else:
+                child = next((p for p, (anchor, spec) in specs.items()
+                              if p != path and anchor == str(nested["anchor"]) and spec == nested["spec"]), None)
+            if child is not None and child != path and child not in found:
+                found.append(child)
+        children[path] = found
+    return children
+
+
+def tree_order(paths, children):
+    """*paths* as a tree: `[(depth, path)]`, each root -- nested in none of them -- followed by what it nests, a
+    level deeper, depth first; a datablock nested in two is shown under both, and one in a cycle once."""
+    nested = {c for p in paths for c in children.get(p, [])}
+    out = []
+
+    def walk(path, depth, above):
+        out.append((depth, path))
+        for child in children.get(path, []):
+            if child not in above:
+                walk(child, depth + 1, above | {child})
+
+    roots = [p for p in paths if p not in nested] or paths[:1]
+    for root in roots:
+        walk(root, 0, {root})
+    shown = {p for _, p in out}
+    for p in paths:  # in a cycle with no root above it: shown once, at the top
+        if p not in shown:
+            walk(p, 0, {p})
+            shown |= {q for _, q in out}
+    return out
+
+
 def _pipeline_ref_(ref):
     """Whether *ref*, a session index's reference, names a pipeline's `create` entry: left out of its datablocks unread.
 
@@ -946,8 +1042,8 @@ def _pipeline_ref_(ref):
         return False
 
 
-def session_blocks(row, n_workers=16):
-    """The blocks journaled under *row*'s session: `[(anchorkeypath, last event, trees, pipelines)]`, in the order
+def session_datablocks(row, n_workers=16):
+    """The datablocks journaled under *row*'s session: `[(anchorkeypath, last event, trees, pipelines)]`, in the order
     first written -- *trees* and *pipelines* the `tree` and `pipeline` ids its entries there record, as sets.
 
     From the index a `dbx.exec` command keeps of every entry written under
@@ -955,10 +1051,10 @@ def session_blocks(row, n_workers=16):
     `{datalake}/.sessions/{session}/`. The index and the entries it
     lists are recorded as the datalake's host wrote them, and are read, as the
     side files are, through the row's `journal_entry_path`. A session outside
-    `dbx.exec` is indexed too, under its blocks' datalake, since 2026-11-03;
-    one from before has no index, and no blocks.
+    `dbx.exec` is indexed too, under its datablocks' datalake, since 2026-11-03;
+    one from before has no index, and no datablocks.
     A pipeline's entries are left out: they are its creations, filed in the
-    pipeline journal, and its block directory holds none of them.
+    pipeline journal, and its datablock directory holds none of them.
     """
 
     dbx = _dbx_()
@@ -973,14 +1069,14 @@ def session_blocks(row, n_workers=16):
     # References to entries -- anchor, hash, id -- not their files' paths, but for a session indexed before references
     # were: read_refs reads both, wherever each entry is filed now, a compacted anchor's included.
     df = pd.DataFrame(dbx.BuildJournal.read_refs(refs, storage_options=options, n_workers=n_workers, read_from=here))
-    blocks = {}
+    dblks = {}
     for _, r in df.iterrows():
         if not _is_blank_(r.get("anchorkeypath")) and "/.pipelines/" not in str(r.get("journal_entry_path", "")):
-            event, trees, pipes = blocks.get(str(r["anchorkeypath"]), (None, set(), set()))
+            event, trees, pipes = dblks.get(str(r["anchorkeypath"]), (None, set(), set()))
             trees |= {str(r["tree"])} if not _is_blank_(r.get("tree")) else set()
             pipes |= {str(r["pipeline"])} if not _is_blank_(r.get("pipeline")) else set()
-            blocks[str(r["anchorkeypath"])] = (str(r.get("event", "")), trees, pipes)
-    return [(p, event, trees, pipes) for p, (event, trees, pipes) in blocks.items()]
+            dblks[str(r["anchorkeypath"])] = (str(r.get("event", "")), trees, pipes)
+    return [(p, event, trees, pipes) for p, (event, trees, pipes) in dblks.items()]
 
 
 # An exec window's table, in this order; its other columns follow, then its exception and traceback.
@@ -1010,7 +1106,7 @@ def pipeline_sessions(row, journal, n_workers=16):
 
     Those of its own entries in *journal* -- the pipeline journal, every
     entry -- each a command that created it, and those of every entry of each
-    entry block it was created to, read as `entrypoint_text` reads one: the
+    entry datablock it was created to, read as `entrypoint_text` reads one: the
     commands that built them, and any that read them since.
     """
 
@@ -1024,7 +1120,7 @@ def pipeline_sessions(row, journal, n_workers=16):
         found.append((str(row.get("datetime", "")), str(row["session"])))
     entrypaths = {str(p) for p in (mine["entrypath"] if "entrypath" in mine.columns else []) if not _is_blank_(p)}
 
-    def block_sessions(entrypath):
+    def datablock_sessions(entrypath):
         if not lake or not entrypath.startswith(lake):
             return []
         try:
@@ -1038,7 +1134,7 @@ def pipeline_sessions(row, journal, n_workers=16):
 
     if entrypaths:
         with ThreadPoolExecutor(max_workers=min(8, len(entrypaths))) as ex:
-            for sessions in ex.map(block_sessions, sorted(entrypaths)):
+            for sessions in ex.map(datablock_sessions, sorted(entrypaths)):
                 found += sessions
     newest = {}
     for dt, session in sorted(found, reverse=True):
@@ -1109,7 +1205,7 @@ def diff_frame(journal, hashes, mode):
 
 
 def diff_text(diff, legend, mode):
-    """`diff_frame`'s frame -- a column per hash, `DIFF_HEADERS` then a row per difference -- as text: the hashes, then a block per row.
+    """`diff_frame`'s frame -- a column per hash, `DIFF_HEADERS` then a row per difference -- as text: the hashes, then a datablock per row.
 
     *legend* is `{hash: its label}`. A value is its repr where a string, so
     `'1'` reads apart from `1`, as the diff tells them apart; a hash lacking a
@@ -1151,7 +1247,7 @@ def exec_text(command):
 
 
 def _entry_(row):
-    """*row* -- a block's journal row, as a window keeps one -- as a `BuildJournalEntry` whose filesystem is the datalake's, over ssh if it is remote."""
+    """*row* -- a datablock's journal row, as a window keeps one -- as a `BuildJournalEntry` whose filesystem is the datalake's, over ssh if it is remote."""
 
     dbx = _dbx_()
     lake = rebase(str(row.get("datalake", "")), row.get("journal_entry_path", ""))
@@ -1159,7 +1255,7 @@ def _entry_(row):
 
 
 def topics(row):
-    """The leaf topics *row*'s block recorded, `[(topicpath, stored)]`: *stored* False for a synthetic one, which has no location."""
+    """The leaf topics *row*'s datablock recorded, `[(topicpath, stored)]`: *stored* False for a synthetic one, which has no location."""
     from dbx.datablocks import SYNTHETIC, SYNTOPIC, is_topicmarker
 
     if _is_blank_(row.get("topics") if row else None):
@@ -1181,9 +1277,9 @@ def topics(row):
 
 
 def ls_text(row, topic):
-    """What is at the path *row*'s block recorded for *topic*: one line per entry, its size and its name.
+    """What is at the path *row*'s datablock recorded for *topic*: one line per entry, its size and its name.
 
-    The block's own `ls`, over its recorded paths -- nothing is instantiated.
+    The datablock's own `ls`, over its recorded paths -- nothing is instantiated.
     """
     entry = _entry_(row)
     listing = entry.pretty.ls(*topic, detail=True)
@@ -1198,10 +1294,10 @@ def ls_text(row, topic):
     return "\n".join(head + lines)
 
 
-# The block read_text last instantiated, and what it is of: kept, so that
+# The datablock read_text last instantiated, and what it is of: kept, so that
 # reading it again does not start another worker. One at a time: each
 # trueinst() connects Ray afresh, which the one before does not survive.
-_REMOTE_ = {"key": None, "block": None, "quote": None}
+_REMOTE_ = {"key": None, "datablock": None, "quote": None}
 _REMOTE_LOCK_ = threading.Lock()
 
 
@@ -1212,15 +1308,15 @@ def _where_(row):
 
 
 def remote_python(entry, python=None):
-    """The interpreter to run *entry*'s block in: *python* if given, else the one its build recorded, else FALLBACK_PYTHON."""
+    """The interpreter to run *entry*'s datablock in: *python* if given, else the one its build recorded, else FALLBACK_PYTHON."""
     if python:
         return python
     recorded = _dbx_().BuildJournalEntry.column(entry, "python")
     return FALLBACK_PYTHON if _is_blank_(recorded) else str(recorded)
 
 
-def _remote_block_(row, python):
-    """*row*'s block, by `trueinst()` where its data are: kept for the next call. Called holding `_REMOTE_LOCK_`."""
+def _remote_datablock_(row, python):
+    """*row*'s datablock, by `trueinst()` where its data are: kept for the next call. Called holding `_REMOTE_LOCK_`."""
     dbx = _dbx_()
     url = str(row.get("journal_entry_path", ""))
     key = (url, str(row.get("id")))
@@ -1233,15 +1329,15 @@ def _remote_block_(row, python):
         if host:
             cluster = dbx.SshRay.session(host, python=remote_python(entry, python))
             kwargs = {"address": cluster.address, "gitrepo": dbx.BuildJournalEntry.column(entry, "gitrepo")}
-        _REMOTE_.update(key=None, block=None, quote=None)
-        _REMOTE_["block"] = entry.trueinst(**kwargs)
+        _REMOTE_.update(key=None, dblk=None, quote=None)
+        _REMOTE_["datablock"] = entry.trueinst(**kwargs)
         _REMOTE_["quote"] = entry.read("quote", raw=True)
         _REMOTE_["key"] = key
-    return _REMOTE_["block"]
+    return _REMOTE_["datablock"]
 
 
 def recorded_slices(row):
-    """The slices *row*'s entry records its block can be read by -- its `slices` -- by name; none where it records none."""
+    """The slices *row*'s entry records its datablock can be read by -- its `slices` -- by name; none where it records none."""
 
     text = row.get("slices") if row else None
     if _is_blank_(text):
@@ -1256,7 +1352,7 @@ def recorded_slices(row):
 def declared_columns(row):
     """`{slice: {column: type}}`: the columns *row*'s recorded slices declare -- their `DATASLICE(...)` -- by slice.
 
-    What can be viewed of a block, and how: a slice that declares none -- a
+    What can be viewed of a datablock, and how: a slice that declares none -- a
     bare `DATASLICE` -- says nothing of what its rows hold, and is left out.
     """
 
@@ -1271,7 +1367,7 @@ def declared_columns(row):
 
 
 def column_choices(row):
-    """`[(slice, column, path, type)]`: what can be viewed of *row*'s block, a column or -- a dict column -- each key in it.
+    """`[(slice, column, path, type)]`: what can be viewed of *row*'s datablock, a column or -- a dict column -- each key in it.
 
     A column the journal records by its declared structure, a dict, is
     offered key by key, down to its leaves -- *path* the keys -- and read as
@@ -1305,7 +1401,7 @@ def _remote_fns_():
 
     The worker runs the entry's revision of dbx and the project, and no hyp:
     a function of this module's would be sent by reference, and not found
-    there. Nested, each is pickled whole. Both rebuild the block from its
+    there. Nested, each is pickled whole. Both rebuild the datablock from its
     quote -- the instance trueinst() made, made again where it is -- and send
     back only plain values: a streaming dataset, or anything else bound to
     the process it was made in, cannot travel.
@@ -1421,13 +1517,13 @@ def _remote_fns_():
 
 
 def _quote_and_handle_(row, python):
-    """The quote of *row*'s block and the pinned worker its `trueinst()` runs in. Called holding `_REMOTE_LOCK_`."""
-    block = _remote_block_(row, python)
-    return _REMOTE_["quote"], block._origin
+    """The quote of *row*'s datablock and the pinned worker its `trueinst()` runs in. Called holding `_REMOTE_LOCK_`."""
+    dblk = _remote_datablock_(row, python)
+    return _REMOTE_["quote"], dblk._origin
 
 
 def slice_plan(row, python=REMOTE_PYTHON):
-    """What a sample of *row*'s block is planned by: `{"tablets": n, "rows0": {slice: rows}}`.
+    """What a sample of *row*'s datablock is planned by: `{"tablets": n, "rows0": {slice: rows}}`.
 
     A table's tablets, and the rows of each declared slice in its first --
     a table has about *tablets* times as many. Read in the worker
@@ -1448,7 +1544,7 @@ def slice_sample(row,
                  python=REMOTE_PYTHON,
                  seed=0,
                  per_tablet=None):
-    """A sample of *row*'s block -- *fraction* of the rows of each of *tablets*, or *per_tablet* of them -- as `(X, labels, rows, errors)`.
+    """A sample of *row*'s datablock -- *fraction* of the rows of each of *tablets*, or *per_tablet* of them -- as `(X, labels, rows, errors)`.
 
     *data* and *labels* are `(slice, column, path)` -- *path* the keys of a
     dict column, empty for all of it -- labels None for none. Read
@@ -1489,13 +1585,13 @@ def pick_tablets(n, fraction, seed=0):
 
 
 def read_text(row, topic, python=REMOTE_PYTHON, limit=READ_LIMIT):
-    """`read(*topic)` of *row*'s block, instantiated with `trueinst()` where its data are, as text.
+    """`read(*topic)` of *row*'s datablock, instantiated with `trueinst()` where its data are, as text.
 
     trueinst() pins a Ray worker to the entry's own revision of dbx and of
-    the project, so the block comes back with the hash it was built under,
+    the project, so the datablock comes back with the hash it was built under,
     reading the data that hash names. For a datalake reached over ssh, the
     worker is on its host, in the Ray head `dbx.SshRay` keeps there for the
-    session, run by *python*; the block, a proxy to it here. The block is
+    session, run by *python*; the datablock, a proxy to it here. The datablock is
     kept for the next read of it. What comes back is the value's repr -- taken
     there, when the value stays there behind a proxy -- cut short past *limit*
     (None: never), at a line that says so; or the traceback.
@@ -1505,7 +1601,7 @@ def read_text(row, topic, python=REMOTE_PYTHON, limit=READ_LIMIT):
     head = f"read {'/'.join(topic)} of {row.get('anchorkeypath', '?')}  -- trueinst() on {where}"
     try:
         with _REMOTE_LOCK_:
-            value = _remote_block_(row, python).read(*topic)
+            value = _remote_datablock_(row, python).read(*topic)
             if type(value).__name__ == "Remote":
                 # Left there, behind a proxy: it forwards a dunder only when
                 # asked for by name -- repr() would describe the proxy.
@@ -1525,10 +1621,10 @@ def all_of_it(line):
 
 
 def entrypoint_entries(entrypaths, row, n_workers=16):
-    """The newest entry of each block at *entrypaths*, as an `Entry`, in their order.
+    """The newest entry of each datablock at *entrypaths*, as an `Entry`, in their order.
 
     *row* is a journal row the paths were found through, as for
-    `entrypoint_text`. A block with no entry, or no journal at all, is left
+    `entrypoint_text`. A datablock with no entry, or no journal at all, is left
     out. They are read a few at a time.
     """
 
@@ -1543,7 +1639,7 @@ def entrypoint_entries(entrypaths, row, n_workers=16):
 
 
 def entrypoint_rows(entrypaths, row, n_workers=16):
-    """The newest entry of each block at *entrypaths* -- a pipeline's entry datablocks -- as one frame, newest first (`entrypoint_entries`).
+    """The newest entry of each datablock at *entrypaths* -- a pipeline's entry datablocks -- as one frame, newest first (`entrypoint_entries`).
 
     Its rows as read, with their datetimes and the rest as the journal holds them, for `diff_frame` to read again.
     """
@@ -1552,7 +1648,7 @@ def entrypoint_rows(entrypaths, row, n_workers=16):
 
 
 def entrypoint_text(entrypath, row, n_workers=16):
-    """The journal of the block at *entrypath*: its events, then its newest entry as `entry` shows one.
+    """The journal of the datablock at *entrypath*: its events, then its newest entry as `entry` shows one.
 
     *row* is a pipeline's journal row: its `datalake` and `journal_entry_path` say
     where *entrypath*, recorded as the host wrote it, is read from. Returns
@@ -1570,7 +1666,7 @@ def _entrypoint_(entrypath, row, n_workers=16):
     lake = str(row.get("datalake", ""))
     if not lake or not entrypath.startswith(lake):
         raise ValueError(f"{entrypath} is not under the datalake {lake!r}")
-    # The block's directory as an anchor of its own: its journal, and nothing
+    # The datablock's directory as an anchor of its own: its journal, and nothing
     # else in the anchor, is read -- as PipeJournal reads .pipelines.
     under = entrypath[len(lake) :].strip("/")
     here = rebase(lake, row.get("journal_entry_path", ""))
@@ -1578,7 +1674,7 @@ def _entrypoint_(entrypath, row, n_workers=16):
     if "anchorkeypath" in df.columns:
         df = df[df["anchorkeypath"].astype(str) == entrypath]
     if not len(df):
-        # Compacted: the block's entries are in its anchor's one file now, not under its own directory.
+        # Compacted: the datablock's entries are in its anchor's one file now, not under its own directory.
         df = compacted_entries(entrypath, under.split("/")[0], here)
     if not len(df):
         return f"No journal entries for {entrypath}", None
@@ -1589,10 +1685,10 @@ def _entrypoint_(entrypath, row, n_workers=16):
 
 
 def compacted_entries(entrypath, anchor, lake):
-    """The entries of the block at *entrypath* in *anchor*'s compacted journal on *lake* -- a url readable from here --
+    """The entries of the datablock at *entrypath* in *anchor*'s compacted journal on *lake* -- a url readable from here --
     newest first; none where the anchor was never compacted (`dbx.BuildJournal.UNSAFE_compact`).
 
-    The compacted journal is the anchor's every block's, read whole once per process, as dbx reads it.
+    The compacted journal is the anchor's every datablock's, read whole once per process, as dbx reads it.
     """
     dbx = _dbx_()
     fs, base = fsspec.url_to_fs(f"{lake.rstrip('/')}/{anchor}", **dbx.default_storage_options())
@@ -1610,19 +1706,19 @@ def compacted_entries(entrypath, anchor, lake):
 
 
 class HypDbxJournal(Hyp):
-    """A journal of a dbx datalake on the disk: its pipelines, one point each, or an anchor's blocks.
+    """A journal of a dbx datalake on the disk: its pipelines, one point each, or an anchor's datablocks.
 
     Which, the journal menu in the top bar says -- `--journal [ANCHOR]` at
     the start -- and switches, each journal a corpus of its own. Its
-    pipelines or blocks may be filtered, by the filter field beside it --
+    pipelines or datablocks may be filtered, by the filter field beside it --
     `--filter` at the start: `key=value, ...`, each a regex matched anywhere
     in the journal's column *key*.
 
-    A pipeline opens its window, its entry blocks and session blocks listed;
-    a block opens the window an entry block does; a `dbx.exec` command --
-    `--journal exec` -- opens its record, its session's blocks listed. A
-    right click lists a pipeline's entry blocks, or a block's or a command's
-    session's blocks.
+    A pipeline opens its window, its entry datablocks and session datablocks listed;
+    a datablock opens the window an entry datablock does; a `dbx.exec` command --
+    `--journal exec` -- opens its record, its session's datablocks listed. A
+    right click lists a pipeline's entry datablocks, or a datablock's or a command's
+    session's datablocks.
     """
 
     title = "hyp: dbx pipelines"
@@ -1672,7 +1768,7 @@ class HypDbxJournal(Hyp):
         self.entrypoints = entrypoints_of(args)
         super().__init__(engine, worker, args)
         self.anchors = None  # every anchor of the datalake, for the journal menu; None until read
-        # A block's tag, under its label on a line of its own, and its description below it; a pipeline's VAR.name and
+        # A datablock's tag, under its label on a line of its own, and its description below it; a pipeline's VAR.name and
         # version, before the datetime: listed first.
         self.settings = {"tags": True, "descriptions": True, "names": True, "versions": True, **self.settings}
         # A tag in full, `module.qualname:name`, or as `tail` cuts it, `qualname:name`: the button, and the settings menu.
@@ -1689,12 +1785,13 @@ class HypDbxJournal(Hyp):
         self.controls = [self.journal_menu, self.filter_field, self.entrypoints_menu, self.qualified_button]
         self._titled_()
         self.n_workers = getattr(args, "n_workers", 16)
-        # Events that make an entry block count as constructed, besides dbx's own: --extra-construction-events.
+        # Events that make an entry datablock count as constructed, besides dbx's own: --extra-construction-events.
         self.extra_events = tuple(getattr(args, "extra_construction_events", None) or ())
         self.remote_python = getattr(args, "remote_python", None) or REMOTE_PYTHON
         self.journal = None  # every pipeline journal entry, newest first; None until read
         self.constructed = None  # {anchorkeypath: [entrypath]}; None until read
         self.sessions = {}  # {session: [(anchorkeypath, last event)]}; None while read
+        self.trees = {}  # {tree: [(depth, anchorkeypath)]}, its datablocks laid out by `tree_order`; None while read
         self.execs = {}  # {datalake: {session: [dbx.exec command]}}; None while read
         self.touched = {}  # {pipeline anchorkeypath: [session that touched it]}; None while read
         self.slice_info = {}  # {(journal_entry_path, id): {slice: (rows, {column: kind})}}; None while read
@@ -1703,9 +1800,10 @@ class HypDbxJournal(Hyp):
         self.run_async(lambda: _dbx_().anchors(datalake()), lambda a: setattr(self, "anchors", a))
 
     def __reload__(self):
-        """The journal, the constructed entry blocks, the session indexes and the anchors, read again with the points."""
+        """The journal, the constructed entry datablocks, the session indexes, the trees and the anchors, read again with the points."""
         self.journal = self.constructed = None
         self.sessions = {}
+        self.trees = {}
         self.execs = {}
         self.touched = {}
         self.slice_info = {}
@@ -1772,7 +1870,7 @@ class HypDbxJournal(Hyp):
         self.switch(self.anchor, filters)
 
     def switch(self, anchor, filters=None):
-        """Show another journal -- the pipelines, for *anchor* None, or *anchor*'s blocks with *filters* -- read, embedded and laid out in the background.
+        """Show another journal -- the pipelines, for *anchor* None, or *anchor*'s datablocks with *filters* -- read, embedded and laid out in the background.
 
         The same journal with other filters, or other entrypoints, keeps its corpus open, and what its windows read: the
         corpus holds every point, and a filter only picks those shown. Only the journal is read again, with the filters.
@@ -1808,9 +1906,9 @@ class HypDbxJournal(Hyp):
         self.worker.submit(job)
 
     def _read_journals_(self):
-        """What the windows list besides the points, read in the background: every entry of the pipeline journal, and the entry blocks.
+        """What the windows list besides the points, read in the background: every entry of the pipeline journal, and the entry datablocks.
 
-        An anchor's blocks need neither: they are the points, and a block's window reads its own journal.
+        An anchor's datablocks need neither: they are the points, and a datablock's window reads its own journal.
         """
         if self.anchor is not None:
             self.journal, self.constructed = None, {}
@@ -1839,7 +1937,7 @@ class HypDbxJournal(Hyp):
         return tag if self.settings.get(QUALIFIED) else tail(tag)
 
     def __point_tag__(self, i):
-        """A block's tag, in full, under its cut label; none when the label is the full tag, or of a pipeline, whose label is its tag."""
+        """A datablock's tag, in full, under its cut label; none when the label is the full tag, or of a pipeline, whose label is its tag."""
         if self.anchor is None or self.settings.get(QUALIFIED):
             return None
         return self._point_tag_(i)
@@ -1886,17 +1984,17 @@ class HypDbxJournal(Hyp):
         return when(dt) if dt else None
 
     def __click_point__(self, i, now):
-        """Left click on a pipeline, or a block: its window."""
+        """Left click on a pipeline, or a datablock: its window."""
         self.__open_point__(i)
 
     def __context_point__(self, i, pos):
-        """Right click on a pipeline: its constructed entry blocks, at the mouse; picking one opens its window, over the disk.
+        """Right click on a pipeline: its constructed entry datablocks, at the mouse; picking one opens its window, over the disk.
 
-        On a block: the blocks of its session, likewise.
+        On a datablock: the datablocks of its session, likewise.
         """
         row = self.snap.points[i].get("row", {})
-        if self.anchor is not None:  # a block, or a dbx.exec command: its session's blocks
-            return self._block_context_(i, row, pos)
+        if self.anchor is not None:  # a datablock, or a dbx.exec command: its session's datablocks
+            return self._datablock_context_(i, row, pos)
         self.open_popup(lambda: self._entrypoints_(row), lambda p: self._open_entrypoint_(row, p, self.title_color(i)), pos,
                         empty="none constructed", **self._copies_anchorkey_(row))
 
@@ -1905,7 +2003,7 @@ class HypDbxJournal(Hyp):
         if self.anchor == EXEC:
             return self._open_exec_point_(i, row)
         if self.anchor is not None:
-            # A block: the window an entry block opens in, its title a menu of the anchor's blocks.
+            # A datablock: the window an entry datablock opens in, its title a menu of the anchor's datablocks.
             self.viewers = []
             return self._open_entrypoint_(row, str(row.get("anchorkeypath", "")), self.title_color(i))
         viewer = TextViewer(self.snap.summaries[i], self.snap.texts[i])
@@ -1920,7 +2018,7 @@ class HypDbxJournal(Hyp):
         )
         roots = Dropdown("constructed entry datablocks", lambda: self._entrypoints_(viewer.row), lambda p: self._open_entrypoint_(viewer.row, p, viewer.title_color),
                          empty="none constructed", **self._copies_anchorkey_(viewer.row))
-        # The blocks journaled under the pipeline's session -- as an entry block's window lists them -- each opened as one.
+        # The datablocks journaled under the pipeline's session -- as an entry datablock's window lists them -- each opened as one.
         session = Dropdown(
             "session datablocks",
             lambda: self._session_items_(viewer, viewer.row),
@@ -1935,7 +2033,7 @@ class HypDbxJournal(Hyp):
         self.viewers = [viewer]
 
     def _open_exec_point_(self, i, row):
-        """A `dbx.exec` command's window: its record, the blocks journaled under its session, and its captured output."""
+        """A `dbx.exec` command's window: its record, the datablocks journaled under its session, and its captured output."""
         viewer = TextViewer(self.snap.summaries[i], self.snap.texts[i])
         viewer.row = row
         viewer.title_color = self.title_color(i)
@@ -1995,12 +2093,12 @@ class HypDbxJournal(Hyp):
         self.run_async(lambda: entry(row), shown)
 
     def _entrypoints_(self, row):
-        """The title menu of an entry block's window: its pipeline's constructed entry blocks -- or, of an anchor's block, the anchor's
-        blocks; of a block a `dbx.exec` command's session journaled, that session's blocks."""
+        """The title menu of an entry datablock's window: its pipeline's constructed entry datablocks -- or, of an anchor's datablock, the anchor's
+        datablocks; of a datablock a `dbx.exec` command's session journaled, that session's datablocks."""
         if self.anchor == EXEC:
-            return self._session_blocks_(SimpleNamespace(row=row), row)
+            return self._session_datablocks_(SimpleNamespace(row=row), row)
         if self.anchor is not None:
-            return self._anchor_blocks_(row)
+            return self._anchor_datablocks_(row)
         if self.constructed is None:
             return None
         lake = str(row.get("datalake", ""))
@@ -2008,11 +2106,11 @@ class HypDbxJournal(Hyp):
         return [(p[len(lake) :].lstrip("/") if lake and p.startswith(lake) else p, p) for p in paths]
 
     def _open_entrypoint_(self, row, entrypath, title_color=None):
-        """Open a window over the pipeline's, its title a menu of the pipeline's constructed blocks -- in *title_color*, the pipeline's."""
+        """Open a window over the pipeline's, its title a menu of the pipeline's constructed datablocks -- in *title_color*, the pipeline's."""
         window = TextViewer(None, "")
         if title_color is not None:
             window.title_color = title_color
-        window.row = None  # the newest entry of the block shown, once read
+        window.row = None  # the newest entry of the datablock shown, once read
         window.menus = [
             Dropdown(
                 self._relative_(row, entrypath),
@@ -2025,7 +2123,7 @@ class HypDbxJournal(Hyp):
             Dropdown(
                 "session datablocks",
                 lambda: self._session_items_(window, row),
-                self._session_pick_(window, lambda: row, lambda p: self._show_session_block_(window, row, p)),
+                self._session_pick_(window, lambda: row, lambda p: self._show_session_datablock_(window, row, p)),
                 empty="none indexed: built outside dbx.exec, before such sessions were",
                 visible=lambda: bool(window.row) and not _is_blank_(window.row.get("session")),
                 **self._copies_anchorkey_(row),
@@ -2033,7 +2131,7 @@ class HypDbxJournal(Hyp):
             Dropdown(
                 "tree datablocks",
                 lambda: self._tree_items_(window, row),
-                self._session_pick_(window, lambda: row, lambda p: self._show_session_block_(window, row, p)),
+                self._session_pick_(window, lambda: row, lambda p: self._show_session_datablock_(window, row, p)),
                 empty="none indexed but this one: the tree's datablocks are found through its session's index",
                 visible=lambda: bool(window.row) and not _is_blank_(window.row.get("session")) and not _is_blank_(window.row.get("tree")),
                 **self._copies_anchorkey_(row),
@@ -2063,7 +2161,7 @@ class HypDbxJournal(Hyp):
         self._show_entrypoint_(window, row, entrypath)
 
     def _show_entrypoint_(self, window, row, entrypath):
-        """Show the journal of the block at *entrypath* in *window*, read off the UI thread."""
+        """Show the journal of the datablock at *entrypath* in *window*, read off the UI thread."""
         menu = window.menus[0]
         menu.label = self._relative_(row, entrypath)
         window.row = None
@@ -2079,8 +2177,8 @@ class HypDbxJournal(Hyp):
 
         self.run_async(lambda: entrypoint_text(entrypath, row, self.n_workers), shown)
 
-    def _session_blocks_(self, window, row):
-        """The blocks of the session of the entry *window* shows, as dropdown items; None while read, the first time asked."""
+    def _session_datablocks_(self, window, row):
+        """The datablocks of the session of the entry *window* shows, as dropdown items; None while read, the first time asked."""
         shown = window.row
         session = str(shown.get("session"))
         if session not in self.sessions:
@@ -2088,40 +2186,40 @@ class HypDbxJournal(Hyp):
 
             def read():
                 try:
-                    return session_blocks(shown, self.n_workers)
+                    return session_datablocks(shown, self.n_workers)
                 except Exception:
                     self.sessions[session] = []  # not read: shown as none, the error in the status line
                     raise
 
-            def then(blocks):
-                self.sessions[session] = blocks
-                self.status = f"session {session[:8]}: {len(blocks)} datablocks"
+            def then(dblks):
+                self.sessions[session] = dblks
+                self.status = f"session {session[:8]}: {len(dblks)} datablocks"
 
             self.status = f"reading the datablocks of session {session[:8]} -- its index, then their entries …"
             self.run_async(read, then)
-        blocks = self.sessions[session]
-        return None if blocks is None else [(f"{self._relative_(row, p)}   {event}", p) for p, event, *_ in blocks]
+        dblks = self.sessions[session]
+        return None if dblks is None else [(f"{self._relative_(row, p)}   {event}", p) for p, event, *_ in dblks]
 
     def _session_group_(self, window, group):
         """The session datablocks of *group* -- `session`, `pipeline` or `tree` -- of the entry *window* shows, as
         `(paths, id)`: all of the session's; those of its pipeline (a pipeline's `create` entry: the pipeline it is);
         those of its build tree. No paths where the entry has no such id."""
         shown = window.row or {}
-        blocks = self.sessions.get(str(shown.get("session"))) or []
+        dblks = self.sessions.get(str(shown.get("session"))) or []
         if group == "session":
-            return [b[0] for b in blocks], str(shown.get("session"))
+            return [b[0] for b in dblks], str(shown.get("session"))
         own = shown.get(group)
         if group == "pipeline" and _is_blank_(own) and shown.get("event") == "create":
             own = shown.get("id")
         if _is_blank_(own):
             return [], None
         at = 2 if group == "tree" else 3
-        return [b[0] for b in blocks if len(b) > at and str(own) in b[at]], str(own)
+        return [b[0] for b in dblks if len(b) > at and str(own) in b[at]], str(own)
 
     def _session_items_(self, window, row):
-        """`_session_blocks_`, then for each group of two or more -- the session's, the entry's pipeline's, its tree's -- an item
+        """`_session_datablocks_`, then for each group of two or more -- the session's, the entry's pipeline's, its tree's -- an item
         opening them on a disk of their own (`_open_session_disk_`)."""
-        items = self._session_blocks_(window, row)
+        items = self._session_datablocks_(window, row)
         if not items:
             return items
         disks = []
@@ -2136,12 +2234,38 @@ class HypDbxJournal(Hyp):
         """The datablocks of the build tree of the entry *window* shows -- those of its session's whose entries there
         record its `tree` -- as dropdown items, then, for two or more, an item opening them on a disk of their own;
         None while the session is read."""
-        if self._session_blocks_(window, row) is None:
+        if self._session_datablocks_(window, row) is None:
             return None
-        paths, _ = self._session_group_(window, "tree")
+        paths, tree = self._session_group_(window, "tree")
         events = {p: event for p, event, *_ in self.sessions.get(str(window.row.get("session"))) or []}
-        items = [(f"{self._relative_(row, p)}   {events.get(p, '')}", p) for p in paths]
+        order = self._tree_order_(window, row, paths, tree) if len(paths) > 1 else [(0, p) for p in paths]
+        if order is None:
+            return None
+        items = [(f"{'    ' * (depth - 1)}{'└─ ' if depth else ''}{self._relative_(row, p)}   {events.get(p, '')}", p)
+                 for depth, p in order]
         return items + ([(f"── on a disk: this tree's {len(paths)} …", SESSION_DISKS["tree"])] if len(paths) > 1 else [])
+
+    def _tree_order_(self, window, row, paths, tree):
+        """The datablocks *paths* of the build tree *tree* as `tree_order` lays them out -- each under the one nesting
+        it -- from their newest entries, read the first time asked; None while they are read."""
+        if tree not in self.trees:
+            self.trees[tree] = None
+
+            def read():
+                try:
+                    reads = [e.extra["read"] for e in entrypoint_entries(paths, row, self.n_workers)]
+                    return tree_order(paths, tree_children(reads))
+                except Exception:
+                    self.trees[tree] = [(0, p) for p in paths]  # not read: listed flat, the error in the status line
+                    raise
+
+            def then(order):
+                self.trees[tree] = order
+                self.status = f"tree {tree[:8]}: {len(paths)} datablocks"
+
+            self.status = f"reading the newest entries of tree {tree[:8]}'s {len(paths)} datablocks, to lay them out …"
+            self.run_async(read, then)
+        return self.trees[tree]
 
     def _session_pick_(self, window, row, open_one):
         """What picking from `_session_items_` does: *open_one* a datablock's path, or a disk of a group. *row* is a callable."""
@@ -2192,7 +2316,7 @@ class HypDbxJournal(Hyp):
         )
 
     def _pipeline_exec_menu_(self, viewer):
-        """A pipeline window's `exec` menu: every `dbx.exec` command that touched the pipeline -- created it, or built or read its entry blocks -- newest first."""
+        """A pipeline window's `exec` menu: every `dbx.exec` command that touched the pipeline -- created it, or built or read its entry datablocks -- newest first."""
         return Dropdown(
             "exec",
             lambda: self._pipeline_execs_(viewer),
@@ -2257,18 +2381,18 @@ class HypDbxJournal(Hyp):
         command = self.execs[lake][session][i]
         self.push_viewer(TextViewer(f"exec · {when(command.get('datetime', ''), seconds=True)}", exec_text(command)))
 
-    def _show_session_block_(self, window, row, path):
-        """Show the journal of the session's block at *path* in *window*, as picking a constructed entrypoint does."""
+    def _show_session_datablock_(self, window, row, path):
+        """Show the journal of the session's datablock at *path* in *window*, as picking a constructed entrypoint does."""
         window.menus[0].value = path
         self._show_entrypoint_(window, row, path)
 
     @staticmethod
     def _topic_items_(window, stored_only):
-        """The topics of the block *window* shows, as dropdown items: only those with a location, for ls."""
+        """The topics of the datablock *window* shows, as dropdown items: only those with a location, for ls."""
         return [("/".join(t), t) for t, stored in topics(window.row) if stored or not stored_only]
 
     def _datadict_items_(self, window):
-        """The DATADICTs of the block *window* shows, as dropdown items -- each alone, then all of them -- for `view`."""
+        """The DATADICTs of the datablock *window* shows, as dropdown items -- each alone, then all of them -- for `view`."""
         try:
             names = [name for name, _, _ in topicview.datadicts(_entry_(window.row))]
         except Exception:
@@ -2276,7 +2400,7 @@ class HypDbxJournal(Hyp):
         return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
 
     def _open_datadicts_(self, row, names):
-        """Open the DATADICTs *names* of *row*'s block, laid out -- keys as tables, arrays as plots -- in a window over the one it was asked from."""
+        """Open the DATADICTs *names* of *row*'s datablock, laid out -- keys as tables, arrays as plots -- in a window over the one it was asked from."""
         window = DocViewer(f"view {', '.join(names)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                            "keys as tables; arrays plotted against their <prefix>_step")
         self.push_viewer(window)
@@ -2285,7 +2409,7 @@ class HypDbxJournal(Hyp):
                        failed=lambda line: window.set_doc(Message(line)))
 
     def _read_menu_(self, window):
-        """*window*'s `read` menu: each topic of its block, read through trueinst(), and each text it shows cut short, in full.
+        """*window*'s `read` menu: each topic of its datablock, read through trueinst(), and each text it shows cut short, in full.
 
         The line a text is cut short at is a link to it in full as well.
         """
@@ -2299,7 +2423,7 @@ class HypDbxJournal(Hyp):
         )
 
     def _read_items_(self, window):
-        """The `read` menu's items: the texts *window* shows cut short, each in full, then its block's topics."""
+        """The `read` menu's items: the texts *window* shows cut short, each in full, then its datablock's topics."""
         cut = [(f"{c}: in full -- cut short here", (CUT, c)) for c in self._cut_(window)]
         topics = self._topic_items_(window, stored_only=False) if not _is_blank_(window.row.get("topics")) else []
         return cut + topics
@@ -2317,7 +2441,7 @@ class HypDbxJournal(Hyp):
         self.run_async(lambda: side_text(row, column) or f"{column}: could not be read", full.set_text)
 
     def _open_topic_(self, row, topic, how, cut=True):
-        """Open `ls` or `read` of *row*'s block's *topic* in a window over the one it was asked from, run off the UI thread.
+        """Open `ls` or `read` of *row*'s datablock's *topic* in a window over the one it was asked from, run off the UI thread.
 
         A read is cut short at READ_LIMIT, at a line that opens it again, all of it -- without *cut*.
         """
@@ -2334,18 +2458,18 @@ class HypDbxJournal(Hyp):
         self.push_viewer(window)
         self.run_async(fn, window.set_text)
 
-    # -- a block's slices, on a disk of their own -------------------------------
+    # -- a datablock's slices, on a disk of their own -------------------------------
 
     MENU_LABELS = {"data": "data", "labels": "labels: none", "rows": "rows: auto", "tablets": "tablets: auto",
                    "workers": f"workers: {DEFAULT_WORKERS}"}
 
     def _slice_menus_(self, window):
-        """A block window's `data`, `labels`, `rows`, `tablets` and `workers` menus, and its `hyp` button: where the block records slices."""
+        """A datablock window's `data`, `labels`, `rows`, `tablets` and `workers` menus, and its `hyp` button: where the datablock records slices."""
         shown = lambda: bool(recorded_slices(window.row))  # noqa: E731
         declared = lambda: bool(declared_columns(window.row))  # noqa: E731
         empty = "no declared columns: its DATASLICEs declare none, so nothing of it can be viewed"
         # Only a plan already read: asking for one here would read it at every
-        # draw of every block with slices. Until it is, they are shown dimmed;
+        # draw of every datablock with slices. Until it is, they are shown dimmed;
         # once it is, only a table of more than one tablet has them.
         tabled = lambda: declared() and (self._known_plan_(window) or {"tablets": 2}).get("tablets", 1) > 1  # noqa: E731
         planned = lambda: self._known_plan_(window) is not None  # noqa: E731
@@ -2367,12 +2491,12 @@ class HypDbxJournal(Hyp):
             m.label = self.MENU_LABELS[name]
 
     def _known_plan_(self, window):
-        """The plan of the block *window* shows, if read -- reading none."""
+        """The plan of the datablock *window* shows, if read -- reading none."""
         row = window.row or {}
         return self.slice_info.get((str(row.get("journal_entry_path")), str(row.get("id"))))
 
     def _slice_info_(self, window):
-        """What a sample of the block *window* shows is planned by -- `slice_plan` -- or None while read, the first time asked."""
+        """What a sample of the datablock *window* shows is planned by -- `slice_plan` -- or None while read, the first time asked."""
         row = window.row
         key = (str(row.get("journal_entry_path")), str(row.get("id")))
         if key not in self.slice_info:
@@ -2389,7 +2513,7 @@ class HypDbxJournal(Hyp):
         return self.slice_info[key]
 
     def _slice_items_(self, window, none=False):
-        """The columns -- and dict columns' keys -- the block *window* shows declares, as dropdown items: from its journal row, at once."""
+        """The columns -- and dict columns' keys -- the datablock *window* shows declares, as dropdown items: from its journal row, at once."""
         items = [(f"{'/'.join((s, c, *path))}   {kind}", (s, c, path)) for s, c, path, kind in column_choices(window.row)]
         if items:
             self._slice_info_(window)  # start planning the sample: the tablets, and their rows
@@ -2664,8 +2788,8 @@ class HypDbxJournal(Hyp):
         self.push_viewer(window)
         show()
 
-    def _anchor_blocks_(self, row):
-        """The anchor's blocks -- the points -- as dropdown items, newest first."""
+    def _anchor_datablocks_(self, row):
+        """The anchor's datablocks -- the points -- as dropdown items, newest first."""
         if self.snap is None:
             return []
         lake = str(row.get("datalake", ""))
@@ -2678,8 +2802,8 @@ class HypDbxJournal(Hyp):
                 out.append((f"{shown}   {when(r.get('datetime', ''), seconds=True)}", path))
         return out
 
-    def _block_context_(self, i, row, pos):
-        """Right click on a block: the blocks journaled under its session, at the mouse; picking one opens its window."""
+    def _datablock_context_(self, i, row, pos):
+        """Right click on a datablock: the datablocks journaled under its session, at the mouse; picking one opens its window."""
 
         if _is_blank_(row.get("session")):
             # Every entry has recorded its session since then, with dbx.exec or without: the process's own.
@@ -2691,11 +2815,11 @@ class HypDbxJournal(Hyp):
             self.viewers = []
             self._open_entrypoint_(row, path, self.title_color(i))
 
-        self.open_popup(lambda: self._session_blocks_(held, row), opened, pos, empty="none indexed: built outside dbx.exec, before such sessions were",
+        self.open_popup(lambda: self._session_datablocks_(held, row), opened, pos, empty="none indexed: built outside dbx.exec, before such sessions were",
                         **self._copies_anchorkey_(row))
 
     def _copies_anchorkey_(self, row):
-        """A block menu's Dropdown kwargs: right-click copies an item's anchorkey -- its path less *row*'s lake -- for a journal filter."""
+        """A datablock menu's Dropdown kwargs: right-click copies an item's anchorkey -- its path less *row*'s lake -- for a journal filter."""
         return dict(copy=lambda path: self._relative_(row, path), copy_hint="right-click: copy anchorkey")
 
     @staticmethod

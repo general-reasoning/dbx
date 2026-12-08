@@ -2,13 +2,13 @@
 Tests for Datablock.ls(topic).
 
 Verifies:
-1. ls() on a single-topic block lists the containing directory.
-2. ls(topic) on a multi-topic block lists each topic directory.
+1. ls() on a single-topic datablock lists the containing directory.
+2. ls(topic) on a multi-topic datablock lists each topic directory.
 3. ls() returns [] when no path exists (pre-build).
 4. ls(detail=True) returns dicts with 'name', 'size', 'type' keys.
-5. ls() on a TOPICS-only block works with overridden path().
+5. ls() on a TOPICS-only datablock works with overridden path().
 6. ls() on a dir-valued topic (TOPICS[topic]=None) lists dir contents.
-7. ls() on a no-topic block returns [].
+7. ls() on a no-topic datablock returns [].
 """
 import os
 import pytest
@@ -30,7 +30,7 @@ def setup_env(monkeypatch):
 # Sample Datablock subclasses
 # ---------------------------------------------------------------------------
 
-class SingleTopicBlock(Datablock):
+class SingleTopicDatablock(Datablock):
     """Minimal single-topic Datablock."""
     TOPICS = {'output': 'output.txt'}
 
@@ -44,7 +44,7 @@ class SingleTopicBlock(Datablock):
             f.write(f"built:{self.var.label}")
 
 
-class MultiTopicBlock(Datablock):
+class MultiTopicDatablock(Datablock):
     """Multi-topic Datablock."""
     TOPICS = {'alpha': 'alpha.txt', 'beta': 'beta.txt'}
 
@@ -59,7 +59,7 @@ class MultiTopicBlock(Datablock):
                 f.write(f"{topic}:{self.var.n}")
 
 
-class DirTopicBlock(Datablock):
+class DirTopicDatablock(Datablock):
     """TOPICS[topic]=None — artifact is a directory."""
     TOPICS = {'images': None, 'masks': None}
 
@@ -75,8 +75,8 @@ class DirTopicBlock(Datablock):
                     f.write(b'\x00' * 16)
 
 
-class TopicsBlock(Datablock):
-    """TOPICS-only block with custom path()."""
+class TopicsDatablock(Datablock):
+    """TOPICS-only datablock with custom path()."""
     TOPICS = ['frames', 'poses']
 
     @dataclass
@@ -119,23 +119,23 @@ def _make(cls, tmp_path, **kwargs):
 class TestLsSingleTopic:
 
     def test_ls_empty_before_build(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        result = block.ls('output')
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        result = dblk.ls('output')
         assert result == []
 
     def test_ls_after_build(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        block.build()
-        result = block.ls('output')
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.ls('output')
         # path() points to the file; ls() should list its parent dir
         assert len(result) >= 1
         basenames = [os.path.basename(p) for p in result]
         assert 'output.txt' in basenames
 
     def test_ls_returns_full_paths(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        block.build()
-        result = block.ls('output')
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.ls('output')
         for p in result:
             assert os.path.isabs(p)
 
@@ -147,31 +147,31 @@ class TestLsSingleTopic:
 class TestLsMultiTopic:
 
     def test_ls_topic_empty_before_build(self, tmp_path):
-        block = _make(MultiTopicBlock, tmp_path)
-        result = block.ls('alpha')
+        dblk = _make(MultiTopicDatablock, tmp_path)
+        result = dblk.ls('alpha')
         assert result == []
 
     def test_ls_topic_after_build(self, tmp_path):
-        block = _make(MultiTopicBlock, tmp_path)
-        block.build()
-        result = block.ls('alpha')
+        dblk = _make(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.ls('alpha')
         basenames = [os.path.basename(p) for p in result]
         assert 'alpha.txt' in basenames
 
     def test_ls_each_topic(self, tmp_path):
-        block = _make(MultiTopicBlock, tmp_path)
-        block.build()
-        for topic, filename in block.TOPICS.items():
-            result = block.ls(topic)
+        dblk = _make(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        for topic, filename in dblk.TOPICS.items():
+            result = dblk.ls(topic)
             basenames = [os.path.basename(p) for p in result]
             assert filename in basenames
 
     def test_ls_requires_topic(self, tmp_path):
         """ls() without topic raises TypeError (topic is required)."""
-        block = _make(MultiTopicBlock, tmp_path)
-        block.build()
+        dblk = _make(MultiTopicDatablock, tmp_path)
+        dblk.build()
         with pytest.raises(TypeError):
-            block.ls()
+            dblk.ls()
 
 
 # ---------------------------------------------------------------------------
@@ -181,40 +181,40 @@ class TestLsMultiTopic:
 class TestLsDetail:
 
     def test_ls_detail_returns_dicts(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        block.build()
-        result = block.ls('output', detail=True)
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.ls('output', detail=True)
         assert len(result) >= 1
         for entry in result:
             assert isinstance(entry, dict)
             assert 'name' in entry
 
     def test_ls_detail_topic(self, tmp_path):
-        block = _make(MultiTopicBlock, tmp_path)
-        block.build()
-        result = block.ls('alpha', detail=True)
+        dblk = _make(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.ls('alpha', detail=True)
         assert len(result) >= 1
         names = [os.path.basename(e['name']) for e in result]
         assert 'alpha.txt' in names
 
 
 # ---------------------------------------------------------------------------
-# 4. TOPICS-only block
+# 4. TOPICS-only datablock
 # ---------------------------------------------------------------------------
 
 class TestLsTopicsOnly:
 
     def test_ls_topic_after_build(self, tmp_path):
-        block = _make(TopicsBlock, tmp_path)
-        block.build()
-        result = block.ls('frames')
+        dblk = _make(TopicsDatablock, tmp_path)
+        dblk.build()
+        result = dblk.ls('frames')
         basenames = [os.path.basename(p) for p in result]
         assert 'frames.pt' in basenames
 
     def test_ls_topic_poses(self, tmp_path):
-        block = _make(TopicsBlock, tmp_path)
-        block.build()
-        result = block.ls('poses')
+        dblk = _make(TopicsDatablock, tmp_path)
+        dblk.build()
+        result = dblk.ls('poses')
         basenames = [os.path.basename(p) for p in result]
         assert 'poses.json' in basenames
 
@@ -226,23 +226,23 @@ class TestLsTopicsOnly:
 class TestLsDirTopic:
 
     def test_ls_dir_topic_lists_contents(self, tmp_path):
-        block = _make(DirTopicBlock, tmp_path)
-        block.__build__()
-        result = block.ls('images')
+        dblk = _make(DirTopicDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('images')
         assert len(result) == 3
         basenames = sorted(os.path.basename(p) for p in result)
         assert basenames == ['file_0.bin', 'file_1.bin', 'file_2.bin']
 
     def test_ls_dir_topic_masks(self, tmp_path):
-        block = _make(DirTopicBlock, tmp_path)
-        block.__build__()
-        result = block.ls('masks')
+        dblk = _make(DirTopicDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('masks')
         assert len(result) == 3
 
     def test_ls_dir_topic_detail(self, tmp_path):
-        block = _make(DirTopicBlock, tmp_path)
-        block.__build__()
-        result = block.ls('images', detail=True)
+        dblk = _make(DirTopicDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('images', detail=True)
         assert len(result) == 3
         for entry in result:
             assert isinstance(entry, dict)
@@ -250,7 +250,7 @@ class TestLsDirTopic:
 
 
 # ---------------------------------------------------------------------------
-# 6. No-topic block
+# 6. No-topic datablock
 # ---------------------------------------------------------------------------
 
 
@@ -258,10 +258,10 @@ class TestLsDirTopic:
 # 7. List-TOPICS directory mode (no custom path() override)
 # ---------------------------------------------------------------------------
 
-class ListTopicsDirBlock(Datablock):
+class ListTopicsDirDatablock(Datablock):
     """TOPICS as a list — each topic is a directory.
 
-    Unlike TopicsBlock above, this does NOT override path(), so it
+    Unlike TopicsDatablock above, this does NOT override path(), so it
     exercises the default path() → dirpath() flow for list-TOPICS.
     """
     TOPICS = ['gold_table', 'cell_catalog', 'cell_assignments']
@@ -283,9 +283,9 @@ class TestLsListTopicsDir:
 
     def test_ls_topic_lists_only_requested_topic(self, tmp_path):
         """ls('cell_assignments') must NOT return sibling topics."""
-        block = _make(ListTopicsDirBlock, tmp_path)
-        block.__build__()
-        result = block.ls('cell_assignments')
+        dblk = _make(ListTopicsDirDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('cell_assignments')
         basenames = [os.path.basename(p) for p in result]
         # Should contain the files inside cell_assignments, not sibling dirs
         assert 'part_0.parquet' in basenames
@@ -296,10 +296,10 @@ class TestLsListTopicsDir:
 
     def test_ls_each_topic_is_isolated(self, tmp_path):
         """Each topic's ls() should return only its own contents."""
-        block = _make(ListTopicsDirBlock, tmp_path)
-        block.__build__()
-        for topic in block.TOPICS:
-            result = block.ls(topic)
+        dblk = _make(ListTopicsDirDatablock, tmp_path)
+        dblk.__build__()
+        for topic in dblk.TOPICS:
+            result = dblk.ls(topic)
             assert len(result) == 2, f"Expected 2 files in {topic}, got {len(result)}"
             basenames = [os.path.basename(p) for p in result]
             assert 'part_0.parquet' in basenames
@@ -307,16 +307,16 @@ class TestLsListTopicsDir:
 
     def test_ls_no_topic_raises(self, tmp_path):
         """ls() with no topic raises TypeError (topic is required)."""
-        block = _make(ListTopicsDirBlock, tmp_path)
-        block.__build__()
+        dblk = _make(ListTopicsDirDatablock, tmp_path)
+        dblk.__build__()
         with pytest.raises(TypeError):
-            block.ls()
+            dblk.ls()
 
     def test_ls_topic_detail(self, tmp_path):
         """ls(topic, detail=True) should return dicts for topic contents."""
-        block = _make(ListTopicsDirBlock, tmp_path)
-        block.__build__()
-        result = block.ls('gold_table', detail=True)
+        dblk = _make(ListTopicsDirDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('gold_table', detail=True)
         assert len(result) == 2
         for entry in result:
             assert isinstance(entry, dict)
@@ -327,7 +327,7 @@ class TestLsListTopicsDir:
 # 8. Dict-TOPICS with None values (directory topics)
 # ---------------------------------------------------------------------------
 
-class DictTopicsNoneBlock(Datablock):
+class DictTopicsNoneDatablock(Datablock):
     """TOPICS as a dict where all values are None — each topic is a directory."""
     TOPICS = {
         'gold_table': None,
@@ -347,7 +347,7 @@ class DictTopicsNoneBlock(Datablock):
                     f.write(f'{topic}:part_{i}')
 
 
-class DictTopicsMixedNoneBlock(Datablock):
+class DictTopicsMixedNoneDatablock(Datablock):
     """TOPICS as a dict with mixed file and None (directory) values."""
     TOPICS = {
         'summary': 'summary.json',
@@ -375,9 +375,9 @@ class TestLsDictTopicsNone:
 
     def test_ls_topic_lists_only_requested_topic(self, tmp_path):
         """ls('cell_assignments') must NOT return sibling topics."""
-        block = _make(DictTopicsNoneBlock, tmp_path)
-        block.__build__()
-        result = block.ls('cell_assignments')
+        dblk = _make(DictTopicsNoneDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('cell_assignments')
         basenames = [os.path.basename(p) for p in result]
         assert 'part_0.parquet' in basenames
         assert 'part_1.parquet' in basenames
@@ -386,25 +386,25 @@ class TestLsDictTopicsNone:
 
     def test_ls_each_topic_is_isolated(self, tmp_path):
         """Each topic's ls() should return only its own contents."""
-        block = _make(DictTopicsNoneBlock, tmp_path)
-        block.__build__()
-        for topic in block.TOPICS:
-            result = block.ls(topic)
+        dblk = _make(DictTopicsNoneDatablock, tmp_path)
+        dblk.__build__()
+        for topic in dblk.TOPICS:
+            result = dblk.ls(topic)
             assert len(result) == 2, f"Expected 2 files in {topic}, got {len(result)}"
 
     def test_ls_mixed_file_topic(self, tmp_path):
         """ls() on a file-valued topic should list the containing dir."""
-        block = _make(DictTopicsMixedNoneBlock, tmp_path)
-        block.__build__()
-        result = block.ls('summary')
+        dblk = _make(DictTopicsMixedNoneDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('summary')
         basenames = [os.path.basename(p) for p in result]
         assert 'summary.json' in basenames
 
     def test_ls_mixed_dir_topic(self, tmp_path):
         """ls() on a None-valued topic should list the topic dir contents."""
-        block = _make(DictTopicsMixedNoneBlock, tmp_path)
-        block.__build__()
-        result = block.ls('cell_assignments')
+        dblk = _make(DictTopicsMixedNoneDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.ls('cell_assignments')
         basenames = [os.path.basename(p) for p in result]
         assert len(result) == 3
         assert 'shard_0.parquet' in basenames

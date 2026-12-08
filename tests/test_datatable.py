@@ -127,7 +127,7 @@ class TestTopicsFromSlices:
         assert 'numbers' not in LetterTable.TOPICS
 
     def test_table_keeps_its_inherited_topics(self):
-        # Datatable's own is `done` alone: its tablets' validity is its manifest's, not a topic's.
+        # Datatable's own is `done` alone: its tablets' validity is its roll's, not a topic's.
         assert 'tab_paths' not in LetterTable.TOPICS
         assert LetterTable.TOPICS['done'].filename == 'done'
         assert 'tabs' not in LetterTable.TOPICS
@@ -657,7 +657,7 @@ class TestCache:
 
     def test_an_unset_cache_stays_unset_in_the_handle(self, table):
         """cacheroot resolves lazily, so no machine's absolute path is baked
-        into the block's handle or journal."""
+        into the datablock's handle or journal."""
         assert getattr(table, 'cache', None) is None
         assert table.cacheroot not in table.quote()
 
@@ -813,7 +813,7 @@ class TestExtraTopics:
 
 
 # ---------------------------------------------------------------------------
-# Block-shuffled sampling
+# Datablock-shuffled sampling
 # ---------------------------------------------------------------------------
 
 class TestChunkShuffleSampler:
@@ -925,18 +925,34 @@ class TestTableSampler:
 
 class TestValidTabletAndSentinels:
 
-    def test_manifest_written_on_build(self, tmp_path):
+    def test_roll_written_on_build(self, tmp_path):
         tbl = LetterTable(datalake=str(tmp_path / "sentinel_test"), spec=dict(n_tablets_=3))
         for i in range(3):
             assert not tbl.valid_tablet(i)
-        assert tbl._read_blocks_manifest_() is None
+        assert tbl._read_roll_() is None
 
         tbl.build()
 
         again = LetterTable(datalake=str(tmp_path / "sentinel_test"), spec=dict(n_tablets_=3))
-        assert again._read_blocks_manifest_() == [again.tablet(i).anchorkeypath for i in range(3)]
-        assert again._blocks_cross_checked_()
+        assert again._read_roll_() == [again.tablet(i).anchorkeypath for i in range(3)]
+        assert again._datablocks_cross_checked_()
         assert all(again.valid_tablet(i) for i in range(3))
+
+    def test_a_roll_recorded_before_2026_12_08_is_read_and_recorded_again_where_it_is_now(self, tmp_path):
+        tbl = LetterTable(datalake=str(tmp_path), spec=dict(n_tablets_=3))
+        tbl.build()
+        new, old = tbl._roll_path_(), tbl._roll_path_(old=True)
+        assert old.endswith('/.blocks/manifest') and new.endswith('/.datablocks/roll')
+        paths = tbl._read_roll_()
+        os.makedirs(os.path.dirname(old))
+        with open(old, 'w') as f:
+            f.write(f"n_blocks={len(paths)}\n" + "".join(f"{p}\n" for p in paths))
+        os.remove(new)
+        assert tbl._read_roll_() == paths, "as it was recorded until 2026-12-08"
+        tbl._record_roll_(paths)
+        assert os.path.exists(new) and not os.path.exists(old)
+        tbl._forget_roll_()
+        assert tbl._read_roll_() is None
 
     def test_fallback_when_tab_paths_topic_missing(self, tmp_path):
         class NoTabPathsTable(LetterTable):
@@ -958,17 +974,17 @@ class TestValidTabletAndSentinels:
             n_workers=2,
         )
         assert tbl.find_tablets("base=0") == [0]
-        assert tbl.find_blocks("base=3") == [1]
+        assert tbl.find_datablocks("base=3") == [1]
         assert tbl.find_tablets(("LetterTablet", "base=9")) == [3]
         assert tbl.find_tablets(["LetterTablet", "base=9"]) == [0, 1, 2, 3]
 
         # Test overrides
         assert tbl.find_tablets("base=0", parallelization="inline") == [0]
-        assert tbl.find_blocks("base=3", n_workers=1, work_stealing=True) == [1]
+        assert tbl.find_datablocks("base=3", n_workers=1, work_stealing=True) == [1]
 
         # Match multiple
         assert tbl.find_tablets("LetterTablet") == [0, 1, 2, 3]
-        assert tbl.find_blocks("LetterTablet") == [0, 1, 2, 3]
+        assert tbl.find_datablocks("LetterTablet") == [0, 1, 2, 3]
 
         # Test tag matching
         tbl.tablet(1)._tag_ = "sample_tag_1"
@@ -1020,7 +1036,7 @@ class TestValidTabletAndSentinels:
         tbl_explicit = LetterTable(datalake=str(tmp_path / "filter_explicit"), spec=dict(n_tablets_=2), filter_built_tablets=True)
         assert tbl_explicit.filter_built_tablets is True
 
-    def test_valid_tablets_and_valid_blocks(self, tmp_path):
+    def test_valid_tablets_and_valid_datablocks(self, tmp_path):
         tbl = LetterTable(
             datalake=str(tmp_path / "valid_tabs_test"),
             spec=dict(n_tablets_=4),
@@ -1028,9 +1044,9 @@ class TestValidTabletAndSentinels:
             n_workers=2,
         )
         assert isinstance(tbl.valid_tablets(), pd.Series)
-        assert isinstance(tbl.valid_blocks(), pd.Series)
+        assert isinstance(tbl.valid_datablocks(), pd.Series)
         assert tbl.valid_tablets().tolist() == [False, False, False, False]
-        assert tbl.valid_blocks().tolist() == [False, False, False, False]
+        assert tbl.valid_datablocks().tolist() == [False, False, False, False]
 
         # Test parallelization override
         assert tbl.valid_tablets(parallelization="inline").tolist() == [False, False, False, False]
@@ -1040,7 +1056,7 @@ class TestValidTabletAndSentinels:
         tbl.tablet(2).build()
 
         assert tbl.valid_tablets().tolist() == [True, False, True, False]
-        assert tbl.valid_blocks().tolist() == [True, False, True, False]
+        assert tbl.valid_datablocks().tolist() == [True, False, True, False]
         assert tbl.valid_tablets(parallelization="inline").tolist() == [True, False, True, False]
 
         # Test false_only and true_only
@@ -1051,28 +1067,28 @@ class TestValidTabletAndSentinels:
 
         assert tbl.valid_tablet(0) is True
         assert tbl.valid_tablet(1) is False
-        assert tbl.valid_block(0) is True
-        assert tbl.valid_block(1) is False
+        assert tbl.valid_datablock(0) is True
+        assert tbl.valid_datablock(1) is False
 
         tbl.build()
         assert tbl.valid_tablets().tolist() == [True, True, True, True]
-        assert tbl.valid_blocks().tolist() == [True, True, True, True]
+        assert tbl.valid_datablocks().tolist() == [True, True, True, True]
         assert tbl.valid_tablets(false_only=True).empty
         assert tbl.valid_tablets(true_only=True).index.tolist() == [0, 1, 2, 3]
 
-    def test_block_redirections_by_every_name(self, tmp_path):
+    def test_datablock_redirections_by_every_name(self, tmp_path):
         """The stack-wide redirection API, and its tablet names on a table."""
         src_tbl = LetterTable(datalake=str(tmp_path / "rsrc"), spec=dict(n_tablets_=3)).build()
         dst_tbl = LetterTable(datalake=str(tmp_path / "rdst"), spec=dict(n_tablets_=3),
                               parallelization="multithreading", n_workers=2)
         dst_tbl.tablet(1).UNSAFE_redirect(paths=src_tbl.tablet(1).paths(), OVERRIDE=True)
 
-        for series in (dst_tbl.blocks_redirected(), dst_tbl.tablets_redirected(),
-                       dst_tbl.redirected_blocks(), dst_tbl.redirected_tablets()):
+        for series in (dst_tbl.datablocks_redirected(), dst_tbl.tablets_redirected(),
+                       dst_tbl.redirected_datablocks(), dst_tbl.redirected_tablets()):
             assert series.tolist() == [False, True, False]
         assert dst_tbl.tablets_redirected(true_only=True).index.tolist() == [1]
 
-        for got in (dst_tbl.get_block_redirections(), dst_tbl.get_tablet_redirections(),
+        for got in (dst_tbl.get_datablock_redirections(), dst_tbl.get_tablet_redirections(),
                     dst_tbl.get_tablet_redirections(parallelization="inline")):
             assert got.index.tolist() == [0, 1, 2]
             assert got[0] is None and got[2] is None
@@ -1094,8 +1110,8 @@ class TestValidTabletAndSentinels:
         assert reads == []
 
         assert dst_tbl.tablet_redirections.index.tolist() == [0, 1, 2]
-        assert dst_tbl.block_redirections is dst_tbl.block_redirections   # resolved once
-        assert dst_tbl.tablet_redirections is dst_tbl.block_redirections
+        assert dst_tbl.datablock_redirections is dst_tbl.datablock_redirections   # resolved once
+        assert dst_tbl.tablet_redirections is dst_tbl.datablock_redirections
 
     def test_get_redirection_is_the_whole_api(self, tmp_path):
         """No private twin behind it any more; the property goes through it."""
@@ -1103,7 +1119,7 @@ class TestValidTabletAndSentinels:
         assert not hasattr(tbl.tablet(0), '_get_redirection')
         assert tbl.tablet(0).redirection is None and tbl.tablet(0).get_redirection() is None
 
-    def test_redirected_tablets_and_redirected_blocks(self, tmp_path):
+    def test_redirected_tablets_and_redirected_datablocks(self, tmp_path):
         src_tbl = LetterTable(
             datalake=str(tmp_path / "red_src"),
             spec=dict(n_tablets_=3),
@@ -1115,9 +1131,9 @@ class TestValidTabletAndSentinels:
             n_workers=2,
         )
         assert isinstance(dst_tbl.redirected_tablets(), pd.Series)
-        assert isinstance(dst_tbl.redirected_blocks(), pd.Series)
+        assert isinstance(dst_tbl.redirected_datablocks(), pd.Series)
         assert dst_tbl.redirected_tablets().tolist() == [False, False, False]
-        assert dst_tbl.redirected_blocks().tolist() == [False, False, False]
+        assert dst_tbl.redirected_datablocks().tolist() == [False, False, False]
 
         # Test parallelization override
         assert dst_tbl.redirected_tablets(parallelization="inline").tolist() == [False, False, False]
@@ -1128,10 +1144,10 @@ class TestValidTabletAndSentinels:
         assert dst_tbl.tablet(0).redirected() is False
         assert dst_tbl.redirected_tablet(1) is True
         assert dst_tbl.redirected_tablet(0) is False
-        assert dst_tbl.redirected_block(1) is True
-        assert dst_tbl.redirected_block(0) is False
+        assert dst_tbl.redirected_datablock(1) is True
+        assert dst_tbl.redirected_datablock(0) is False
         assert dst_tbl.redirected_tablets().tolist() == [False, True, False]
-        assert dst_tbl.redirected_blocks().tolist() == [False, True, False]
+        assert dst_tbl.redirected_datablocks().tolist() == [False, True, False]
         assert dst_tbl.redirected_tablets(parallelization="inline").tolist() == [False, True, False]
 
         # Test false_only and true_only

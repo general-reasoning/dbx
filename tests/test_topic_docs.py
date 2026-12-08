@@ -34,18 +34,18 @@ from dbx.datablocks import (
 )
 
 
-def _block(topics, **var):
-    """A block class declaring *topics*, its VAR the fields *var* with their defaults."""
+def _datablock(topics, **var):
+    """A datablock class declaring *topics*, its VAR the fields *var* with their defaults."""
     namespace = {'TOPICS': topics, '__module__': __name__}
     fields_ = {name: dataclass_field for name, dataclass_field in var.items()}
     VARCLS = dataclass(type('VAR', (Datablock.VAR,), {'__annotations__': {k: type(v) for k, v in fields_.items()},
                                                     **fields_}))
     namespace['VAR'] = VARCLS
-    return type('Block', (Datablock,), namespace)
+    return type('Datablock', (Datablock,), namespace)
 
 
 def _hash(topics, tmp_path, **var):
-    return _block(topics, **var)(datalake=str(tmp_path)).hash
+    return _datablock(topics, **var)(datalake=str(tmp_path)).hash
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -115,7 +115,7 @@ def test_a_placeholder_is_a_bare_identifier(bad):
 
 
 def test_validity_wants_what_is_named_and_not_what_a_pattern_matches(tmp_path):
-    cls = _block({'t': DATADIR(DATAFILE('index.json'), {'{split}': DATAFILE('{scene}.npz')}, 'meta')})
+    cls = _datablock({'t': DATADIR(DATAFILE('index.json'), {'{split}': DATAFILE('{scene}.npz')}, 'meta')})
     b = cls(datalake=str(tmp_path))
     root = b.path('t', ensure_dirpath=True)
     os.makedirs(os.path.join(root, 'meta'))
@@ -126,9 +126,9 @@ def test_validity_wants_what_is_named_and_not_what_a_pattern_matches(tmp_path):
 
 def test_a_pattern_cannot_be_a_topic():
     with pytest.raises(TypeError, match='a pattern names many files'):
-        _block({'t': DATAFILE('{scene}.npz')})
+        _datablock({'t': DATAFILE('{scene}.npz')})
     with pytest.raises(TypeError, match='a pattern names many files'):
-        _block({'g': {'t': DATAFILE('{scene}.npz')}})
+        _datablock({'g': {'t': DATAFILE('{scene}.npz')}})
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -161,9 +161,9 @@ def test_over_binds_placeholders_under_it_and_nothing_else():
 
 
 def test_a_var_reference_names_a_field_of_the_class():
-    _block({'t': DATADIR(DATAFILE('task{i}.log'), over={'i': VAR.n_shards})}, n_shards=2)
+    _datablock({'t': DATADIR(DATAFILE('task{i}.log'), over={'i': VAR.n_shards})}, n_shards=2)
     with pytest.raises(TypeError, match='names no field'):
-        _block({'t': DATADIR(DATAFILE('task{i}.log'), over={'i': VAR.n_shardz})}, n_shards=2)
+        _datablock({'t': DATADIR(DATAFILE('task{i}.log'), over={'i': VAR.n_shardz})}, n_shards=2)
 
 
 def test_topics_with_over_come_before_class_var():
@@ -225,7 +225,7 @@ def test_the_journal_keeps_the_documentation(tmp_path):
     entry = b.buildjournal(event='build:end', hash=b.hash, iloc=0)
     assert 'doc=' in entry['topics'] and 'VAR.splits' in entry['topics']
     assert entry.pretty.topics(doc=True) == b.pretty.topics(doc=True)
-    with pytest.raises(ValueError, match='live block'):
+    with pytest.raises(ValueError, match='live datablock'):
         entry.pretty.topics(bound=True)
 
 

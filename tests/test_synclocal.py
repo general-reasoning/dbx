@@ -35,7 +35,7 @@ def _clear_memory_fs():
     fs.store.clear()
 
 
-class CkptBlock(Datablock):
+class CkptDatablock(Datablock):
     """Directory topic holding many checkpoint-shaped files."""
     TOPICS = {'ckpts': None}
 
@@ -44,12 +44,12 @@ def step_key(name):
     return int(re.search(r'ckpt_step_(\d+)\.pt', name).group(1))
 
 
-def make_ckpts(block, steps, *, via_fs=False):
-    dirpath = block.dirpath('ckpts', ensure=True)
+def make_ckpts(dblk, steps, *, via_fs=False):
+    dirpath = dblk.dirpath('ckpts', ensure=True)
     for step in steps:
         p = os.path.join(dirpath, f'ckpt_step_{step}.pt')
         if via_fs:
-            with block.fs.open(p, 'w') as f:
+            with dblk.fs.open(p, 'w') as f:
                 f.write(f'ckpt at step {step}')
         else:
             with open(p, 'w') as f:
@@ -63,49 +63,49 @@ def make_ckpts(block, steps, *, via_fs=False):
 class TestSyncLocalLatest:
 
     def test_pulls_highest_key(self, tmp_path):
-        block = CkptBlock(datalake=str(tmp_path / 'store'))
-        make_ckpts(block, [10, 100, 20, 5])
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
+        dblk = CkptDatablock(datalake=str(tmp_path / 'store'))
+        make_ckpts(dblk, [10, 100, 20, 5])
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
         assert result.endswith('ckpt_step_100.pt')
         assert os.path.isfile(result)
 
     def test_falls_back_on_validate_failure(self, tmp_path):
-        block = CkptBlock(datalake=str(tmp_path / 'store'))
-        make_ckpts(block, [10, 100, 20, 5])
+        dblk = CkptDatablock(datalake=str(tmp_path / 'store'))
+        make_ckpts(dblk, [10, 100, 20, 5])
 
         def validate(path):
             return 'step_100' not in path and 'step_20' not in path
 
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True, validate=validate)
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True, validate=validate)
         assert result.endswith('ckpt_step_10.pt')
 
     def test_returns_none_when_all_invalid(self, tmp_path):
-        block = CkptBlock(datalake=str(tmp_path / 'store'))
-        make_ckpts(block, [10, 20])
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True, validate=lambda p: False)
+        dblk = CkptDatablock(datalake=str(tmp_path / 'store'))
+        make_ckpts(dblk, [10, 20])
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True, validate=lambda p: False)
         assert result is None
 
     def test_returns_none_when_no_entries(self, tmp_path):
-        block = CkptBlock(datalake=str(tmp_path / 'store'))
-        block.dirpath('ckpts', ensure=True)
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
+        dblk = CkptDatablock(datalake=str(tmp_path / 'store'))
+        dblk.dirpath('ckpts', ensure=True)
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
         assert result is None
 
     def test_suffix_filters_out_non_matching_entries(self, tmp_path):
-        block = CkptBlock(datalake=str(tmp_path / 'store'))
-        make_ckpts(block, [10, 100])
-        dirpath = block.dirpath('ckpts')
+        dblk = CkptDatablock(datalake=str(tmp_path / 'store'))
+        make_ckpts(dblk, [10, 100])
+        dirpath = dblk.dirpath('ckpts')
         with open(os.path.join(dirpath, 'ckpt_step_999.tmp'), 'w') as f:
             f.write('incomplete')
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
         assert result.endswith('ckpt_step_100.pt')
 
     def test_nonlocal_url_stages_via_dbx_local(self, tmp_path, monkeypatch, mem_url):
         staging = tmp_path / 'staging'
         monkeypatch.setenv('DBX_LOCAL', str(staging))
-        block = CkptBlock(datalake=mem_url)
-        make_ckpts(block, [5, 50], via_fs=True)
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
+        dblk = CkptDatablock(datalake=mem_url)
+        make_ckpts(dblk, [5, 50], via_fs=True)
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
         assert result.startswith(str(staging))
         assert os.path.isfile(result)
         with open(result) as f:
@@ -114,16 +114,16 @@ class TestSyncLocalLatest:
     def test_already_local_entries_are_not_repulled(self, tmp_path, monkeypatch, mem_url):
         staging = tmp_path / 'staging'
         monkeypatch.setenv('DBX_LOCAL', str(staging))
-        block = CkptBlock(datalake=mem_url)
-        make_ckpts(block, [5, 50], via_fs=True)
+        dblk = CkptDatablock(datalake=mem_url)
+        make_ckpts(dblk, [5, 50], via_fs=True)
 
-        block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
+        dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
 
         calls = []
-        original_pull = block.pull
-        monkeypatch.setattr(block, 'pull', lambda *a, **kw: calls.append((a, kw)) or original_pull(*a, **kw))
+        original_pull = dblk.pull
+        monkeypatch.setattr(dblk, 'pull', lambda *a, **kw: calls.append((a, kw)) or original_pull(*a, **kw))
 
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=True)
         assert result.endswith('ckpt_step_50.pt')
         assert calls == []
 
@@ -135,9 +135,9 @@ class TestSyncLocalLatest:
 class TestSyncLocalAll:
 
     def test_pulls_every_matching_entry_sorted(self, tmp_path):
-        block = CkptBlock(datalake=str(tmp_path / 'store'))
-        make_ckpts(block, [10, 100, 20, 5])
-        result = block.synclocal('ckpts', suffix='.pt', key=step_key, latest=False)
+        dblk = CkptDatablock(datalake=str(tmp_path / 'store'))
+        make_ckpts(dblk, [10, 100, 20, 5])
+        result = dblk.synclocal('ckpts', suffix='.pt', key=step_key, latest=False)
         assert [os.path.basename(p) for p in result] == [
             'ckpt_step_5.pt', 'ckpt_step_10.pt', 'ckpt_step_20.pt', 'ckpt_step_100.pt',
         ]
@@ -145,10 +145,10 @@ class TestSyncLocalAll:
             assert os.path.isfile(p)
 
     def test_default_key_is_lexical(self, tmp_path):
-        block = CkptBlock(datalake=str(tmp_path / 'store'))
-        dirpath = block.dirpath('ckpts', ensure=True)
+        dblk = CkptDatablock(datalake=str(tmp_path / 'store'))
+        dirpath = dblk.dirpath('ckpts', ensure=True)
         for name in ('b.txt', 'a.txt', 'c.txt'):
             with open(os.path.join(dirpath, name), 'w') as f:
                 f.write(name)
-        result = block.synclocal('ckpts')
+        result = dblk.synclocal('ckpts')
         assert [os.path.basename(p) for p in result] == ['a.txt', 'b.txt', 'c.txt']

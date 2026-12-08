@@ -105,36 +105,36 @@ class TestFsFullPath:
 class TestPathsOnMemory:
 
     def test_anchorkeypath_has_protocol(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        assert block.anchorkeypath.startswith('memory://')
+        dblk = MemSingleTopic(datalake=mem_url)
+        assert dblk.anchorkeypath.startswith('memory://')
 
     def test_anchorpath_has_protocol(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        assert block.anchorpath().startswith('memory://')
+        dblk = MemSingleTopic(datalake=mem_url)
+        assert dblk.anchorpath().startswith('memory://')
 
     def test_dirpath_has_protocol(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        assert block.dirpath('output').startswith('memory://')
+        dblk = MemSingleTopic(datalake=mem_url)
+        assert dblk.dirpath('output').startswith('memory://')
 
     def test_path_has_protocol(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        assert block.path('output').startswith('memory://')
+        dblk = MemSingleTopic(datalake=mem_url)
+        assert dblk.path('output').startswith('memory://')
 
     def test_multi_topic_dirpath_has_protocol(self, mem_url):
-        block = MemMultiTopic(datalake=mem_url)
-        for topic in block.TOPICS:
-            assert block.dirpath(topic).startswith('memory://')
+        dblk = MemMultiTopic(datalake=mem_url)
+        for topic in dblk.TOPICS:
+            assert dblk.dirpath(topic).startswith('memory://')
 
     def test_multi_topic_path_has_protocol(self, mem_url):
-        block = MemMultiTopic(datalake=mem_url)
-        for topic in block.TOPICS:
-            assert block.path(topic).startswith('memory://')
+        dblk = MemMultiTopic(datalake=mem_url)
+        for topic in dblk.TOPICS:
+            assert dblk.path(topic).startswith('memory://')
 
     def test_local_paths_bare(self, tmp_path):
         """On local fs, paths should remain bare (no file:// prefix)."""
-        block = MemSingleTopic(datalake=str(tmp_path))
-        assert not block.anchorkeypath.startswith('file://')
-        assert not block.path('output').startswith('file://')
+        dblk = MemSingleTopic(datalake=str(tmp_path))
+        assert not dblk.anchorkeypath.startswith('file://')
+        assert not dblk.path('output').startswith('file://')
 
 
 # ---------------------------------------------------------------------------
@@ -144,13 +144,13 @@ class TestPathsOnMemory:
 class TestDbxAnchorHashPathX:
 
     def test_returns_protocol_prefixed_url(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        xpath = block._dbxanchorhashpathx_('journal', 'parquet', ensure_dirpath=False)
+        dblk = MemSingleTopic(datalake=mem_url)
+        xpath = dblk._dbxanchorhashpathx_('journal', 'parquet', ensure_dirpath=False)
         assert xpath.startswith('memory://')
 
     def test_local_returns_bare_path(self, tmp_path):
-        block = MemSingleTopic(datalake=str(tmp_path))
-        xpath = block._dbxanchorhashpathx_('journal', 'parquet', ensure_dirpath=False)
+        dblk = MemSingleTopic(datalake=str(tmp_path))
+        xpath = dblk._dbxanchorhashpathx_('journal', 'parquet', ensure_dirpath=False)
         assert not xpath.startswith('file://')
 
 
@@ -161,46 +161,46 @@ class TestDbxAnchorHashPathX:
 class TestBuildOnMemory:
 
     def test_single_topic_lifecycle(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
+        dblk = MemSingleTopic(datalake=mem_url)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
 
     def test_multi_topic_lifecycle(self, mem_url):
-        block = MemMultiTopic(datalake=mem_url)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
+        dblk = MemMultiTopic(datalake=mem_url)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
 
     def test_built_file_is_readable(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        with block.fs.open(block.path('output'), 'r') as f:
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        with dblk.fs.open(dblk.path('output'), 'r') as f:
             content = f.read()
         assert content == 'hello from memory'
 
     def test_clear_after_build(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        assert block.valid() is True
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert block.valid() is False
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        assert dblk.valid() is True
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert dblk.valid() is False
 
     def test_leave_breadcrumbs_on_memory(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        assert block.valid() is False
-        block.leave_breadcrumbs()
-        assert block.valid() is True
+        dblk = MemSingleTopic(datalake=mem_url)
+        assert dblk.valid() is False
+        dblk.leave_breadcrumbs()
+        assert dblk.valid() is True
 
     def test_dirpath_ensure_on_memory(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        dp = block.dirpath('output', ensure=True)
-        assert block.fs.isdir(dp)
+        dblk = MemSingleTopic(datalake=mem_url)
+        dp = dblk.dirpath('output', ensure=True)
+        assert dblk.fs.isdir(dp)
 
     def test_ls_on_memory(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        files = block.ls('output')
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        files = dblk.ls('output')
         assert len(files) >= 1
 
 
@@ -211,30 +211,30 @@ class TestBuildOnMemory:
 class TestJournalOnMemory:
 
     def test_journal_entry_written_on_build(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        j = block.buildjournal()
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        j = dblk.buildjournal()
         assert isinstance(j, BuildJournalFrame)
         assert len(j) >= 1
 
     def test_journal_entry_has_correct_datalake(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        j = block.buildjournal()
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        j = dblk.buildjournal()
         entry = j.get(0)
         assert entry.pretty.datalake == mem_url
 
     def test_journal_entry_has_correct_hash(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        j = block.buildjournal()
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        j = dblk.buildjournal()
         entry = j.get(0)
-        assert entry.pretty.hash == block.hash
+        assert entry.pretty.hash == dblk.hash
 
     def test_static_journal_on_memory(self, mem_url):
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        j = Datablock.BuildJournal(block.anchor, datalake=mem_url)
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        j = Datablock.BuildJournal(dblk.anchor, datalake=mem_url)
         assert isinstance(j, BuildJournalFrame)
         assert len(j) >= 1
 
@@ -249,20 +249,20 @@ class TestBuildJournalEntryPaths:
         """BuildJournalEntry with 'url' but no 'root' should produce correct paths."""
         data = {
             'url': 'memory://bucket/root',
-            'anchor': 'my.module.MyBlock',
+            'anchor': 'my.module.MyDatablock',
             'hash': 'abc123def456',
             'subhash': 'ab12cd34',
         }
         entry = BuildJournalEntry(pd.Series(data))
         akp = entry.pretty.anchorkeypath
         assert akp.startswith('memory://')
-        assert 'my.module.MyBlock' in akp
+        assert 'my.module.MyDatablock' in akp
         assert 'abc123de' in akp  # hash[:8] (tag_version_shorthash default)
 
     def test_anchorkeypath_from_url_with_hash(self):
         data = {
             'url': 'memory://bucket/root',
-            'anchor': 'my.module.MyBlock',
+            'anchor': 'my.module.MyDatablock',
             'hash': 'abc123def456',
             'subhash': 'ab12cd34',
         }
@@ -275,7 +275,7 @@ class TestBuildJournalEntryPaths:
         """BuildJournalEntry with local url should produce bare paths."""
         data = {
             'url': '/tmp/dbx_test',
-            'anchor': 'my.module.MyBlock',
+            'anchor': 'my.module.MyDatablock',
             'hash': 'abc123def456',
             'subhash': 'ab12cd34',
         }
@@ -305,9 +305,9 @@ class TestBuildJournalEntryPaths:
 
     def test_journal_entry_from_real_build(self, mem_url):
         """BuildJournalEntry produced by a real build has correct anchorkeypath."""
-        block = MemSingleTopic(datalake=mem_url)
-        block.build()
-        j = block.buildjournal()
+        dblk = MemSingleTopic(datalake=mem_url)
+        dblk.build()
+        j = dblk.buildjournal()
         entry = j.get(0)
         # Entry should have url, not root
         assert entry.pretty.datalake == mem_url

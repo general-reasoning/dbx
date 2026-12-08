@@ -37,7 +37,7 @@ def _write_fake_journal_entry(journal_dir: str, hash_val: str = "abc123", event:
         'hash':     hash_val,
         'datetime': now,
         'event':    event,
-        'anchor':   'test.FakeBlock',
+        'anchor':   'test.FakeDatablock',
         'url':      '/tmp/dbx_test',
     }])
     path = os.path.join(jdir, f"{event}.parquet")
@@ -46,7 +46,7 @@ def _write_fake_journal_entry(journal_dir: str, hash_val: str = "abc123", event:
 
 
 # A minimal Datablock subclass to use as the anchor
-class FakeBlock(Datablock):
+class FakeDatablock(Datablock):
     TOPICS = {'fake': 'fake.txt'}
     def __build__(self):
         pass
@@ -65,7 +65,7 @@ class TestJournalMissingDir:
         # Do NOT create the directory
 
         with pytest.raises(FileNotFoundError, match="Journal directory not found"):
-            journal(FakeBlock, datalake=root)
+            journal(FakeDatablock, datalake=root)
 
     def test_error_message_contains_class_name(self, tmp_path, monkeypatch):
         """The FileNotFoundError message should mention the class anchor."""
@@ -73,21 +73,21 @@ class TestJournalMissingDir:
         root = str(tmp_path / "nonexistent_root")
 
         with pytest.raises(FileNotFoundError) as exc_info:
-            journal(FakeBlock, datalake=root)
+            journal(FakeDatablock, datalake=root)
 
-        assert "FakeBlock" in str(exc_info.value)
+        assert "FakeDatablock" in str(exc_info.value)
 
     def test_error_message_contains_path(self, tmp_path, monkeypatch):
         """The FileNotFoundError message should include the resolved path."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path / "nonexistent_root")
-        expected_dir = _journal_dir(root, FakeBlock)
+        expected_dir = _journal_dir(root, FakeDatablock)
 
         with pytest.raises(FileNotFoundError) as exc_info:
-            journal(FakeBlock, datalake=root)
+            journal(FakeDatablock, datalake=root)
 
         # journal() checks the anchor path when the directory is missing
-        anchor = FakeBlock.__module__ + "." + FakeBlock.__name__
+        anchor = FakeDatablock.__module__ + "." + FakeDatablock.__name__
         assert anchor in str(exc_info.value)
 
 
@@ -102,12 +102,12 @@ class TestJournalEmptyDir:
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
         # Create the journal directory with no parquet files
-        journal_dir = _journal_dir(root, FakeBlock)
+        journal_dir = _journal_dir(root, FakeDatablock)
         import fsspec
         fs, jdir = fsspec.url_to_fs(journal_dir)
         fs.makedirs(jdir, exist_ok=True)
 
-        result = journal(FakeBlock, datalake=root)
+        result = journal(FakeDatablock, datalake=root)
         assert isinstance(result, BuildJournalFrame)
 
 
@@ -121,20 +121,20 @@ class TestJournalLocIlocParam:
         """journal(cls, loc=0, datalake=...) should return the 0th BuildJournalEntry."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        journal_dir = _journal_dir(root, FakeBlock)
+        journal_dir = _journal_dir(root, FakeDatablock)
         _write_fake_journal_entry(journal_dir, hash_val="deadbeef", event="build")
 
-        result = journal(FakeBlock, loc=0, datalake=root)
+        result = journal(FakeDatablock, loc=0, datalake=root)
         assert isinstance(result, BuildJournalEntry)
 
     def test_loc_none_returns_journalframe(self, tmp_path, monkeypatch):
         """journal(cls, datalake=...) with no loc/iloc should return the full BuildJournalFrame."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        journal_dir = _journal_dir(root, FakeBlock)
+        journal_dir = _journal_dir(root, FakeDatablock)
         _write_fake_journal_entry(journal_dir, hash_val="cafebabe", event="build")
 
-        result = journal(FakeBlock, datalake=root)
+        result = journal(FakeDatablock, datalake=root)
         assert isinstance(result, BuildJournalFrame)
         assert len(result) == 1
 
@@ -142,20 +142,20 @@ class TestJournalLocIlocParam:
         """The returned BuildJournalEntry should contain the correct hash."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        journal_dir = _journal_dir(root, FakeBlock)
+        journal_dir = _journal_dir(root, FakeDatablock)
         _write_fake_journal_entry(journal_dir, hash_val="myhash42", event="build")
 
-        entry = journal(FakeBlock, loc=0, datalake=root)
+        entry = journal(FakeDatablock, loc=0, datalake=root)
         assert entry.get('hash') == "myhash42"
 
     def test_iloc_returns_journal_entry(self, tmp_path, monkeypatch):
         """journal(cls, iloc=0, datalake=...) should return the 0th BuildJournalEntry via positional index."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        journal_dir = _journal_dir(root, FakeBlock)
+        journal_dir = _journal_dir(root, FakeDatablock)
         _write_fake_journal_entry(journal_dir, hash_val="iloc_hash", event="build")
 
-        result = journal(FakeBlock, iloc=0, datalake=root)
+        result = journal(FakeDatablock, iloc=0, datalake=root)
         assert isinstance(result, BuildJournalEntry)
         assert result.get('hash') == "iloc_hash"
 
@@ -163,11 +163,11 @@ class TestJournalLocIlocParam:
         """Passing both loc and iloc should raise ValueError."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        journal_dir = _journal_dir(root, FakeBlock)
+        journal_dir = _journal_dir(root, FakeDatablock)
         _write_fake_journal_entry(journal_dir, hash_val="both", event="build")
 
         with pytest.raises(ValueError, match="loc.*iloc"):
-            journal(FakeBlock, loc=0, iloc=0, datalake=root)
+            journal(FakeDatablock, loc=0, iloc=0, datalake=root)
 
 
 # ---------------------------------------------------------------------------
@@ -188,11 +188,11 @@ class TestJournalRootPassedCorrectly:
         # TypeError about entry being a string, which is what the old bug caused).
         bad_root = str(tmp_path / "missing")
         with pytest.raises(FileNotFoundError):
-            journal(FakeBlock, datalake=bad_root)
+            journal(FakeDatablock, datalake=bad_root)
 
 
 # A second Datablock subclass for classname-filtering tests
-class OtherBlock(Datablock):
+class OtherDatablock(Datablock):
     TOPICS = {'other': 'other.txt'}
     def __build__(self):
         pass
@@ -230,8 +230,8 @@ class TestJournalFqcnSubdirectories:
         """Journal() returns entries from all fqcn subdirectories under an anchor."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        fake_anchor = FakeBlock.__module__ + "." + FakeBlock.__name__
-        other_anchor = OtherBlock.__module__ + "." + OtherBlock.__name__
+        fake_anchor = FakeDatablock.__module__ + "." + FakeDatablock.__name__
+        other_anchor = OtherDatablock.__module__ + "." + OtherDatablock.__name__
         # Write entries into separate fqcn-qualified journal dirs
         fake_jdir = Datablock._dbxanchorpathx_(root, fake_anchor, 'journal', fqcn=fake_anchor)
         other_jdir = Datablock._dbxanchorpathx_(root, fake_anchor, 'journal', fqcn=other_anchor)
@@ -246,7 +246,7 @@ class TestJournalFqcnSubdirectories:
         """Journal() finds entries when only one fqcn subdirectory exists."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        fake_anchor = FakeBlock.__module__ + "." + FakeBlock.__name__
+        fake_anchor = FakeDatablock.__module__ + "." + FakeDatablock.__name__
         fake_jdir = Datablock._dbxanchorpathx_(root, fake_anchor, 'journal', fqcn=fake_anchor)
         _write_journal_in_hash_dir(fake_jdir, fake_anchor, hash_val="xyz")
 
@@ -258,8 +258,8 @@ class TestJournalFqcnSubdirectories:
 # 6. journal() finds entries regardless of anchor form
 # ---------------------------------------------------------------------------
 
-class BuildableBlock(Datablock):
-    """Block that actually builds a file so a journal entry gets written."""
+class BuildableDatablock(Datablock):
+    """Datablock that actually builds a file so a journal entry gets written."""
     TOPICS = {'output': 'output.txt'}
 
     def __build__(self):
@@ -274,7 +274,7 @@ class TestJournalAnchorForms:
         """journal() finds entries when using the default anchor (fqcn)."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        block = BuildableBlock(datalake=root)
+        block = BuildableDatablock(datalake=root)
         block.build()
         result = block.buildjournal()
         assert isinstance(result, BuildJournalFrame)
@@ -284,7 +284,7 @@ class TestJournalAnchorForms:
         """journal() finds entries when using a custom anchor."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        block = BuildableBlock(datalake=root, anchor='my.custom.anchor')
+        block = BuildableDatablock(datalake=root, anchor='my.custom.anchor')
         block.build()
         result = block.buildjournal()
         assert isinstance(result, BuildJournalFrame)
@@ -294,7 +294,7 @@ class TestJournalAnchorForms:
         """Datablock.BuildJournal(anchor) finds entries for default anchor."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        block = BuildableBlock(datalake=root)
+        block = BuildableDatablock(datalake=root)
         block.build()
         anchor = block.anchor
         result = Datablock.BuildJournal(anchor, datalake=root)
@@ -305,7 +305,7 @@ class TestJournalAnchorForms:
         """Datablock.BuildJournal(anchor) finds entries for custom anchor."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        block = BuildableBlock(datalake=root, anchor='custom.anchor')
+        block = BuildableDatablock(datalake=root, anchor='custom.anchor')
         block.build()
         result = Datablock.BuildJournal('custom.anchor', datalake=root)
         assert isinstance(result, BuildJournalFrame)
@@ -317,7 +317,7 @@ class TestJournalAnchorForms:
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
 
-        class CfgBlock(Datablock):
+        class CfgDatablock(Datablock):
             TOPICS = {'out': 'out.txt'}
             @dataclass
             class VAR(Datablock.VAR):
@@ -327,9 +327,9 @@ class TestJournalAnchorForms:
                 with open(path, 'w') as f:
                     f.write(self.var.label)
 
-        b1 = CfgBlock(datalake=root, spec={'label': 'first'})
+        b1 = CfgDatablock(datalake=root, spec={'label': 'first'})
         b1.build()
-        b2 = CfgBlock(datalake=root, spec={'label': 'second'})
+        b2 = CfgDatablock(datalake=root, spec={'label': 'second'})
         b2.build()
         # Both share the same anchor, journal should find both
         result = b1.buildjournal()
@@ -346,7 +346,7 @@ class TestJournalBuildDatetimes:
         """The build:end journal entry should have both start and end datetimes set."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        block = BuildableBlock(datalake=root)
+        block = BuildableDatablock(datalake=root)
         block.build()
         j = block.buildjournal(event='build:end')
         assert len(j) == 1
@@ -360,7 +360,7 @@ class TestJournalBuildDatetimes:
         root = str(tmp_path)
         captured = {}
 
-        class InstrumentedBlock(Datablock):
+        class InstrumentedDatablock(Datablock):
             TOPICS = {'output': 'output.txt'}
             def __pre_build__(self, *args, **kwargs):
                 # Capture the state right when __pre_build__ runs
@@ -372,7 +372,7 @@ class TestJournalBuildDatetimes:
                 with open(path, 'w') as f:
                     f.write('test')
 
-        block = InstrumentedBlock(datalake=root)
+        block = InstrumentedDatablock(datalake=root)
         block.build()
         # At pre_build time, _build_start_dt had not yet been set (set inside super().__pre_build__)
         # and _build_end_dt was definitely None
@@ -386,14 +386,14 @@ class TestJournalBuildDatetimes:
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
 
-        class SlowBlock(Datablock):
+        class SlowDatablock(Datablock):
             TOPICS = {'output': 'output.txt'}
             def __build__(self):
                 path = self.path('output', ensure_dirpath=True)
                 with open(path, 'w') as f:
                     f.write('slow')
 
-        block = SlowBlock(datalake=root)
+        block = SlowDatablock(datalake=root)
         block.build()
         j = block.buildjournal(event='build:end')
         entry = j.iloc[0]
@@ -402,22 +402,22 @@ class TestJournalBuildDatetimes:
         assert start <= end, f"start {start} should be <= end {end}"
 
     def test_skipped_build_datetimes_are_none(self, tmp_path, monkeypatch):
-        """When a build is skipped (already valid), the block attrs stay None."""
+        """When a build is skipped (already valid), the datablock attrs stay None."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        block = BuildableBlock(datalake=root)
+        block = BuildableDatablock(datalake=root)
         block.build()  # first build
         # Create a fresh instance pointing to the same data
-        block2 = BuildableBlock(datalake=root)
-        block2.build()  # should skip — already valid
-        assert block2._build_start_dt is None, "start should be None when build skipped"
-        assert block2._build_end_dt is None, "end should be None when build skipped"
+        datablock2 = BuildableDatablock(datalake=root)
+        datablock2.build()  # should skip — already valid
+        assert datablock2._build_start_dt is None, "start should be None when build skipped"
+        assert datablock2._build_end_dt is None, "end should be None when build skipped"
 
     def test_backward_compat_build_datetime(self, tmp_path, monkeypatch):
         """Old journal entries with 'build_datetime' should be renamed to 'build:end:datetime'."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        fake_anchor = FakeBlock.__module__ + "." + FakeBlock.__name__
+        fake_anchor = FakeDatablock.__module__ + "." + FakeDatablock.__name__
         fake_jdir = Datablock._dbxanchorpathx_(root, fake_anchor, 'journal', fqcn=fake_anchor)
         # Write a legacy-style entry with 'build_datetime' column
         hash_dir = os.path.join(fake_jdir, "legacy_hash")
@@ -448,7 +448,7 @@ class TestJournalBuildDatetimes:
         root = str(tmp_path)
 
         # 1. Create a Datablock and write a new journal entry
-        b = BuildableBlock(datalake=root)
+        b = BuildableDatablock(datalake=root)
         entry_code = b.write_journal_entry(event='colocated_test')
 
         # Verify entry file lives under b.anchorkeypath/.journal/...
@@ -484,7 +484,7 @@ class TestDatablockJournalArgThreading:
         """Datablock.buildjournal() threads n_workers to the BuildJournal that reads it."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        b = BuildableBlock(datalake=root)
+        b = BuildableDatablock(datalake=root)
         b.build()
 
         # Capture calls to BuildJournal.read
@@ -508,10 +508,10 @@ class TestDatablockJournalArgThreading:
         root1 = str(tmp_path / "root1")
         root2 = str(tmp_path / "root2")
 
-        b1 = BuildableBlock(datalake=root1)
+        b1 = BuildableDatablock(datalake=root1)
         b1.build()
 
-        b2 = BuildableBlock(datalake=root2)
+        b2 = BuildableDatablock(datalake=root2)
         b2.build()
 
         # Reading root2 from b1 by explicitly passing url
@@ -523,7 +523,7 @@ class TestDatablockJournalArgThreading:
         """Datablock.buildjournal() and Datablock.BuildJournal() preserve passed logger."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        b = BuildableBlock(datalake=root)
+        b = BuildableDatablock(datalake=root)
         b.build()
 
         class MockLogger:
@@ -547,7 +547,7 @@ class TestDatablockJournalArgThreading:
         """loc, iloc, index, and filter_kwargs are properly threaded with n_workers."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        b = BuildableBlock(datalake=root)
+        b = BuildableDatablock(datalake=root)
         b.build()
 
         # loc
@@ -567,10 +567,10 @@ class TestDatablockJournalArgThreading:
         """Top-level journal() threads n_workers and log to Datablock.BuildJournal."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path)
-        b = BuildableBlock(datalake=root)
+        b = BuildableDatablock(datalake=root)
         b.build()
 
-        j_class = journal(BuildableBlock, datalake=root, n_workers=4)
+        j_class = journal(BuildableDatablock, datalake=root, n_workers=4)
         assert isinstance(j_class, BuildJournalFrame)
         assert len(j_class) >= 1
 
@@ -578,13 +578,13 @@ class TestDatablockJournalArgThreading:
         assert isinstance(j_inst, BuildJournalFrame)
         assert len(j_inst) >= 1
 
-    def test_journal_entry_block(self, tmp_path, monkeypatch):
+    def test_journal_entry_datablock(self, tmp_path, monkeypatch):
         """entry.pretty is a Datablock-SHAPED view of the recorded row."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        b = BuildableBlock(datalake=str(tmp_path))
+        b = BuildableDatablock(datalake=str(tmp_path))
         b.build()
 
-        assert not hasattr(b, 'block')          # a live block is not a view
+        assert not hasattr(b, 'datablock')          # a live datablock is not a view
         assert not hasattr(b, 'bid')            # Bid is gone
 
         entry = b.buildjournal(iloc=0)
@@ -613,20 +613,20 @@ class TestDatablockJournalArgThreading:
         assert block.topics(short=True) == ['output']      # parsed, Datablock-shaped
 
         assert isinstance(block.to_dict(), dict)
-        assert 'signature' in block.fields() and 'type' in block.fields()
+        assert 'signature' in block.fields() and 'manifest' in block.fields()
         assert 'subhash' not in block.fields() and 'subsignature' not in block.fields()
 
-    def test_block_refuses_to_re_render(self, tmp_path, monkeypatch):
+    def test_datablock_refuses_to_re_render(self, tmp_path, monkeypatch):
         """The row holds one rendering; legacy* choose how one is produced."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        b = BuildableBlock(datalake=str(tmp_path))
+        b = BuildableDatablock(datalake=str(tmp_path))
         b.build()
         block = b.buildjournal(iloc=0).pretty
         for kw in ({'legacy': True}, {'legacy_typing': True}, {'legacy_signature': True}):
             with pytest.raises(TypeError, match='already rendered'):
                 block.signaturestr(**kw)
 
-    def test_block_carries_no_storage_or_build_api(self, tmp_path, monkeypatch):
+    def test_datablock_carries_no_storage_or_build_api(self, tmp_path, monkeypatch):
         """It mimics what the ROW determines -- not the entry, not a build.
 
         `read` is the sharp one: Datablock.read reads a TOPIC and
@@ -634,7 +634,7 @@ class TestDatablockJournalArgThreading:
         mean two things.
         """
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        b = BuildableBlock(datalake=str(tmp_path))
+        b = BuildableDatablock(datalake=str(tmp_path))
         b.build()
         block = b.buildjournal(iloc=0).pretty
         # `read` is the sharp one and stays off Pretty; build/valid are the
@@ -659,7 +659,7 @@ class TestDatablockJournalArgThreading:
 
         # The Datablock-shaped members moved to Pretty; the entry keeps only
         # what manipulates the entry, plus `.pretty` itself.
-        assert 'pretty' in members and 'block' not in members
+        assert 'pretty' in members and 'datablock' not in members
         for name in ('anchor', 'hash', 'paths', 'topics', 'signature', 'type', 'ls'):
             assert name not in members, f"{name!r} belongs on Pretty now"
 
@@ -669,10 +669,10 @@ class TestDatablockJournalArgThreading:
 # ---------------------------------------------------------------------------
 
 def _unbuilt_without_git(tmp_path, monkeypatch):
-    """A block whose journal entry will record no revision and no gitrepo."""
+    """A datablock whose journal entry will record no revision and no gitrepo."""
     monkeypatch.setattr(databits, 'DBX_GIT_REPO', None)
     monkeypatch.setattr(databits, 'DBX_USE_WORK_REPO', None)
-    return BuildableBlock(datalake=str(tmp_path))
+    return BuildableDatablock(datalake=str(tmp_path))
 
 
 @pytest.mark.pinned
@@ -726,11 +726,11 @@ class TestANullColumnReadsAsNone:
 # ---------------------------------------------------------------------------
 
 def test_an_entry_records_the_interpreter_and_host_its_build_ran_in(tmp_path):
-    """What trueinst() needs to run the block again where it was built -- the code is pinned by revision, the env is not."""
+    """What trueinst() needs to run the datablock again where it was built -- the code is pinned by revision, the env is not."""
     import socket
     import sys
 
-    block = BuildableBlock(datalake=str(tmp_path))
+    block = BuildableDatablock(datalake=str(tmp_path))
     block.build()
     entry = block.buildjournal(iloc=0)
     assert BuildJournalEntry.column(entry, 'python') == sys.executable

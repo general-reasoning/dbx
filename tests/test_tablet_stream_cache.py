@@ -38,7 +38,7 @@ class Tablet(Datatablet):
     @dataclass
     class VAR(Datatablet.VAR):
         n: int = 2
-        index: int = 0     # its place in its table: two tablets alike in all else are two blocks
+        index: int = 0     # its place in its table: two tablets alike in all else are two datablocks
 
     def __build__(self):
         with self.slice_writers({'numbers': {'idx': 'int'}}) as writers:

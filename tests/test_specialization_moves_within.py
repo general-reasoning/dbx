@@ -1,4 +1,4 @@
-"""A key renamed where it is -- within a field's dict, or a nested block's -- is a dotted move to a dotted name.
+"""A key renamed where it is -- within a field's dict, or a nested datablock's -- is a dotted move to a dotted name.
 
 `redirect_vars={'collator.columns.stratifyby': 'collator.columns.groupby'}`
 renders the current entry back under the name it had, in the same place.
@@ -50,7 +50,7 @@ def test_keys_that_swap_names_within_a_dict_field(tmp_path):
     assert new.specialization_hashes() == [old.hash]
 
 
-def test_keys_that_swap_names_within_a_nested_blocks_dict(tmp_path):
+def test_keys_that_swap_names_within_a_nested_datablocks_dict(tmp_path):
     def holding(columns):
         return dict(collator=Datacollator(spec=dict(columns=columns)))
     old = WithCollator(datalake=str(tmp_path), anchor=ANCHOR,
@@ -67,14 +67,14 @@ def test_keys_that_swap_names_within_a_nested_blocks_dict(tmp_path):
 
 def test_a_dotted_name_with_no_dict_to_go_in_raises(tmp_path):
     sp = Datablock.Specialization(spec={}, topics=SAME, redirect_vars={'columns.a': 'nowhere.a'})
-    block = WithColumns(datalake=str(tmp_path), anchor=ANCHOR, spec={'columns': {'a': 1}}, SPECIALIZATIONS=[sp])
+    dblk = WithColumns(datalake=str(tmp_path), anchor=ANCHOR, spec={'columns': {'a': 1}}, SPECIALIZATIONS=[sp])
     with pytest.raises(KeyError, match="nowhere.a"):
-        block.specialization_hashes()
+        dblk.specialization_hashes()
 
 
 def test_a_field_holding_nothing_renames_nothing(tmp_path):
     """A partition with no collator renders as it is under a specialization renaming its collator's keys."""
     sp = Datablock.Specialization(spec={}, topics=SAME,
                                   redirect_vars={f'collator.columns.{k}': f'collator.columns.{v}' for k, v in SWAP.items()})
-    block = WithCollator(datalake=str(tmp_path), anchor=ANCHOR, spec={'collator': None}, SPECIALIZATIONS=[sp])
-    assert block.specialization_hashes() == [block.hash]
+    dblk = WithCollator(datalake=str(tmp_path), anchor=ANCHOR, spec={'collator': None}, SPECIALIZATIONS=[sp])
+    assert dblk.specialization_hashes() == [dblk.hash]

@@ -30,7 +30,7 @@ trains, its Lightning classes are made then (`_lightning_`), and its
 `Sampler`, `Loader`, `split_indices` and `DataModule` are imported when first
 read (`_Deferred_`).
 
-Everything a still trains with is a block
+Everything a still trains with is a datablock
 -----------------------------------------
 A `Still` constructs nothing itself.  Each collaborator arrives as another
 Datablock in VAR, and the still asks it for the one thing it builds:
@@ -49,7 +49,7 @@ Why builders and not configuration knobs
 ----------------------------------------
 Because a Datablock carries a hash and states its own configuration in VAR,
 and a loose constructor argument does neither.  The architecture a run trained
-is part of what that run IS.  Held as a builder block it has an identity the
+is part of what that run IS.  Held as a builder datablock it has an identity the
 still's own key is computed from, and a reader of the journal can follow it
 back to the thing that produced it.  Held as keyword arguments it is invisible:
 two runs of genuinely different models can share a key, and no recorded
@@ -59,7 +59,7 @@ This supersedes the `cfg_` protocol, in which a Still mirrored its Model's
 and LightningModule's `cfg_`-prefixed constructor arguments into its own VAR
 and checked on every construction that the two had not drifted apart.  Builders
 make the mirroring unnecessary -- each class's configuration lives in the VAR
-of the block that builds it, hashed once and named once -- so the mirroring,
+of the datablock that builds it, hashed once and named once -- so the mirroring,
 the drift check, and the `scaffold_still` generator that wrote the mirror are
 all gone.  `Still.VERSION` is 2 as of that change; a VERSION 1 still cannot
 address what a VERSION 2 still writes.
@@ -664,11 +664,11 @@ class StillBase(CheckpointBuilder):
             # Says which of the two things the banner's RESUME row means. They
             # are not the same run: continuing this one keeps its optimizer and
             # step count, starting from another one keeps only its weights.
-            if self._warm_start_block_() is not None:
+            if self._warm_start_datablock_() is not None:
                 plan = f"warm start, weights only - {plan}"
         return plan
 
-    def _warm_start_block_(self):
+    def _warm_start_datablock_(self):
         """`VAR.ckpt_builder` when it is another *datablock* to start from, else None.
 
         A datablock is asked for its own latest checkpoint; a bare path is taken as
@@ -712,7 +712,7 @@ class StillBase(CheckpointBuilder):
         neither of which we own or know to be remote-backed.
 
         `warm_start` is True when the checkpoint came from *another datablock*
-        (`_warm_start_block_`), which decides how it is loaded: weights
+        (`_warm_start_datablock_`), which decides how it is loaded: weights
         only, at step 0, with a fresh optimizer.  Another run's optimizer
         moments and step counter say nothing about this one, and carrying them
         over is worse than useless -- a source that already reached its own
@@ -740,7 +740,7 @@ class StillBase(CheckpointBuilder):
         # a resume continues it and the warm-start source is history.
         ckpt_builder = getattr(self.var, 'ckpt_builder', None)
         if ckpt is None and ckpt_builder is not None:
-            initial = self._warm_start_block_()
+            initial = self._warm_start_datablock_()
             if initial is not None:
                 ckpt = initial.find_latest_ckpt(pull=True)
                 warm_start = True
@@ -1016,7 +1016,7 @@ def read_checkpoint(path, *, log=None) -> dict:
 # missing TOPICS below. A subclass declares both for itself.
 #
 # Every VAR field annotated with one of these also admits `str`, because dbx
-# accepts a SPECLINE anywhere a block can go and resolves it later. Keep the
+# accepts a SPECLINE anywhere a datablock can go and resolves it later. Keep the
 # `str` when narrowing one of these further: Datablock._coerce_to_annotation_()
 # reads the annotation as TEXT and declines to coerce when it mentions `str`,
 # so dropping it arms literal-coercion on a field that holds paths and
@@ -1024,11 +1024,11 @@ def read_checkpoint(path, *, log=None) -> dict:
 #
 # The third thing a Still's VAR takes -- the LightningModule to train in
 # explicit mode -- is LightningBuilder itself, defined just below. It needs no
-# separate declaration here: it was always the block VAR.lightning_builder holds.
+# separate declaration here: it was always the datablock VAR.lightning_builder holds.
 
 
 class DatasetBuilder(Datablock):
-    """The block that builds the dataset a still trains or validates on.
+    """The datablock that builds the dataset a still trains or validates on.
 
     Subclass it and implement `dataset()`.  `transform` is the model's own
     preprocessing, passed through from the LightningModule's
@@ -1045,11 +1045,11 @@ class DatasetBuilder(Datablock):
 
 
 class ModelBuilder(Datablock):
-    """The block that builds the model a still trains.
+    """The datablock that builds the model a still trains.
 
     Subclass it and implement `model()`.  The architecture and its
-    hyperparameters live in this block's VAR, which is where they get hashed
-    and named -- the still then depends on this block rather than restating
+    hyperparameters live in this datablock's VAR, which is where they get hashed
+    and named -- the still then depends on this datablock rather than restating
     any of it.
     """
 
@@ -1069,7 +1069,7 @@ class LightningBuilder(Datablock):
 
     It writes nothing.  It exists so that a module's *construction* --
     architecture, optimiser schedule, loss configuration, and whichever
-    upstream blocks supply its initial weights -- has an identity of its own,
+    upstream datablocks supply its initial weights -- has an identity of its own,
     which the still that trains it then depends on.  Subclass it and implement
     `__lightning_module__`.
 
@@ -1089,7 +1089,7 @@ class LightningBuilder(Datablock):
     def valid(self):
         """True only when every nested Datablock in VAR has actually been built.
 
-        A block with no topics is "always valid" under the base default, and
+        A datablock with no topics is "always valid" under the base default, and
         `build_tree()`'s shallow-skip optimisation would then skip this whole
         subtree unconditionally -- never building the upstreams in `VAR` that
         `__lightning_module__` needs, and surfacing much later as a
@@ -1105,7 +1105,7 @@ class LightningBuilder(Datablock):
         """Unreachable through `build()` -- reaching it is itself the bug report.
 
         There is nothing to build: the upstreams in `VAR` are built by
-        `build_tree()`'s bottom-up recursion, and this block only reads them.
+        `build_tree()`'s bottom-up recursion, and this datablock only reads them.
         Two things already stop `build()` short of here, and it raises rather
         than inheriting the base's silent no-op so that anything getting PAST
         both of them fails loudly instead of "succeeding" with the upstreams
@@ -1116,7 +1116,7 @@ class LightningBuilder(Datablock):
           `valid` False and `__pre_build__` raises;
         * with `validate_vars=False`, `valid_var()` answers True
           unconditionally, so `valid` is True and `build()` skips the
-          block as already done.
+          datablock as already done.
 
         So this fires only for a subclass that overrides `valid` into
         something falsifiable while leaving `__build__` alone, or for a
@@ -1160,7 +1160,7 @@ class Weights(Datablock):
     A model class should not fetch its own weights: where they came from is an
     upstream artifact with a provenance worth addressing, and a class that
     downloads in its constructor cannot be handed to anyone who lacks the
-    credentials.  So this block resolves `var.ckpt` -- a URL, a local path,
+    credentials.  So this datablock resolves `var.ckpt` -- a URL, a local path,
     or `None` for random initialisation -- to a persisted file once, and
     `path_local` hands the consumer a **local path**, which is the
     only thing `torch.load` will take.
@@ -1198,11 +1198,11 @@ class Weights(Datablock):
         """True when the weights are reachable, or none are wanted.
 
         `ckpt=None` means random initialisation: there is nothing to fetch,
-        so the block is trivially satisfied.
+        so the datablock is trivially satisfied.
 
         Otherwise the *remote blob* must exist -- checked directly rather than
         trusting the journal, because a build whose upload failed leaves the
-        block recorded as built with nothing behind it, and `build_tree()`
+        datablock recorded as built with nothing behind it, and `build_tree()`
         would then skip the download and fail at load time instead.  A local
         copy that is intact also counts, and one that is not is deleted here
         so the next `path_local` refetches rather than loading a
@@ -1236,7 +1236,7 @@ class Weights(Datablock):
         # Streamed in chunks rather than read whole: these are multi-GB files,
         # and fsspec.open takes the http(s)/abfs(s)/file url a registry might
         # name, which self.pull() cannot -- pull's source must already be a
-        # path on this block's own filesystem.
+        # path on this datablock's own filesystem.
         with fsspec.open(url, 'rb') as src, self.fs.open(dest, 'wb') as dst:
             while True:
                 chunk = src.read(self.CHUNK_BYTES)
@@ -1278,7 +1278,7 @@ class Weights(Datablock):
             raise RuntimeError(
                 f"Weights: {dest} is not a readable archive after download "
                 f"from {self.path('weights')}; the persisted blob is truncated -- "
-                f"UNSAFE_clear() this block and rebuild it"
+                f"UNSAFE_clear() this datablock and rebuild it"
             )
         return dest
 
@@ -1292,7 +1292,7 @@ class CheckpointPath(CheckpointBuilder):
 
     `Still` answers `find_latest_ckpt()` by listing its own `ckpts`
     topic, so warm-starting from an earlier run ordinarily means holding that
-    run's block -- which means reconstructing its whole `VAR`, and which
+    run's datablock -- which means reconstructing its whole `VAR`, and which
     stops being possible once the code that produced it has moved on (a
     `VERSION` bump, a field added, a module renamed).  This names the file
     instead, so a checkpoint can outlive the configuration that wrote it.
@@ -1329,10 +1329,10 @@ class CheckpointPath(CheckpointBuilder):
     # 1. Protocol and hooks ------------------------------------------------
 
     def valid(self):
-        """True when the checkpoint this block names is actually there.
+        """True when the checkpoint this datablock names is actually there.
 
-        Not the base "a block with no topics is always valid": the single
-        claim this block makes is that one file exists, so checking it turns a
+        Not the base "a datablock with no topics is always valid": the single
+        claim this datablock makes is that one file exists, so checking it turns a
         mistyped path into a failure now rather than a `FileNotFoundError`
         however many hours into a run.
 
@@ -1352,7 +1352,7 @@ class CheckpointPath(CheckpointBuilder):
 
         A no-op rather than a raise, unlike `LightningBuilder.__build__`:
         reaching it is not evidence of a bug, since `build_tree()` may walk
-        here perfectly legitimately.  This block only ever reads a file it did
+        here perfectly legitimately.  This datablock only ever reads a file it did
         not write.
         """
         return self
@@ -1360,7 +1360,7 @@ class CheckpointPath(CheckpointBuilder):
     # 2. Declared API ------------------------------------------------------
 
     def find_latest_ckpt(self, *, pull: bool = False) -> str | None:
-        """The checkpoint this block names, or `None` when it names none.
+        """The checkpoint this datablock names, or `None` when it names none.
 
         "Latest" is the name of the protocol method, not a claim being made
         about this file: there is exactly one here, and pinning it is the
@@ -1410,10 +1410,10 @@ class CheckpointPath(CheckpointBuilder):
     # 4. Helpers -----------------------------------------------------------
 
     def _local_ckpt_path_(self) -> str:
-        """Where a remote checkpoint is staged: under this block's own local key.
+        """Where a remote checkpoint is staged: under this datablock's own local key.
 
         Its own key and not a shared scratch dir, so two `CheckpointPath`
-        blocks naming same-named files from different runs -- which is the
+        datablocks naming same-named files from different runs -- which is the
         norm, since a step number is all that distinguishes them -- cannot
         land on top of each other.
         """
@@ -1531,10 +1531,10 @@ def _lightning_():
 
 
         class _LogCiteOnStart_(L.pytorch.Callback):
-            """Record the block's reconstructible identity in TensorBoard.
+            """Record the datablock's reconstructible identity in TensorBoard.
 
             So that a run directory answers "what produced this curve?" on its own --
-            `cite()` is the text that rebuilds this exact block. Wrapped in a
+            `cite()` is the text that rebuilds this exact datablock. Wrapped in a
             try/except because a logging nicety must never be the thing that kills a
             training run.
             """
@@ -1635,19 +1635,19 @@ class Still(StillBase):
     """One Lightning training run, addressed by its configuration.
 
     Three topics: `ckpts` (the checkpoints) and `logs` (the TensorBoard run
-    directories), both staged locally and synced to the block's storage as the
+    directories), both staged locally and synced to the datablock's storage as the
     run proceeds -- so a run whose machine dies leaves its checkpoints behind,
     and a resumed run finds them -- and `done`, written once `fit()`
     returns, which is the whole of what `valid` reads.
 
     What a subclass has to supply
     -----------------------------
-    * The four required builder blocks in VAR -- `model_builder`,
+    * The four required builder datablocks in VAR -- `model_builder`,
       `lightning_builder`, `training_dataset_builder` and
       `validation_dataset_builder`.  Construction fails without them, naming
-      whichever is absent.  See the module docstring for why each is a block.
+      whichever is absent.  See the module docstring for why each is a datablock.
       Passing the *same* dataset builder for both draws validation as a
-      held-out, block-granular split of the training data instead of building
+      held-out, chunk-granular split of the training data instead of building
       two datasets.
     * `train_transform` / `val_transform` / `train_collate_fn` /
       `val_collate_fn` on the LightningModule, if it wants any.  These are
@@ -1686,7 +1686,7 @@ class Still(StillBase):
     # the new topic.
     VERSION = 4
     # `done` is a topic and not a marker file inside `ckpts` because
-    # completion is a thing this block produces, and dbx already knows how to
+    # completion is a thing this datablock produces, and dbx already knows how to
     # write, validate, clear, copy and redirect one of those.  As a file it
     # needed five hand-rolled special cases -- a local-then-remote existence
     # check in `valid`, a two-location write in `UNSAFE_done`, a name
@@ -1722,7 +1722,7 @@ class Still(StillBase):
     Sampler: type = _Deferred_('dbx.datastreams', 'ChunkShuffleSampler')
     Loader: type = _Deferred_('dbx.datastreams', 'ResumableDataLoader')
 
-    # `(n, block_size, fractions, seed=) -> [indices, ...]`, used to draw the
+    # `(n, chunk_size, fractions, seed=) -> [indices, ...]`, used to draw the
     # validation split when there is no separate validation builder.
     split_indices = _Deferred_('dbx.datastreams', 'chunk_split_indices')
 
@@ -1733,21 +1733,21 @@ class Still(StillBase):
     BANNER_TITLE_EMOJI = 0
     # Inner width, between the borders.  Every row is truncated to fit, so
     # this is the budget for the long values -- resolved checkpoint paths, the
-    # dataset tag, the block key -- which at 76 were all cut to "...".
+    # dataset tag, the datablock key -- which at 76 were all cut to "...".
     BANNER_WIDTH = 152
 
     @dataclass
     class VAR(Datablock.VAR):
         # FIELD ORDER IS LOAD-BEARING for a subclass carrying LEGACY_NORM:
-        # __expand_spec__ renders a legacy block's spec in __dataclass_fields__
+        # __expand_spec__ renders a legacy datablock's spec in __dataclass_fields__
         # order (and sorts only in the modern rendering), so reordering these
-        # re-keys every such block. A new field appended by a subclass is safe;
+        # re-keys every such datablock. A new field appended by a subclass is safe;
         # inserting one here is not.
         #
-        # --- What to train with: every collaborator is a block ---
+        # --- What to train with: every collaborator is a datablock ---
         # The first four are REQUIRED; __check_builders__ refuses to construct
         # without them. They carry a None default only because dbx builds
-        # VAR() with no arguments for a block that has no spec at all
+        # VAR() with no arguments for a datablock that has no spec at all
         # (Datablock.__setstate__), where a dataclass-required field would
         # fail about positional arguments instead of about what is missing.
         model_builder: ModelBuilder | str | None = None
@@ -1776,7 +1776,7 @@ class Still(StillBase):
         # Force the weights-only load for *any* checkpoint, this run's own
         # included -- so a run that must stay resumable should not leave it on
         # merely to get a clean start on its first launch. A warm start from a
-        # block already loads that way without it.
+        # datablock already loads that way without it.
         reset_optimizer_state: bool = False
         # --- How long ---
         max_epochs: int = 30
@@ -1798,7 +1798,7 @@ class Still(StillBase):
         batch_size: int = 16
         still_seed: int = 42
 
-    # VAR fields naming a block this still cannot run without.  `ckpt_builder`
+    # VAR fields naming a datablock this still cannot run without.  `ckpt_builder`
     # is deliberately absent: a run with nothing to warm-start from is the
     # ordinary case.
     REQUIRED_BUILDERS = ('model_builder', 'lightning_builder',
@@ -1843,7 +1843,7 @@ class Still(StillBase):
         devices=None,
         # Accepts None -- resolved from the device count -- or 'ddp_spawn'.
         # Anything else raises rather than quietly running a strategy that
-        # builds this block once per device. See _resolve_strategy_.
+        # builds this datablock once per device. See _resolve_strategy_.
         strategy=None,
         check_run=False,
         tensorlogs_root=None,
@@ -1901,7 +1901,7 @@ class Still(StillBase):
         later inside `__build__`.
 
         The fields carry a `None` default despite being required because dbx
-        builds `VAR()` with no arguments for a block that has no spec at all
+        builds `VAR()` with no arguments for a datablock that has no spec at all
         (`Datablock.__setstate__`); a dataclass-required field would raise
         there, about positional arguments, instead of here, about what is
         actually missing.
@@ -1910,7 +1910,7 @@ class Still(StillBase):
         if missing:
             raise TypeError(
                 f"{type(self).__name__}: VAR {missing} is None, and a still builds "
-                f"nothing itself -- every collaborator is a block it asks. Pass one "
+                f"nothing itself -- every collaborator is a datablock it asks. Pass one "
                 f"per field in spec=, e.g. spec=dict(model_builder=MyModel(...), "
                 f"lightning_builder=MyLightning(...)). See dbx.stills"
             )
@@ -1969,7 +1969,7 @@ class Still(StillBase):
                 if warm_start or self.var.reset_optimizer_state:
                     self._load_weights_only_(
                         model, ckpt,
-                        why=("warm start from another block" if warm_start
+                        why=("warm start from another datablock" if warm_start
                              else "optimizer reset"),
                     )
                     # Fully read by the load above -- free it now rather than
@@ -2011,12 +2011,12 @@ class Still(StillBase):
 
             if self.check_run:
                 # A check is not a trained model. It fits a batch or two and
-                # returns, and marking the block complete here would leave a
+                # returns, and marking the datablock complete here would leave a
                 # key that claims a finished run and a `valid()` that agrees --
                 # so the next real build would skip it entirely.
                 self.log.warning(
                     f"check_run={self.check_run!r}: ran {self.check_run if self.check_run is not True else 1} batch(es), NOT writing the done "
-                    "topic. This block is still unbuilt.",
+                    "topic. This datablock is still unbuilt.",
                 )
             else:
                 self.UNSAFE_done(OVERRIDE=True)
@@ -2054,7 +2054,7 @@ class Still(StillBase):
 
         A check run records `build:check`. It is not in
         `SPECIALIZATION_EVENTS`, which is the point: `__build__`
-        withholds `done` and says the block is still unbuilt, and a
+        withholds `done` and says the datablock is still unbuilt, and a
         `build:end` beside that would advertise, to the one mechanism that
         reads for it, a build that produced no data. The event is still
         written, because that a check ran here is worth knowing.
@@ -2133,8 +2133,8 @@ class Still(StillBase):
         val_kwargs = self._module_hook_(model, 'val_dataset_kwargs', {}) or {}
         chunk_size = var.chunk_shuffle_size
 
-        # Same block for both fields means "hold validation out of the training
-        # data" -- one dataset, two disjoint index subsets. Two different blocks
+        # Same datablock for both fields means "hold validation out of the training
+        # data" -- one dataset, two disjoint index subsets. Two different datablocks
         # mean two independently built datasets. Said by what is in VAR rather
         # than by leaving a field empty, now that both fields are required: the
         # split is a choice the spec states, not an omission it implies.
@@ -2161,19 +2161,19 @@ class Still(StillBase):
                 )
                 train_dataset = val_dataset = full_dataset
             else:
-                # Split at BLOCK granularity (whole contiguous chunks of
-                # block_size indices), not per-sample: a per-sample-random
+                # Split at chunk granularity (whole contiguous chunks of
+                # chunk_size indices), not per-sample: a per-sample-random
                 # split scatters both halves across the whole table, which
                 # defeats shard-cache locality just as badly as no split at
-                # all. Block order is shuffled once (seeded by dataset_seed)
-                # before blocks are handed out, so the two splits stay
+                # all. Chunk order is shuffled once (seeded by dataset_seed)
+                # before chunks are handed out, so the two splits stay
                 # interleaved across the whole table rather than being one
                 # contiguous chunk each -- only the split BOUNDARIES move to
-                # block granularity.
+                # chunk granularity.
                 #
                 # `None` for val's fraction means "everything else", which is
                 # exact: two independently-rounded fractions summing to 1.0 can
-                # leave a block or two assigned to neither split.
+                # leave a chunk or two assigned to neither split.
                 n = len(full_dataset)
                 train_idx, val_idx = self.split_indices(
                     n, chunk_size, [var.train_val_split, None], seed=var.dataset_seed,
@@ -2199,8 +2199,8 @@ class Still(StillBase):
             )
 
         # A sampler in place of shuffle=True: each Subset above was built by
-        # concatenating whole blocks in order, so its own index space is still
-        # block-structured -- chunking it by block_size (with no further
+        # concatenating whole chunks in order, so its own index space is still
+        # chunk-structured -- chunking it by chunk_size (with no further
         # knowledge of the original global boundaries) keeps every access
         # localized to a handful of shards instead of scattering across the
         # whole table. Re-shuffled per epoch via set_epoch(), which the Trainer
@@ -2356,7 +2356,7 @@ class Still(StillBase):
     def lightning_module(self):
         """The `LightningModule` to train, built once and kept.
 
-        Asked of `VAR.lightning_builder`, which is the block that knows how
+        Asked of `VAR.lightning_builder`, which is the datablock that knows how
         to build it -- and whose identity this still's key already depends on.
         """
         if getattr(self, '_lightning_module', None) is None:
@@ -2413,11 +2413,11 @@ class Still(StillBase):
         fired on some ranks and not others would leave the rest waiting on
         `save_checkpoint`'s barrier forever.
 
-        The mark lives on the TRAINER, not on this block. "Already written"
+        The mark lives on the TRAINER, not on this datablock. "Already written"
         is a fact about one run, and a run is what a trainer is: the two
         callbacks share one, so they dedup against each other, while separate
         ranks have separate trainers and each still makes its collective call.
-        On the block it would have been a fact about the BLOCK, and a second
+        On the datablock it would have been a fact about the DATABLOCK, and a second
         rank reading the first one's mark would have skipped the collective
         and hung the rest.
         """
@@ -2600,7 +2600,7 @@ class Still(StillBase):
         to reach `fit` is to re-run your command down to it. So the STILL is
         constructed N times: N journal reads, N banners, N `build()` calls, N
         `build:end` entries under N DIFFERENT tree ids, N writes of `done`.
-        Only the TRAINING is meant to be distributed; the block is one build.
+        Only the TRAINING is meant to be distributed; the datablock is one build.
 
         `ddp_spawn` starts its workers from inside `fit()` and hands them
         `trainer._fit_impl` alone, so everything above `fit` happens once, in
@@ -2619,7 +2619,7 @@ class Still(StillBase):
             raise ValueError(
                 f"strategy={self.strategy!r} is not supported: a Still runs "
                 f"'ddp_spawn', which is the only strategy that distributes the "
-                f"TRAINING without also duplicating the BLOCK. Every re-executing "
+                f"TRAINING without also duplicating the DATABLOCK. Every re-executing "
                 f"strategy ('ddp', 'ddp_find_unused_parameters_true', deepspeed, "
                 f"fsdp) constructs this still once per device, and this class is "
                 f"written on the guarantee that it is constructed once."

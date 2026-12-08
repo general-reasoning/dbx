@@ -48,7 +48,7 @@ class TestParseStorageOptions:
 # Datablock env-var fallback integration
 # ---------------------------------------------------------------------------
 
-class SimpleBlock(Datablock):
+class SimpleDatablock(Datablock):
     def __build__(self):
         pass
 
@@ -63,14 +63,14 @@ class TestStorageOptionsFallback:
 
     def test_explicit_storage_options_used(self):
         """Explicit storage_options= should take precedence over env var."""
-        block = SimpleBlock(storage_options={'x': '1'})
-        assert block.storage_options == {'x': '1'}
+        dblk = SimpleDatablock(storage_options={'x': '1'})
+        assert dblk.storage_options == {'x': '1'}
 
     def test_env_var_fallback(self, monkeypatch):
         """When storage_options is None, fall back to DBX_STORAGE_OPTIONS."""
         monkeypatch.setenv('DBX_STORAGE_OPTIONS', 'account_name=acct;sas_token=tok')
-        block = SimpleBlock()
-        assert block.storage_options == {
+        dblk = SimpleDatablock()
+        assert dblk.storage_options == {
             'account_name': 'acct',
             'sas_token': 'tok',
         }
@@ -78,11 +78,11 @@ class TestStorageOptionsFallback:
     def test_no_env_var_defaults_to_empty(self, monkeypatch):
         """Without env var or explicit arg, storage_options should be {}."""
         monkeypatch.delenv('DBX_STORAGE_OPTIONS', raising=False)
-        block = SimpleBlock()
-        assert block.storage_options == {}
+        dblk = SimpleDatablock()
+        assert dblk.storage_options == {}
 
     def test_explicit_empty_dict_skips_env(self, monkeypatch):
         """Passing storage_options={} explicitly should NOT fall back to env."""
         monkeypatch.setenv('DBX_STORAGE_OPTIONS', 'k=v')
-        block = SimpleBlock(storage_options={})
-        assert block.storage_options == {}
+        dblk = SimpleDatablock(storage_options={})
+        assert dblk.storage_options == {}

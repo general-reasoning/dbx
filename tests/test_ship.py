@@ -1,7 +1,7 @@
 """`UNSAFE_ship` — copying topics OUT, to readers who have no dbx.
 
 The outbound mirror of `UNSAFE_copy_from`: a target per topic, and only the topics
-named. `UNSAFE_ship_redirect` then points the block at what it shipped, so the
+named. `UNSAFE_ship_redirect` then points the datablock at what it shipped, so the
 shipped copy is the single source of truth rather than a second one that can drift.
 """
 import json
@@ -76,7 +76,7 @@ def test_a_syntopic_ships_nothing(block, tmp_path):
 
 
 def test_an_unknown_topic_is_refused(block, tmp_path):
-    with pytest.raises(ValueError, match='not topics of this block'):
+    with pytest.raises(ValueError, match='not topics of this datablock'):
         block.UNSAFE_ship({'nope': str(tmp_path / 'x')}, OVERRIDE=True,
                           show_progress=False)
 
@@ -163,7 +163,7 @@ def test_a_relocated_topic_ships_what_the_hook_wrote(tmp_path):
 
     assert json.loads(pathlib.Path(target).read_text()) == {
         'windows': 321337, 'root': '${oc.env:SOUNDCLONE_DATAROOT}'}
-    # The block's own copy is untouched -- relocation changes what is SENT.
+    # The datablock's own copy is untouched -- relocation changes what is SENT.
     assert source.read('facts') == {'windows': 321337}
 
 
@@ -233,7 +233,7 @@ def test_a_directory_topic_ships_its_contents_to_a_remote_target(block, tmp_path
     assert got == ['repo/configs/data/bc.yaml'], got
 
 
-def test_ship_tag_lands_each_topic_under_root_and_tag_as_in_the_blocks_own_dir(tmp_path):
+def test_ship_tag_lands_each_topic_under_root_and_tag_as_in_the_datablocks_own_dir(tmp_path):
     block = Cfg(datalake=str(tmp_path / 'store'), tag='proj.pipes.f:NAME').build()
     root = tmp_path / 'shared'
     shipped = block.UNSAFE_ship_tag(str(root), OVERRIDE=True, show_progress=False)
@@ -252,7 +252,7 @@ def test_ship_tag_ships_only_the_topics_named_and_to_a_url(tmp_path):
     assert fsspec.filesystem('memory').exists('/lake/t/facts/facts.json')
 
 
-def test_ship_tag_refuses_a_block_without_a_tag(block, tmp_path):
+def test_ship_tag_refuses_a_datablock_without_a_tag(block, tmp_path):
     with pytest.raises(ValueError, match='no tag'):
         block.UNSAFE_ship_tag(str(tmp_path / 'shared'), OVERRIDE=True)
 

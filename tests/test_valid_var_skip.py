@@ -24,7 +24,7 @@ def setup_env(monkeypatch):
 # ---------------------------------------------------------------------------
 
 class Upstream(Datablock):
-    """An upstream block that is never built (always invalid)."""
+    """An upstream datablock that is never built (always invalid)."""
     TOPICS = {'data': 'data.txt'}
 
     @dataclass
@@ -38,7 +38,7 @@ class Upstream(Datablock):
 
 
 class DownstreamNoSkip(Datablock):
-    """Depends on an upstream block via spec — validate_vars=True (default)."""
+    """Depends on an upstream datablock via spec — validate_vars=True (default)."""
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -52,7 +52,7 @@ class DownstreamNoSkip(Datablock):
 
 
 class DownstreamWithSkip(Datablock):
-    """Depends on an upstream block via spec — validate_vars=False skips validation."""
+    """Depends on an upstream datablock via spec — validate_vars=False skips validation."""
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -85,7 +85,7 @@ class TwoDeps(Datablock):
 # ---------------------------------------------------------------------------
 
 def _quote_upstream(tmp_path, name='up'):
-    """Create a quoted spec value for an Upstream block at the given path."""
+    """Create a quoted spec value for an Upstream datablock at the given path."""
     return quote(Upstream, datalake=str(tmp_path / name))
 
 

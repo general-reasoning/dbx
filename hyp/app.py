@@ -300,7 +300,7 @@ class Dropdown:
     on no click, until then.
 
     With *copy*, a function from an item's value to text, right-clicking an
-    item puts that text on the clipboard instead of picking it -- a block's
+    item puts that text on the clipboard instead of picking it -- a datablock's
     anchorkey, say, to paste into a journal filter -- and leaves the list open,
     saying what it copied, in a footer that otherwise says *copy_hint*. With
     *on_context* instead, right-clicking an item closes the list and calls

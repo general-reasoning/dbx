@@ -21,7 +21,7 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-class ExecSampleBlock(Datablock):
+class ExecSampleDatablock(Datablock):
     """Minimal Datablock for dbx.exec testing."""
     TOPICS = {'output': 'output.txt'}
 
@@ -39,16 +39,16 @@ def test_exec_writes_journal_entry_for_datablock(tmp_path, monkeypatch):
     dbx_url = str(tmp_path / "exec_root")
     monkeypatch.setenv('DBX_DATALAKE', dbx_url)
 
-    url = str(tmp_path / "exec_block")
-    expr = f"ExecSampleBlock(datalake='{url}')"
-    res = dbx.exec(expr, ExecSampleBlock=ExecSampleBlock)
+    url = str(tmp_path / "exec_datablock")
+    expr = f"ExecSampleDatablock(datalake='{url}')"
+    res = dbx.exec(expr, ExecSampleDatablock=ExecSampleDatablock)
 
-    assert isinstance(res, ExecSampleBlock)
+    assert isinstance(res, ExecSampleDatablock)
     res.build()
     # Datablock journal should NOT contain note string
-    j_block = res.buildjournal()
-    if not j_block.empty and 'event' in j_block.columns:
-        assert 'dbx:exec' not in j_block['event'].values
+    j_datablock = res.buildjournal()
+    if not j_datablock.empty and 'event' in j_datablock.columns:
+        assert 'dbx:exec' not in j_datablock['event'].values
 
     # $DBX_DATALAKE eval journal MUST contain the expression
     df_eval = dbx.journal()
@@ -69,11 +69,11 @@ def test_exec_with_kwargs_and_datablock(tmp_path, monkeypatch):
     dbx_url = str(tmp_path / "exec_root_kw")
     monkeypatch.setenv('DBX_DATALAKE', dbx_url)
 
-    url = str(tmp_path / "exec_kw_block")
-    expr = f"ExecSampleBlock(datalake='{url}', spec=dict(val=val_param))"
-    res = dbx.exec(expr, ExecSampleBlock=ExecSampleBlock, val_param=99)
+    url = str(tmp_path / "exec_kw_datablock")
+    expr = f"ExecSampleDatablock(datalake='{url}', spec=dict(val=val_param))"
+    res = dbx.exec(expr, ExecSampleDatablock=ExecSampleDatablock, val_param=99)
 
-    assert isinstance(res, ExecSampleBlock)
+    assert isinstance(res, ExecSampleDatablock)
     assert res.var.val == 99
 
     df_eval = dbx.journal()

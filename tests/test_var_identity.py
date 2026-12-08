@@ -1,16 +1,16 @@
 """A VAR value that cannot be rendered deterministically is refused.
 
-A block's hash is sha256 of its type string, and the type string renders every
+A datablock's hash is sha256 of its type string, and the type string renders every
 VAR leaf: a Datablock as its own spec, a specline as the line, and anything
 else through `repr()`.  For an object with no content-bearing `__repr__`
 that is `<C object at 0x...>` -- a memory address, in the hash.
 
-Which makes the block's identity a function of where it happened to be
-allocated.  `set()` is a deepcopy and reconstruct, and `Datastack.block()`
+Which makes the datablock's identity a function of where it happened to be
+allocated.  `set()` is a deepcopy and reconstruct, and `Datastack.datablock()`
 reaches every child through it, so the address moved on every call: the stack
 wrote its children under one key and looked them up under another, found
 nothing, and rebuilt over what it had already written.  Two directories, one
-logical block, no error anywhere.
+logical datablock, no error anywhere.
 
 The check is at `Datablock.VAR.LazyLoader`, the one funnel every VAR value
 passes through before the identity can reach it, and it is structural.  A
@@ -142,7 +142,7 @@ class TestWhatPasses:
 
     def test_a_specline_whatever_it_resolves_to(self, tmp_path, monkeypatch):
         """The identity renders the LINE for anything that does not resolve to a
-        block, so what it resolves to never reaches the hash."""
+        datablock, so what it resolves to never reaches the hash."""
         monkeypatch.setattr(databits, 'eval', lambda term: Plain())
         b = block(Held, tmp_path, thing='$something.opaque')
         assert isinstance(b.var.thing, Plain)

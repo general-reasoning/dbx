@@ -486,8 +486,8 @@ below).
   always did, and writes the same `tabs.json`: plain ints, sorted the same
   way. `test_a_partition_of_constant_tablets_is_what_it_was` pins the partition of
   dbx 07cd119.
-- A part's BLOCK is its table's TABLET, and is in the part's hash. A piece is
-  not an instance of the TABLET, so `MappedDatatable._form_block_` checks the
+- A part's DATABLOCK is its table's TABLET, and is in the part's hash. A piece is
+  not an instance of the TABLET, so `MappedDatatable._form_datablock_` checks the
   piece's source instead. A packed tablet packs the table's own tablets, and is
   not checked again.
 
@@ -1017,7 +1017,7 @@ All in `dbx/dataparts.py`, except the probe.
 | A part's lots, as the partition wrote them | `DatatablePartition.lot`, `whole`, `tag_of`, `partitioned`, `_lot_rows_`; `DatatableClusterCorePartition.lot` |
 | A part's map, and its tablets' lots, built and stored | `PartitionDatamapTable`, `PartitionDatamapTablet.__build__`, `PartitionDatamapTablet.lot`; `lot_tablets` |
 | A part, and a table pulled back along it | `DatatablePartition.part`, `PartitionDatamapTable.pullback`, `MappedDatatable` |
-| A mapped table accepting copies as datablocks | `MappedDatatable.tablet`, `valid_tablet`, `_form_block_` |
+| A mapped table accepting copies as datablocks | `MappedDatatable.tablet`, `valid_tablet`, `_form_datablock_` |
 | A pullback's rows, as the table's | `MappedDatatable.source_index` |
 | A piece, a packed or a core tablet: a copy of the rows a lot names | `MappedDatatablet`: `__build__`, `_sources_`, `_copied_`, `source_index` |
 | A copy of a feature table's rows, layer by layer | `MappedFeaturetablet`, `MappedFeaturetable.upstream` |

@@ -30,7 +30,7 @@ class DummySampleTablet(Datatablet):
     @dataclass
     class VAR(Datatablet.VAR):
         samples_per_tablet: int = 5
-        index: int = 0     # its place in its table: two tablets alike in all else are two blocks
+        index: int = 0     # its place in its table: two tablets alike in all else are two datablocks
 
     def __build__(self):
         samples_per_tablet = self.var.samples_per_tablet

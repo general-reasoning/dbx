@@ -149,16 +149,16 @@ class KubeCluster(_clusters_.Cluster):
                 merged[k] = ({**self.options[k], **options[k]} if k == 'env' else [*self.options[k], *options[k]])
         return _manifest_(command, self, **merged)
 
-    def submit(self, command: str, *, block=None, expression: str | None = None, **options) -> 'KubeRun':
+    def submit(self, command: str, *, dblk=None, expression: str | None = None, **options) -> 'KubeRun':
         """Create the Job running *command* here (`job` for *options*, and `dry_run`); its `KubeRun`.
 
-        *workdirs* are synced first. With *block*, the submission is journaled on it (`dbx.clusters`):
+        *workdirs* are synced first. With *datablock*, the submission is journaled on it (`dbx.clusters`):
         `job:submit` before the Job is created, its note the whole record, the manifest among it, and
         `job:fail` if creating it fails. *expression* is recorded as what *command* evaluates.
         *dry_run*: True submits nothing and contacts nothing; `'server'` has the API server validate the
         Job, and creates nothing. Neither syncs or journals.
         """
-        return KubeRunner(None, self, **options)._launch_(command, on=block, expression=expression)
+        return KubeRunner(None, self, **options)._launch_(command, on=dblk, expression=expression)
 
     def sync(self, src: str, dst: str | None = None, *, progress: bool | None = None) -> dict:
         """Copy the tree *src* to path *dst* (default *src*) as the cluster sees it; `{'files', 'bytes', 'skipped'}`.
@@ -312,7 +312,7 @@ class KubeCluster(_clusters_.Cluster):
         """Within it, fsspec opens the cluster's `url`s with `fsspec_options` even when not handed them.
 
         For code that opens a URL with options of its own -- `Datablock.UNSAFE_copy_from` opens its
-        source with the block's -- and so cannot be given the cluster's. fsspec's config for each of
+        source with the datablock's -- and so cannot be given the cluster's. fsspec's config for each of
         `storage`'s protocols is set on the way in and restored on the way out.
         """
         protocols = {fsspec.core.split_protocol(u)[0] for u in self.storage.values()} - {None}

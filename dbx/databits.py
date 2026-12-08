@@ -100,7 +100,7 @@ CAPTURE_OUTPUT_FLAG = '--capture-output'
 
 # Phase 2 of a pinned CLI invocation. Re-execing the console script would hand
 # you the PINNED revision's entire CLI -- its output formatting, its flags, its
-# logging -- when all that was wanted was its notion of the block. This runner
+# logging -- when all that was wanted was its notion of the datablock. This runner
 # splits the two: evaluation goes through the pinned dbx, rendering is done by
 # the dbx that generated the file.
 _PINNED_RUNNER = '''\
@@ -157,7 +157,7 @@ def env(key: str, default: str|None = None) -> str:
     Usage:
 
         from dbx import env
-        MyBlock(root=env('FACTION_DATAROOT'), spec=dict(path=env('MY_PATH')))
+        MyDatablock(root=env('FACTION_DATAROOT'), spec=dict(path=env('MY_PATH')))
 
     The returned string is a specline (`$`-prefixed) that the existing
     dbx eval/expand machinery keeps symbolic in handles and evaluates to
@@ -488,7 +488,7 @@ def split_top_level_items(inner: str, sep: str = ',') -> list[str]:
 def bare_specline(value) -> 'str | None':
     """*value*, a `$` specline, as a quote writes it in a spec: bare, `X(...)` -- or None, when it stays a string.
 
-    A nested block's quote held as a string literal is escaped once more at
+    A nested datablock's quote held as a string literal is escaped once more at
     every level of nesting -- every backslash doubled -- so a quote twelve
     levels deep was 98% backslashes, and `eval` spent seconds scanning them.
     Bare, nothing is escaped. Only an expression that `quote_spec` splits back
@@ -512,7 +512,7 @@ def quote_spec(text: str) -> 'dict | None':
 
     `{'n': 5, 'upstream': X(tag='t', spec={...})}` reads as
     `{'n': 5, 'upstream': "$X(tag='t', spec={...})"}`: exactly the text a
-    quote held as a string before nested blocks were written bare. None
+    quote held as a string before nested datablocks were written bare. None
     when *text* is not a dict of that shape.
     """
     text = text.strip()
@@ -542,10 +542,10 @@ def quote_spec(text: str) -> 'dict | None':
 def _datablock_ctor_args_(argkwargstr: str) -> tuple[list, dict]:
     """A datablock constructor's `(args, kwargs)` in *argkwargstr*: literals, and speclines left as the strings they are.
 
-    Nothing is evaluated -- a block evaluates its speclines itself, lazily --
+    Nothing is evaluated -- a datablock evaluates its speclines itself, lazily --
     so this is a function of the text alone, and parsed once per process: the
-    same quotes are read again and again as a stack forms its blocks, each
-    holding its upstream's. A spec whose nested blocks are written bare reads
+    same quotes are read again and again as a stack forms its datablocks, each
+    holding its upstream's. A spec whose nested datablocks are written bare reads
     through `quote_spec`.
     """
     args, kwargs = [], {}
@@ -686,11 +686,11 @@ def default_datalake() -> 'str | None':
 def anchors(datalake: str | None = None, *, storage_options: dict | None = None) -> list[str]:
     """Return every anchor used in *datalake*, sorted.
 
-    A block lives at `{root}/{anchor}/{key}/...`, so an anchor is a top-level
+    A datablock lives at `{root}/{anchor}/{key}/...`, so an anchor is a top-level
     directory of the root. Dot-directories (`.journal` and the like) are the
     lake's own bookkeeping, not anchors, and are left out, as are plain files.
 
-    *datalake* defaults to `DBX_DATALAKE` -- as a block reads it -- and may
+    *datalake* defaults to `DBX_DATALAKE` -- as a datablock reads it -- and may
     be a specline.
     """
     url = datalake or default_datalake()
@@ -752,7 +752,7 @@ def get_dotted_names(node: ast.AST) -> list[str]:
 def get_dotted_cxt(node: ast.AST) -> dict:
     """Import the modules the dotted names in *node* are rooted in.
 
-    An exec string names its blocks by fully qualified path and nothing has
+    An exec string names its datablocks by fully qualified path and nothing has
     imported them yet, so `autopath.pipeline.Run(...)` has to import
     `autopath.pipeline` before it can be evaluated. Every dotted name is
     offered, and the ones that are not module paths -- `b.build()` where
@@ -800,7 +800,7 @@ def exec(s=None, *, capture_output: bool = False, **kwargs):
     -- separated by `;`, by newlines, or both -- and may end in a `#`
     comment:
 
-        dbx.pprint "b = my.Block(spec={'x': 1}); b.build(); b.read()  # nightly"
+        dbx.pprint "b = my.Datablock(spec={'x': 1}); b.build(); b.read()  # nightly"
 
     The statements share one namespace, so a name one binds is available to
     the next, and the value of the LAST statement is what is returned --
@@ -840,7 +840,7 @@ def exec(s=None, *, capture_output: bool = False, **kwargs):
                 except (NameError, SyntaxError):
                     kwargs[k] = v
     
-    # Every block the command builds -- however deep in whatever it calls, in
+    # Every datablock the command builds -- however deep in whatever it calls, in
     # the workers a dbx executor hands it to, and in any process started while
     # it runs -- writes under one session, indexed where the exec journal is.
     # An exec inside an exec joins the session already open.
@@ -1094,7 +1094,7 @@ class _CarriesBuildJournal_:
 
     Every entry is written under `BuildJournal.current()` -- in a `dbx.exec`
     command, the command's session. A worker process has a stack of its own,
-    so a block built there would write under that process's default session,
+    so a datablock built there would write under that process's default session,
     and the command's exec-journal row would list none of it; a worker thread
     sees the main thread's stack, but not a `with` the dispatching thread
     opened itself. So an executor with workers (`CARRIES_BUILDJOURNAL`)
@@ -1254,7 +1254,7 @@ class _CallableExecutorBase_(_CarriesBuildJournal_):
             work_stealing = getattr(self, 'work_stealing', False)
 
             # Optionally shuffle callables to distribute heterogeneous
-            # workloads (e.g. mix of already-built and unbuilt blocks)
+            # workloads (e.g. mix of already-built and unbuilt datablocks)
             # evenly across workers.  Irrelevant when work_stealing=True.
             shuffle = getattr(self, 'shuffle_callables', False) and not work_stealing
             if shuffle:
@@ -1717,7 +1717,7 @@ class _CallableExecutorBase_(_CarriesBuildJournal_):
         self._await_done_(done_queue, worker_label, failed=exception is not None)
 
     def _after_item_(self, item):
-        """Hook called after each item is processed (e.g. to del block and gc)."""
+        """Hook called after each item is processed (e.g. to del datablock and gc)."""
         pass
 
     def _run_items_stealing_(self,
@@ -2950,8 +2950,8 @@ def quote(obj, *args, tag="$", **kwargs):
     if not isinstance(obj, type) and hasattr(obj, 'quote') and callable(obj.quote):
         # An INSTANCE that quotes itself renders itself -- asked before
         # callable(), because being callable does not make it a function: a
-        # Datacollator is a block with a __call__, and has no __qualname__ to
-        # render. A class is excluded: `quote(MyBlock, spec=...)` is a call to
+        # Datacollator is a datablock with a __call__, and has no __qualname__ to
+        # render. A class is excluded: `quote(MyDatablock, spec=...)` is a call to
         # render, and a Datablock class has a `quote` attribute too.
         assert len(args) == 0, f"Nonempty args for a self-quoting obj: {args}"
         assert len(kwargs) == 0, f"Nonempty kwargs for a self-quoting obj: {kwargs}"
@@ -3773,12 +3773,12 @@ class Remote:
 class SshRay:
     """A Ray head started on *host* over ssh for this session, and a tunnel to it: `remote` connects through `address`.
 
-    So that a block can be instantiated where its data are -- the datalake's
+    So that a datablock can be instantiated where its data are -- the datalake's
     host -- and interrogated from here:
 
         cluster = dbx.SshRay.session('host', python='~/envs/project/bin/python')
-        block = entry.trueinst(address=cluster.address, gitrepo='/home/me/dbx:/home/me/autopath')
-        block.hash, block.read('classes')        # forwarded to the pinned worker there
+        datablock = entry.trueinst(address=cluster.address, gitrepo='/home/me/dbx:/home/me/autopath')
+        datablock.hash, datablock.read('classes')        # forwarded to the pinned worker there
 
     *python* is the interpreter on *host* whose `ray` starts the head: its
     Ray must be the version this one is, which Ray's client requires. The
@@ -4025,7 +4025,7 @@ class Ray:
     starts:
 
         with dbx.Ray('ray://head:10001'):
-            block = entry.originst()          # its worker on head's cluster
+            datablock = entry.originst()          # its worker on head's cluster
 
     Unlike a journal, a process holds ONE Ray connection, and every Remote
     lives on it -- each pinned by an actor runtime_env of its own, so Remotes

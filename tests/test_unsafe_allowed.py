@@ -71,7 +71,7 @@ class TestUNSAFEAllowed:
 # UNSAFE_clear integration tests
 # ---------------------------------------------------------------------------
 
-class MyBlock(Datablock):
+class MyDatablock(Datablock):
     TOPICS = {'output': 'output.txt'}
     def __build__(self):
         pass
@@ -79,50 +79,50 @@ class MyBlock(Datablock):
 
 class TestUNSAFEClear:
 
-    def _make_block(self):
-        return MyBlock(datalake='/tmp/dbx_test_clear')
+    def _make_datablock(self):
+        return MyDatablock(datalake='/tmp/dbx_test_clear')
 
     def test_clear_with_override_proceeds(self):
         """UNSAFE_clear(OVERRIDE=True) must not prompt and must attempt clearing."""
-        block = self._make_block()
+        dblk = self._make_datablock()
         # Patch out the actual filesystem removal so we don't touch disk
-        with patch.object(block, 'write_journal_entry'), \
+        with patch.object(dblk, 'write_journal_entry'), \
              patch('fsspec.url_to_fs') as mock_url_to_fs:
             mock_fs = MagicMock()
             mock_url_to_fs.return_value = (mock_fs, None)
-            result = block.UNSAFE_clear(OVERRIDE=True)
+            result = dblk.UNSAFE_clear(OVERRIDE=True)
         # Should return self (fluent API)
-        assert result is block
+        assert result is dblk
 
     def test_clear_aborts_when_user_declines(self):
         """UNSAFE_clear() should return self without touching fs when user says n."""
-        block = self._make_block()
+        dblk = self._make_datablock()
         with patch('builtins.input', return_value='n'), \
              patch('fsspec.url_to_fs') as mock_url_to_fs:
-            result = block.UNSAFE_clear()
+            result = dblk.UNSAFE_clear()
         # fs operations must never be called
         mock_url_to_fs.assert_not_called()
-        assert result is block
+        assert result is dblk
 
     def test_clear_proceeds_when_user_confirms(self):
         """UNSAFE_clear() should attempt clearing when user types 'y'."""
-        block = self._make_block()
+        dblk = self._make_datablock()
         mock_fs = MagicMock()
         with patch('builtins.input', return_value='y'), \
-             patch.object(block, 'write_journal_entry'), \
-             patch.object(block, 'fs', mock_fs):
-            result = block.UNSAFE_clear()
-        assert result is block
+             patch.object(dblk, 'write_journal_entry'), \
+             patch.object(dblk, 'fs', mock_fs):
+            result = dblk.UNSAFE_clear()
+        assert result is dblk
         # The filesystem rm should have been reached
         mock_fs.rm.assert_called()
 
     def test_clear_override_does_not_call_input(self):
         """With OVERRIDE=True, input() must never be called."""
-        block = self._make_block()
+        dblk = self._make_datablock()
         with patch('builtins.input') as mock_input, \
-             patch.object(block, 'write_journal_entry'), \
+             patch.object(dblk, 'write_journal_entry'), \
              patch('fsspec.url_to_fs') as mock_url_to_fs:
             mock_fs = MagicMock()
             mock_url_to_fs.return_value = (mock_fs, None)
-            block.UNSAFE_clear(OVERRIDE=True)
+            dblk.UNSAFE_clear(OVERRIDE=True)
         mock_input.assert_not_called()

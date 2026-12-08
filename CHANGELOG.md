@@ -103,6 +103,36 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **A stack's datablocks are its datablocks, never its blocks.** Every name meaning a Datablock says so
+  (2026-12-08): `Datastack.datablock(i)`, `datablocks()`, `n_datablocks`, `__datablock__`, `valid_datablock(s)`,
+  `build_datablocks`, `find_datablocks`, `validate_datablock(s)`, `specialize_datablocks`,
+  `get_datablock_redirections`, `find_datablock_specializations`, `UNSAFE_clear_datablock(s)`,
+  `UNSAFE_copy_datablocks_from`, `UNSAFE_redirect_datablocks`, `DATABLOCK`, `DATABLOCK_SPECIALIZATIONS`,
+  `CROSS_CHECK_DATABLOCKS`, `use_datablock_specializations=`, `cross_check_datablocks=`, `InvalidDatablocksError`,
+  `Datastack.Specialization(DATABLOCK=)`, `with_datablock=`, and the private helpers and locals (`dblk`). The old
+  public names still answer, calling the new ones by name (`Datastack._RENAMED_`); a subclass declaring an old one
+  (`BLOCK`, `__block__`, `n_blocks`, `BLOCK_SPECIALIZATIONS`, ...) is warned and declares the new; the old keywords and
+  `Specialization(BLOCK=)` are taken. New entries write the new event names (`build_datablocks:end`,
+  `UNSAFE_redirect_datablocks:end`, ...). "Block" stays where it is not a Datablock: transformer blocks, API content
+  blocks, markdown blocks, bytes, an SSH `Host` block, `ray start --block`; a run of sample indices is a chunk.
+- **A stack's manifest names its `DATABLOCK=`, not its `BLOCK=`.** This moves the hash of every Datastack that is not
+  a Datatable (a table's is `TAB=`, unchanged), and of nothing else: a nested stack enters its parents by its spec.
+  `Datastack.Specialization(spec={}, topics=<its TOPICS>, legacy=['BLOCK'])` renders the old name and reaches what was
+  built before; a stack declares one to adopt its builds. dbx declares no plain stack; sctx's need one each.
+- **A stack's roll**, the record of its datablocks last found valid that `validation='cross_check'` vouches by, is
+  `.datablocks/roll` (header `n_datablocks=`), was `.blocks/manifest`: read still where there is no other, and
+  removed when the roll is recorded again or forgotten.
+- **`type` is `manifest`, and the entry's `manifest` is its `passport`.** `Datablock.manifest()` and `manifeststr()`
+  -- the text `hash` is the sha256 of -- are `type()` and `typestr()` renamed, with `get_manifest`,
+  `get_manifeststr`, `specialization_manifests` and `specialization_manifeststrs`; the old names still answer. An
+  entry records the manifest as `manifest`, was `type`, and the passport -- `dbx.journals.passport`, what
+  `dbx.journals.manifest` was: the manifest unpacked, with the anchor and hash -- as `passport`. Entries of 2026-12-07
+  recorded the passport as `manifest`: read as `passport` (`entry.pretty.passport`), their `type` as `manifest`. hyp
+  shows the passport after the cite and the manifest where the type was. No hash moves.
+- **hyp: tree datablocks laid out as their tree.** The **tree datablocks** menu shows each datablock under the one
+  whose spec nests it, indented: by the hash a passport names a child by, or, for an entry from before passports, by
+  the child's anchor and spec. A datablock nested in two is shown under both.
+
 - **An entry records its datablock's `manifest`.** What the datablock is and what it is made of: anchor, hash,
   VERSION, TOPICS -- and a stack's BLOCK, a table's TABLET, its own paths -- and its spec, every VAR field as `type`
   has it, each nested datablock as its own manifest (`dbx.journals.manifest`, `entry.pretty.manifest`). Everything

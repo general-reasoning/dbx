@@ -101,7 +101,7 @@ dblk.ops     # {'n_workers': 4}             -- operation: how it is built
 | Two datablocks that differ only in it | hold different data | are the same datablock, built differently |
 | In the journal | the `spec` column (`entry.read('spec')`, `entry.pretty.spec`) | the `ops` column (`entry.read('ops')`, `entry.pretty.ops`) |
 | `BuildJournalFrame.diff` mode | `signature`: the leaves of the spec (`spec.x`, `spec.up.spec.y`) | `ops` |
-| Passed on by a pipeline | its `VAR` builds the tree's VARs | `Block(spec=..., **self.operational)` |
+| Passed on by a pipeline | its `VAR` builds the tree's VARs | `Datablock(spec=..., **self.operational)` |
 
 The test for which kind a setting is: if changing it should give you
 different data, it is identity and goes in `VAR`; if the same data should
@@ -146,7 +146,7 @@ Every datablock maps to a fixed directory:
 | `var` | the instance's spec as that dataclass, defaults filled in | -- |
 | `VERSION` | a class's version, bumped when what it builds changes without its spec changing | yes |
 | `TOPICS` | the outputs a class declares | yes |
-| `hash` | the sha256 of the type string: class, spec, `VERSION`, `TOPICS` | -- |
+| `hash` | the sha256 of its manifest (`manifeststr`): class, spec, `VERSION`, `TOPICS` | -- |
 | `signature` | the spec's leaves, as a readable string; what a `signature` diff compares | -- |
 | `tag` | a human label (`.set(tag='TRAIN')`, or a pipeline's `module.qualname:name`); kept in the journal, out of the path unless `keyby` names it | no |
 | `description` | what the datablock is, in words (`description='...'`); kept in the journal and shown by hyp under the tag, out of the path, and out of `quote()` while `None` | no |

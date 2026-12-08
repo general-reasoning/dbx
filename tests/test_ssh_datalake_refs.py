@@ -76,7 +76,7 @@ def unreachable(monkeypatch):
 
 
 def built_on(lake, x=1):
-    """A block built on the bare-path datalake *lake*, and the reference to its last entry."""
+    """A datablock built on the bare-path datalake *lake*, and the reference to its last entry."""
     b = Built(datalake=lake, spec={'x': x})
     with BuildJournal() as journal:
         b.build()

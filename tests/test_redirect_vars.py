@@ -1,6 +1,6 @@
-"""A block whose VAR field was renamed reads the build made under the old name.
+"""A datablock whose VAR field was renamed reads the build made under the old name.
 
-Renaming a field re-keys every block of the class, though nothing about what
+Renaming a field re-keys every datablock of the class, though nothing about what
 it computes has changed. `redirect_vars={current: historical}` reconstructs
 the old identity by rendering each renamed field under its historical name --
 and in the historical sort order, which a rename can change.
@@ -74,7 +74,7 @@ class TestTheReconstructedIdentity:
     def test_the_rename_is_a_new_identity(self, tmp_path):
         assert new(tmp_path).hash != old(tmp_path).hash
 
-    def test_it_is_the_old_blocks_hash(self, tmp_path):
+    def test_it_is_the_old_datablocks_hash(self, tmp_path):
         assert new(tmp_path).get_hash(SP) == old(tmp_path).hash
         assert new(tmp_path).get_typestr(SP) == old(tmp_path).typestr()
 
@@ -86,7 +86,7 @@ class TestTheReconstructedIdentity:
         pretty = new(tmp_path).get_signaturestr(SP, pretty=True)
         assert "'layer'" in pretty and "'feature'" not in pretty
 
-    def test_it_is_not_refused_as_the_blocks_own_identity(self, tmp_path):
+    def test_it_is_not_refused_as_the_datablocks_own_identity(self, tmp_path):
         assert new(tmp_path)._specialization_mismatch_(SP) is None
 
     def test_it_keys_apart_from_the_plain_specialization(self):
@@ -99,20 +99,20 @@ class TestReadingThroughIt:
     def test_the_old_build_is_read(self, tmp_path):
         built = old(tmp_path)
         built.build()
-        block = new(tmp_path).specialize()
-        assert block.specialization == SP
-        assert block.path('features') == built.path('features')
-        assert block.read('features') == 'features-final-0.5'
-        assert block.valid() is True
+        dblk = new(tmp_path).specialize()
+        assert dblk.specialization == SP
+        assert dblk.path('features') == built.path('features')
+        assert dblk.read('features') == 'features-final-0.5'
+        assert dblk.valid() is True
 
     def test_the_found_row_carries_it(self, tmp_path):
         """A SpecializationRow is a Specialization too: it must hash as the declared one."""
         old(tmp_path).build()
-        block = new(tmp_path)
-        row = block.find_specialization()
+        dblk = new(tmp_path)
+        row = dblk.find_specialization()
         assert row and row.redirect_vars == {'feature': 'layer'}
         assert row.key == SP.key
-        assert block.get_hash(row) == block.get_hash(SP) == old(tmp_path).hash
+        assert dblk.get_hash(row) == dblk.get_hash(SP) == old(tmp_path).hash
 
 
 class TestTheDeclaration:
@@ -130,7 +130,7 @@ class TestTheDeclaration:
 
 
 # ---------------------------------------------------------------------------
-# topics=SAME: a rename of a block whose TOPICS the instance computes.
+# topics=SAME: a rename of a datablock whose TOPICS the instance computes.
 # ---------------------------------------------------------------------------
 
 from dbx.datablocks import SAME, forward_property  # noqa: E402
@@ -156,7 +156,7 @@ class OldColumns(Datablock):
 
 
 class NewColumns(OldColumns):
-    """The same block, its field renamed: no class-level declaration can name its topics."""
+    """The same datablock, its field renamed: no class-level declaration can name its topics."""
 
     @dataclass
     class VAR(Datablock.VAR):

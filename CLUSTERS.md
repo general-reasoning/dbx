@@ -402,7 +402,7 @@ says nothing.
 - **Options** are the kind's, and are refused at `runner(...)` when it does not take them -- a
   misspelling fails before anything is sent. `n_gpus` defaults to the pipeline's `n_gpus`, or 0.
 - **A shell command:** `LAMBDA.submit(command, **options)`, the same Job without a
-  pipeline; journaled only when given `block=`. `LAMBDA.job(command, **options)` is its manifest.
+  pipeline; journaled only when given `datablock=`. `LAMBDA.job(command, **options)` is its manifest.
 
 #### Kube options (`KubeCluster.job`)
 
@@ -625,8 +625,8 @@ locks datablocks in a Postgres database named by `DBX_DB`:
   `UNSAFE_copy_from` (and a shared lock on its source), `UNSAFE_redirect`,
   `UNSAFE_clear_redirection`, `UNSAFE_consolidate_redirection`, a still's `UNSAFE_done`.
   `UNSAFE_ship` takes a shared lock on the datablock and an exclusive one on where it ships to.
-  `UNSAFE_ship_tag` and `UNSAFE_ship_redirect` ship through it, and a stack's `UNSAFE_*_blocks`
-  methods lock each block they write.
+  `UNSAFE_ship_tag` and `UNSAFE_ship_redirect` ship through it, and a stack's `UNSAFE_*_datablocks`
+  methods lock each datablock they write.
 - With `DBX_DB` unset, every lock is a no-op and nothing else changes. With it set and the database
   unreachable, the first lock raises, saying how to bring the database up or unset `DBX_DB`.
 
@@ -857,7 +857,7 @@ dbx.pprint "$C.job('nvidia-smi', n_gpus=1)"                  # its manifest, not
 dbx.pprint "$C.sync('/mnt/team-x/code')"         # a tree onto the cluster's storage; workdirs= does this for a run
 ```
 
-`submit` journals nothing unless given `block=`: it is a shell command, not a pipeline run.
+`submit` journals nothing unless given `datablock=`: it is a shell command, not a pipeline run.
 
 **Over several clusters** (`dbx.kube`; consoles too).
 

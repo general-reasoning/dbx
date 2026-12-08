@@ -22,7 +22,7 @@ from sklearn.metrics import classification_report
 
 import dbx
 from dbx.datablocks import DATADICT, DATAFILE, Datablock, forward_property
-from dbx.datastacks import InvalidBlocksError
+from dbx.datastacks import InvalidDatablocksError
 from dbx.datatables import Datacollator
 from dbx.featuretables import Featuretable, Featuretablet
 from dbx.dataparts import MappedDatatable
@@ -144,7 +144,7 @@ def signal_matrix(collator: Datacollator,
     if not collator.signal_pairs:
         raise ValueError("signal_matrix: the collator declares no signals")
 
-    blocks, layout = [], []
+    dblks, layout = [], []
     for pair in collator.signal_pairs:
         raw = _pair_array_(collator, data, pair, allow_none=allow_none)
         if raw is None:
@@ -163,19 +163,19 @@ def signal_matrix(collator: Datacollator,
         if reduction is not None:
             arr = reduce_signal_np(arr, reduction)
         flat = arr.reshape(len(arr), -1)
-        blocks.append(flat)
+        dblks.append(flat)
         # A triple's column is named with its key, so the layout still says
         # which entry a coefficient came from.
         layout.append((pair[0], '.'.join(_flat_parts_(pair[1:])), int(flat.shape[1])))
 
-    rows = {b.shape[0] for b in blocks}
+    rows = {b.shape[0] for b in dblks}
     if len(rows) != 1:
         raise ValueError(
             f"signal_matrix: signal pairs disagree on sample count: "
-            f"{ {p: b.shape[0] for p, b in zip(collator.signal_pairs, blocks)} }"
+            f"{ {p: b.shape[0] for p, b in zip(collator.signal_pairs, dblks)} }"
         )
 
-    X = blocks[0] if len(blocks) == 1 else np.concatenate(blocks, axis=1)
+    X = dblks[0] if len(dblks) == 1 else np.concatenate(dblks, axis=1)
     if X.dtype != object:
         X = np.asarray(normalize_features(X, normalization), dtype=np.float32)
     return X, layout
@@ -256,7 +256,7 @@ def _label_key_(label):
 
 
 def check_probe_inputs(probe, table=None) -> None:
-    """Raise `InvalidBlocksError` here, in the parent, before any worker starts, when a tablet a probe will read is not valid.
+    """Raise `InvalidDatablocksError` here, in the parent, before any worker starts, when a tablet a probe will read is not valid.
 
     A worker reading an invalid tablet fails far from the cause -- a missing shard
     index, one traceback per worker -- and says nothing of why. The tables
@@ -276,15 +276,15 @@ def check_probe_inputs(probe, table=None) -> None:
     else:
         owners[id(table)] = (table, list(collator.slices(table)) if collator is not None else [])
     for owner, slices in owners.values():
-        if not hasattr(owner, 'valid_blocks') or not (getattr(owner, 'n_tablets', 0) or 0):
+        if not hasattr(owner, 'valid_datablocks') or not (getattr(owner, 'n_tablets', 0) or 0):
             continue
-        # A pullback's whole tablets are another table's: its manifest cannot vouch for them, so every one is asked.
+        # A pullback's whole tablets are another table's: its roll cannot vouch for them, so every one is asked.
         how = dict(validation='valid') if isinstance(owner, MappedDatatable) else {}
-        invalid = list(owner.valid_blocks(parallelization=probe.parallelization, n_workers=probe.n_workers,
+        invalid = list(owner.valid_datablocks(parallelization=probe.parallelization, n_workers=probe.n_workers,
                                           false_only=True, **how).index)
         if invalid:
             copies = isinstance(owner, MappedDatatable) and any(owner.datamap.whole(i) is None for i in invalid)
-            raise InvalidBlocksError(owner, invalid,
+            raise InvalidDatablocksError(owner, invalid,
                                      reader=f"{probe.anchorkeypath}: reading {slices} from its tablets"
                                             + ("; a pullback's copies are built by it: build_tree()" if copies else ""))
 
@@ -302,10 +302,10 @@ class TabletAffineLogisticCallable:
         collator = var.collator
         skip_missing = getattr(collator.var, 'skip_missing', False) or getattr(var, 'skip_missing', False)
 
-        block = self.table if self.tablet_idx is None else self.table.tablet(self.tablet_idx)
-        tag = getattr(block, 'tag', None)
-        data = block.data(*collator.slices(), concat=True)
-        del block
+        dblk = self.table if self.tablet_idx is None else self.table.tablet(self.tablet_idx)
+        tag = getattr(dblk, 'tag', None)
+        data = dblk.data(*collator.slices(), concat=True)
+        del dblk
 
         X, layout = signal_matrix(
             collator, data,
@@ -762,9 +762,9 @@ class TabletColumnStatsCallable:
         normalization = self.probe.var.normalization
         signals = set(collator.signal_pairs)
 
-        block = table if self.tablet_idx is None else table.tablet(self.tablet_idx)
-        data = block.data(*collator.slices(), concat=True)
-        del block
+        dblk = table if self.tablet_idx is None else table.tablet(self.tablet_idx)
+        data = dblk.data(*collator.slices(), concat=True)
+        del dblk
 
         columns, counts = {}, set()
         for pair in collator.signal_pairs + collator.label_pairs:
@@ -816,7 +816,7 @@ class FeatureStatsProbe(Datablock):
     only when the tablets are equal-sized, and a median or a min never is.
 
     Signal columns are described after `normalize_features` with
-    `VAR.normalization`, one column at a time; labels as they are. A block
+    `VAR.normalization`, one column at a time; labels as they are. A datablock
     that thresholds against these statistics (`BipolarFeaturetablet`) must
     normalize its values the same way, and reads the mode from here to do so.
 

@@ -155,7 +155,7 @@ All three of these read the journal and write nothing:
 
 A row is truthy when it resolved, so `[r for r in dblk.specializations() if not r]`
 lists the misses. Its `why` is specific: a pin that does not hold
-(`it is for window='hann' and this block has window='hamming'`), no journal
+(`it is for window='hann' and this datablock has window='hamming'`), no journal
 entry with the reconstructed hash, or an entry whose data has since been
 removed.
 

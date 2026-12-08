@@ -583,7 +583,7 @@ def test_a_disabled_menu_does_not_open():
 
 @pytest.fixture
 def menu(monkeypatch):
-    """An open dropdown of three blocks, drawn once so that its rows are where a click finds them."""
+    """An open dropdown of three datablocks, drawn once so that its rows are where a click finds them."""
     import pygame
     from hyp import app as app_mod
     from hyp.app import Dropdown
@@ -593,7 +593,7 @@ def menu(monkeypatch):
     monkeypatch.setattr(app_mod, "_copy_", lambda text: copied.append(text) or True)
     lake = "/lake"
     items = [(f"A/{k}", f"{lake}/A/{k}") for k in ("1111aaaa", "2222bbbb", "3333cccc")]
-    d = Dropdown("blocks", items, picked.append, copy=lambda p: p[len(lake) + 1 :], copy_hint="right-click: copy anchorkey")
+    d = Dropdown("datablocks", items, picked.append, copy=lambda p: p[len(lake) + 1 :], copy_hint="right-click: copy anchorkey")
     d.button = pygame.Rect(10, 10, 60, 16)
     d.open = True
     font = pygame.font.Font(None, 16)
@@ -652,7 +652,7 @@ def test_without_copy_a_right_click_is_not_the_menus(menu):
     from hyp.app import Dropdown
 
     d, copied, picked, font = menu
-    plain = Dropdown("blocks", d.items, picked.append)
+    plain = Dropdown("datablocks", d.items, picked.append)
     plain.button, plain.open = d.button, True
     plain.draw_list(pygame.Surface((400, 300)), font)
     assert not click(plain, 3, 1)

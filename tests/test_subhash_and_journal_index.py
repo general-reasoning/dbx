@@ -11,7 +11,7 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-class SampleBlock(Datablock):
+class SampleDatablock(Datablock):
     VERSION = 1
     TOPICS = {'output': 'output.txt'}
 
@@ -25,61 +25,61 @@ class SampleBlock(Datablock):
 
 
 def test_signature_and_norm_alias(tmp_path):
-    block = SampleBlock(datalake=str(tmp_path))
-    assert block.signaturestr() == block.normstr()
-    assert "(spec={'param': 'value'})" in block.signaturestr()
+    dblk = SampleDatablock(datalake=str(tmp_path))
+    assert dblk.signaturestr() == dblk.normstr()
+    assert "(spec={'param': 'value'})" in dblk.signaturestr()
 
 
 def test_signature_and_hashes(tmp_path):
-    block = SampleBlock(datalake=str(tmp_path))
-    sig = block.signaturestr()
-    tp = block.typestr()
+    dblk = SampleDatablock(datalake=str(tmp_path))
+    sig = dblk.signaturestr()
+    tp = dblk.typestr()
 
     assert sig in tp
-    assert f"version={block.version}" in tp
+    assert f"version={dblk.version}" in tp
     assert "topic:output=output.txt" in tp
 
     expected_hash = hashlib.sha256(tp.encode()).hexdigest()
     expected_code = hashlib.sha256(sig.encode()).hexdigest()
 
-    assert block.hash == expected_hash
-    assert block.code == expected_code
-    assert block.subhash == expected_code
+    assert dblk.hash == expected_hash
+    assert dblk.code == expected_code
+    assert dblk.subhash == expected_code
 
 
 def test_super_properties_removed(tmp_path):
-    block = SampleBlock(datalake=str(tmp_path))
-    assert not hasattr(block, 'superhash')
-    assert not hasattr(block, 'supernorm')
-    assert not hasattr(block, 'supersignature')
-    assert not hasattr(block, 'bid')
+    dblk = SampleDatablock(datalake=str(tmp_path))
+    assert not hasattr(dblk, 'superhash')
+    assert not hasattr(dblk, 'supernorm')
+    assert not hasattr(dblk, 'supersignature')
+    assert not hasattr(dblk, 'bid')
 
 
 def test_journal_writing_and_indexing(tmp_path):
-    block = SampleBlock(datalake=str(tmp_path))
-    block.build()
+    dblk = SampleDatablock(datalake=str(tmp_path))
+    dblk.build()
 
     # Test standard journal call without index
-    j_default = block.buildjournal()
+    j_default = dblk.buildjournal()
     assert isinstance(j_default, BuildJournalFrame)
     assert 'code' in j_default.columns
     assert 'signature' in j_default.columns
     assert 'superhash' not in j_default.columns
 
     # Test journal with index='hash'
-    j_indexed_hash = block.buildjournal(index='hash')
+    j_indexed_hash = dblk.buildjournal(index='hash')
     assert j_indexed_hash.index.name == 'hash'
-    assert block.hash in j_indexed_hash.index
+    assert dblk.hash in j_indexed_hash.index
 
     # Test standalone journal function with index='code'
-    j_indexed_code = journal(SampleBlock, datalake=str(tmp_path), index='code')
+    j_indexed_code = journal(SampleDatablock, datalake=str(tmp_path), index='code')
     assert j_indexed_code.index.name == 'code'
-    assert block.code in j_indexed_code.index
+    assert dblk.code in j_indexed_code.index
 
 
 def test_invalid_index_raises_keyerror(tmp_path):
-    block = SampleBlock(datalake=str(tmp_path))
-    block.build()
+    dblk = SampleDatablock(datalake=str(tmp_path))
+    dblk.build()
 
     with pytest.raises(KeyError):
-        block.buildjournal(index='non_existent_column')
+        dblk.buildjournal(index='non_existent_column')

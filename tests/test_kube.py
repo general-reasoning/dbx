@@ -429,13 +429,13 @@ def _events_(dblk):
 class TestSubmit:
     def test_a_dry_run_contacts_nothing_and_journals_nothing(self, cluster, kubectl, tmp_path):
         b = Leaf(datalake=str(tmp_path))
-        run = cluster.submit('true', block=b, dry_run=True)
+        run = cluster.submit('true', dblk=b, dry_run=True)
         assert kubectl.calls == [] and run.job is None and run.status() == 'dry-run'
         assert _events_(b) == [] and run.record['manifest']['kind'] == 'Job'
 
     def test_a_submission_is_journaled_with_its_whole_record(self, cluster, kubectl, tmp_path):
         b = Leaf(datalake=str(tmp_path))
-        run = cluster.submit('echo hi', block=b, n_gpus=1)
+        run = cluster.submit('echo hi', dblk=b, n_gpus=1)
         assert kubectl.created[0]['metadata']['name'] == run.job
         j = b.buildjournal()
         [row] = j[j['event'] == 'job:submit'].to_dict('records')
@@ -446,13 +446,13 @@ class TestSubmit:
 
     def test_wait_journals_the_end_once(self, cluster, kubectl, tmp_path):
         b = Leaf(datalake=str(tmp_path))
-        run = cluster.submit('true', block=b)
+        run = cluster.submit('true', dblk=b)
         kubectl.conditions = ['Complete']
         assert run.wait(poll=0) and run.wait(poll=0)
         assert _events_(b) == ['job:submit', 'job:complete']
 
     def test_wait_says_what_changes(self, cluster, kubectl, tmp_path, capsys):
-        run = cluster.submit('true', block=Leaf(datalake=str(tmp_path)))
+        run = cluster.submit('true', dblk=Leaf(datalake=str(tmp_path)))
         kubectl.conditions = ['Pending']
         run._say_(run.status(), 0, said := {})
         run._say_(run.status(), 60, said)                    # nothing changed: nothing said
@@ -466,7 +466,7 @@ class TestSubmit:
 
     def test_a_failed_job_raises_with_its_log_and_journals_the_error(self, cluster, kubectl, tmp_path):
         b = Leaf(datalake=str(tmp_path))
-        run = cluster.submit('true', block=b)
+        run = cluster.submit('true', dblk=b)
         kubectl.conditions = ['Failed']
         with pytest.raises(RuntimeError, match='boom'):
             run.wait(poll=0)
@@ -476,7 +476,7 @@ class TestSubmit:
         monkeypatch.setattr(kube, '_kubectl_', FakeKubectl(fail_create=True))
         b = Leaf(datalake=str(tmp_path))
         with pytest.raises(RuntimeError, match='forbidden'):
-            cluster.submit('true', block=b)
+            cluster.submit('true', dblk=b)
         assert _events_(b) == ['job:submit', 'job:fail']
 
     def test_status_reads_the_jobs_conditions(self, cluster, kubectl):
@@ -641,7 +641,7 @@ class TestWatching:
         assert 'written there' in _printed_(row.output)
         assert 'written there' in _printed_(lambda: row.output(basename='master'))
 
-    def test_the_runs_of_a_block_come_back_from_its_journal(self, cluster, kubectl, tmp_path):
+    def test_the_runs_of_a_datablock_come_back_from_its_journal(self, cluster, kubectl, tmp_path):
         p = Single(datalake=str(tmp_path))
         first = p.runner(cluster).build_tree()
         kubectl.conditions = ['Complete']
@@ -896,7 +896,7 @@ class TestRunner:
 
     def test_runs_journaled_on_the_entry_before_are_still_found(self, cluster, kubectl, tmp_path):
         p = Single(datalake=str(tmp_path))
-        old = cluster.submit('true', block=p.entry)    # the layout of before: submit:* on the entry
+        old = cluster.submit('true', dblk=p.entry)    # the layout of before: submit:* on the entry
         new = p.runner(cluster).build_tree()
         assert [r.id for r in p.runner().runs()] == [old.id, new.id]
         assert [r.id for r in dbx.runner(Leaf, datalake=str(tmp_path)).runs()] == [old.id, new.id]

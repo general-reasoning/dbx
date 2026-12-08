@@ -563,6 +563,60 @@ def _fields_of_(node):
     return node['spec'] if isinstance(node, _BlockType_) else node
 
 
+# The events that record a datablock's data: built, copied in, adopted (`Datablock.SPECIALIZATION_EVENTS`, and a
+# partial copy's).
+_RECORDING_EVENTS_ = ('build:end', 'UNSAFE_copy_from:END', 'UNSAFE_redirect', 'UNSAFE_copy_from:PARTIAL')
+
+
+def _recordings_(anchor, hash, *, tag, version, keyby, datalake, storage_options, log=None) -> pd.DataFrame:
+    """The entries that record the data of the datablock *anchor*, *hash*: oldest first, each with `when`, a Timestamp."""
+    try:
+        j = BuildJournal.read_hash(anchor, hash, tag=tag, version=version, keyby=keyby, datalake=datalake,
+                                   storage_options=storage_options, log=log)
+    except FileNotFoundError:
+        j = None
+    if j is None or len(j) == 0 or 'event' not in j.columns:
+        return pd.DataFrame(columns=['event', 'when'])
+    j = pd.DataFrame(j[j['event'].isin(_RECORDING_EVENTS_)])
+    j['when'] = _journal_datetimes_(j['datetime'])
+    return j.dropna(subset=['when']).sort_values('when')
+
+
+def _computed_at_(records: pd.DataFrame, *, datalake, storage_options, _depth: int = 0):
+    """When the data *records* -- `_recordings_` -- say a datablock holds was computed, as near as the journal says.
+
+    Its first build or copy. A datablock that only adopted its data -- its first record an `UNSAFE_redirect`,
+    a specialization installed -- holds what the datablock it redirects to computed: followed there, through
+    the paths that adoption recorded (`BuildJournal.owner_entry`), and so on. Its first record, when the trail ends.
+    """
+    if records.empty:
+        return None
+    built = records[records['event'] != 'UNSAFE_redirect']
+    if len(built):
+        return built['when'].iloc[0]
+    first = records.iloc[0]
+    found = []
+    if _depth < 8:
+        try:
+            paths = ast.literal_eval(str(first.get('paths'))) if first.get('paths') is not None else {}
+        except (ValueError, SyntaxError):
+            paths = {}
+        owners = {}
+        for _, path in BuildJournal._flat_paths_(paths if isinstance(paths, dict) else {}):
+            owner = BuildJournal.owner_entry(path, datalake=datalake, storage_options=storage_options)
+            column = functools.partial(BuildJournalEntry.column, owner) if owner is not None else None
+            if owner is not None and (column('anchor'), column('hash')) != (first.get('anchor'), first.get('hash')):
+                owners[(column('anchor'), column('hash'))] = owner
+        for (anchor, hash), owner in owners.items():
+            column = functools.partial(BuildJournalEntry.column, owner)
+            theirs = _recordings_(anchor, hash, tag=column('tag'), version=column('version'), keyby=column('keyby'),
+                                  datalake=column('datalake') or datalake, storage_options=storage_options)
+            when = _computed_at_(theirs, datalake=datalake, storage_options=storage_options, _depth=_depth + 1)
+            if when is not None:
+                found.append(when)
+    return min(found) if found else first['when']
+
+
 def _doc_args_(marker) -> list:
     """A marker's documentation as call arguments: `doc=...`, `over={...}`. No identity holds them."""
     doc, over = marker.__dict__.get('doc'), marker.__dict__.get('over')
@@ -8966,23 +9020,24 @@ class Datablock:
         return False
 
     def _records_by_(self, specialization, when) -> list:
-        """When this block, as *specialization* renders it, was built, copied in or adopted by *when*: newest first."""
+        """When the data of this block, as *specialization* renders it -- None: as it is -- was computed, for each
+        entry by *when* that built, copied in or adopted it (`_computed_at_` of the records to that entry): newest first."""
+        j = self._recordings_of_(specialization)
+        j = j[j['when'] <= when]
+        out = [_computed_at_(j.iloc[:i + 1], datalake=self.datalake, storage_options=self.storage_options)
+               for i in range(len(j))]
+        return sorted({t for t in out if t is not None}, reverse=True)
+
+    def _recordings_of_(self, specialization) -> pd.DataFrame:
+        """`_recordings_` of this block, as *specialization* renders it -- None: as it is."""
         if specialization is None:
             anchor, hash, tag, version = self.anchor, self.hash, self.tag, getattr(self, 'VERSION', None)
         else:
             anchor, hash = self._specialization_anchor_(specialization), self.get_hash(specialization)
             tag = self._specialization_tag_(specialization)
             version = getattr(self, 'VERSION', None) if specialization.version is ABSENT else specialization.version
-        try:
-            j = BuildJournal.read_hash(anchor, hash, tag=tag, version=version, keyby=self.keyby,
-                                       datalake=self.datalake, storage_options=self.storage_options, log=self.log)
-        except FileNotFoundError:
-            return []
-        if j is None or len(j) == 0 or 'event' not in j.columns:
-            return []
-        events = (*self.SPECIALIZATION_EVENTS, *self.PARTIAL_SPECIALIZATION_EVENTS)
-        times = _journal_datetimes_(j[j['event'].isin(events)]['datetime'])
-        return sorted((t for t in times if not pd.isna(t) and t <= when), reverse=True)
+        return _recordings_(anchor, hash, tag=tag, version=version, keyby=self.keyby, datalake=self.datalake,
+                            storage_options=self.storage_options, log=self.log)
 
     def _specialization_anchor_(self, specialization):
         """The anchor whose journal *specialization*'s narrower block is looked for in."""
@@ -9247,11 +9302,11 @@ class Datablock:
         return not any(self.valid_path(self.__path__(t)) for t in topics)
 
     def _first_recorded_(self, specialization, entry):
-        """When *specialization*'s identity of this block was first built, copied in or adopted: its data's age, as near
-        as its journal says -- not *entry*'s, a later adoption of it, when the nested blocks it was computed from may
-        have changed since."""
-        times = self._records_by_(specialization, pd.Timestamp.max)
-        return times[-1] if times else self._entry_time_(entry)
+        """When the data *specialization*'s identity of this block holds was computed (`_computed_at_`) -- not when
+        *entry*, a later adoption of it, was written: the nested blocks it was computed from may have changed since."""
+        when = _computed_at_(self._recordings_of_(specialization), datalake=self.datalake,
+                             storage_options=self.storage_options)
+        return when if when is not None else self._entry_time_(entry)
 
     @staticmethod
     def _entry_time_(entry):

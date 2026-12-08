@@ -190,3 +190,24 @@ def test_a_recorded_signature_reads_back_and_a_diff_shows_what_moved_under_a_con
     two = evaluation(url).build_tree()
     d = BuildJournal.diff([one.hash, two.hash], anchor='Eval', datalake=url)
     assert d.loc['spec.model.version'].tolist() == ['1', '2']
+
+
+class Renamed(Eval):
+    """Eval, its builds once filed under the anchor 'OldEval'."""
+    SPECIALIZATIONS = [Datablock.Specialization(spec={}, topics=SAME, anchor='OldEval')]
+
+
+def test_an_adoption_from_before_is_dated_by_the_build_it_adopted(tmp_path, before, monkeypatch):
+    """Built over VERSION 1, then -- the child bumped and built since -- adopted under another identity, the hole
+    as it was: dated by the adoption, the child would look the one it read; dated by the build, it is not."""
+    url = str(tmp_path)
+    model = lambda: Model(datalake=url, anchor='Model', spec={'n': 1})
+    with before:
+        Eval(datalake=url, anchor='OldEval', spec={'model': model()}).build_tree()
+        monkeypatch.setattr(Model, 'VERSION', '2')
+        model().build()
+        adopted = Renamed(datalake=url, anchor='Eval', spec={'model': model()})
+        adopted.build_tree()
+        assert adopted.redirected(), "before, the stale build was adopted"
+    new = Renamed(datalake=url, anchor='Eval', spec={'model': model()})
+    assert new.find_specialization() is None

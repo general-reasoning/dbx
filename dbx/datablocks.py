@@ -25,6 +25,7 @@ import copy
 import copyreg
 from dataclasses import dataclass, field, fields, asdict, replace
 import datetime
+import errno
 import fcntl
 import functools
 import itertools
@@ -3343,31 +3344,49 @@ class Datablock:
         self.log.detailed(f"{self.anchor}: topic {'/'.join(topicpath)} valid: {valid}")
         return valid
 
+    # How many times `_unpack_shipped_` tries again after an ESTALE or ENOENT: another process unpacking the same archive.
+    UNPACK_RETRIES = 5
+
     def _unpack_shipped_(self, path: str) -> bool:
         """Unpack a directory `UNSAFE_ship(pack=True)` sent to *path* -- `<path>` + `PACK_SUFFIX` beside it, on a
         local filesystem -- into place: into a sibling first, then swapped in for whatever is at *path*, the archive
-        removed, under a lock, so concurrent checks unpack it once, and the lock's file removed too; journaled
-        `UNSAFE_ship:unpacked`. Whether it unpacked one."""
+        removed, under a lock, so concurrent checks unpack it once; journaled `UNSAFE_ship:unpacked`. Whether it
+        unpacked one.
+
+        The lock's file, `<archive>.lock`, stays: removed, a process that had opened it and waits on it -- two runs
+        starting together on one shipped topic -- holds a file that is gone, which over NFS is `ESTALE`, not a
+        lock, and one arriving after would lock a new file beside it. An `ESTALE` or `ENOENT` while locking or
+        unpacking is taken for another process at it: once the archive is gone, that one has unpacked it; until
+        then, this one tries again, `UNPACK_RETRIES` times.
+        """
         archive = path.rstrip('/') + PACK_SUFFIX
         if 'file' not in self.fs.protocol or not os.path.isfile(archive):
             return False
-        with open(f"{archive}.lock", 'w') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            if not os.path.isfile(archive):
-                return False                  # another process unpacked it while this one waited
-            fresh = f"{path.rstrip('/')}.unpack-{os.getpid()}"
-            shutil.rmtree(fresh, ignore_errors=True)
-            with tarfile.open(archive) as tar:
-                tar.extractall(fresh, filter='data')
-            if os.path.lexists(path):
-                stale = f"{path.rstrip('/')}.stale-{os.getpid()}"
-                os.rename(path, stale)
-                shutil.rmtree(stale, ignore_errors=True)
-            os.rename(fresh, path)
-            os.remove(archive)
-            # A process waiting on the lock finds the archive gone and leaves; one arriving later finds no archive
-            # and never takes it.
-            os.remove(f"{archive}.lock")
+        for attempt in range(self.UNPACK_RETRIES + 1):
+            try:
+                with open(f"{archive}.lock", 'a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if not os.path.isfile(archive):
+                        return False                  # another process unpacked it while this one waited
+                    fresh = f"{path.rstrip('/')}.unpack-{uuid.uuid4().hex[:8]}"
+                    shutil.rmtree(fresh, ignore_errors=True)
+                    with tarfile.open(archive) as tar:
+                        tar.extractall(fresh, filter='data')
+                    if os.path.lexists(path):
+                        stale = f"{path.rstrip('/')}.stale-{uuid.uuid4().hex[:8]}"
+                        os.rename(path, stale)
+                        shutil.rmtree(stale, ignore_errors=True)
+                    os.rename(fresh, path)
+                    os.remove(archive)
+                break
+            except OSError as e:
+                if e.errno not in (errno.ESTALE, errno.ENOENT) or attempt == self.UNPACK_RETRIES:
+                    raise
+                self.log.warning(f"{self.anchor}: unpacking {archive}: {e} -- another process at it? "
+                                 f"trying again ({attempt + 1}/{self.UNPACK_RETRIES})")
+                time.sleep(1 + attempt)
+                if not os.path.isfile(archive):
+                    return False                      # it has unpacked it
         self.log.info(f"{self.anchor}: unpacked {archive} into {path}")
         self.write_journal_entry(event="UNSAFE_ship:unpacked", note=path, inline_note=True)
         return True

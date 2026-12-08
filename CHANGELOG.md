@@ -243,6 +243,12 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Two runs unpacking one shipped topic no longer kill one of them.** `UNSAFE_ship(pack=True)`'s archive is unpacked by
+  the first check that finds it, under a lock on `<archive>.lock`; the lock's file was removed afterwards, so a run
+  waiting on it held a file that was gone -- `OSError: [Errno 116] Stale file handle` on Lambda's NFS. The file now
+  stays, unpack directories are named uniquely across hosts, and an `ESTALE` or `ENOENT` while locking or unpacking
+  is taken for another process at it: the archive gone, it has unpacked it; else tried again (`UNPACK_RETRIES`).
+
 - hyp: **diff entry datablocks** could not compare them -- `time data "2026-12-07 10:19:36.087322" doesn't match
   format` -- given the window's rows, every value a string: it is given them as read.
 

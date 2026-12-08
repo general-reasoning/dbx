@@ -332,8 +332,64 @@ def test_a_packed_directory_arrives_as_one_archive_and_its_first_check_there_unp
     assert there.valid()
     assert (configs / 'data' / 'bc.yaml').read_text() == 'source: abfss://x\n'
     assert not pathlib.Path(str(configs) + PACK_SUFFIX).exists()
-    assert not pathlib.Path(str(configs) + PACK_SUFFIX + '.lock').exists()
+    # The lock's file stays: removed, a process waiting on it held a file that was gone -- ESTALE over NFS.
+    assert pathlib.Path(str(configs) + PACK_SUFFIX + '.lock').exists()
     assert there.read('facts') == {'windows': 321337}
+
+
+def _shipped_packed_(block, tmp_path):
+    there = Cfg(datalake=str(tmp_path / 'there'))
+    block.UNSAFE_ship({t: there.path(t) for t in ('configs', 'facts')}, OVERRIDE=True, show_progress=False, pack=True)
+    return there
+
+
+def test_a_stale_lock_while_another_process_unpacks_is_waited_out(block, tmp_path, monkeypatch):
+    """Two runs on one shipped topic: the other unpacks it, and this one's lock goes stale (NFS) -- not an error."""
+    import errno
+    import fcntl
+    from dbx import datablocks
+    there = _shipped_packed_(block, tmp_path)
+    other = Cfg(datalake=str(tmp_path / 'there'))
+    real = fcntl.flock
+
+    def flock(f, op):
+        monkeypatch.setattr(datablocks.fcntl, 'flock', real)
+        assert other._unpack_shipped_(other.path('configs'))          # the other run, first
+        raise OSError(errno.ESTALE, 'Stale file handle')
+    monkeypatch.setattr(datablocks.fcntl, 'flock', flock)
+    monkeypatch.setattr(datablocks.time, 'sleep', lambda s: None)
+    assert there._unpack_shipped_(there.path('configs')) is False
+    assert there.valid() and (pathlib.Path(there.path('configs')) / 'data' / 'bc.yaml').is_file()
+
+
+def test_a_stale_lock_with_the_archive_still_there_is_tried_again(block, tmp_path, monkeypatch):
+    import errno
+    import fcntl
+    from dbx import datablocks
+    there = _shipped_packed_(block, tmp_path)
+    real, calls = fcntl.flock, []
+
+    def flock(f, op):
+        calls.append(op)
+        if len(calls) == 1:
+            raise OSError(errno.ESTALE, 'Stale file handle')
+        return real(f, op)
+    monkeypatch.setattr(datablocks.fcntl, 'flock', flock)
+    monkeypatch.setattr(datablocks.time, 'sleep', lambda s: None)
+    assert there._unpack_shipped_(there.path('configs')) is True and len(calls) == 2
+    assert there.valid()
+
+
+def test_another_os_error_while_unpacking_is_raised(block, tmp_path, monkeypatch):
+    import errno
+    from dbx import datablocks
+    there = _shipped_packed_(block, tmp_path)
+
+    def flock(f, op):
+        raise OSError(errno.EACCES, 'Permission denied')
+    monkeypatch.setattr(datablocks.fcntl, 'flock', flock)
+    with pytest.raises(PermissionError):
+        there._unpack_shipped_(there.path('configs'))
 
 
 def test_a_packed_directory_shipped_again_replaces_the_one_unpacked_before(block, tmp_path):

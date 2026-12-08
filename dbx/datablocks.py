@@ -609,18 +609,67 @@ def _trying_old_identities_() -> bool:
 
 
 def takes_old_identities(method):
-    """*method* taking `old_identities=`, False by default: True tries old identities while it runs.
+    """*method* taking `old_identities=`, False by default: True searches a datablock's past exhaustively while it runs.
 
     A datablock's old identity -- what every build from before dbx 2026-12-08 is filed under -- renders its nested
     datablocks by their spec alone. Searching it is off by default, as it is slow: a build found there is adopted
-    only after its nested datablocks' journals say it is not stale (`Datablock._nested_held_`). Turn it on to adopt
-    such builds, once per datablock: what is adopted is recorded, and later constructions read it.
+    only after its nested datablocks' journals say it is not stale (`Datablock._nested_held_`); and a past filed
+    nowhere its hash says is looked for in its anchor's whole journal (`_hash_journal_`). Turn it on to adopt such
+    builds, once per datablock: what is adopted is recorded, and later constructions read it.
     """
     @functools.wraps(method)
     def wrapper(self, *args, old_identities: bool = False, **kwargs):
         with _old_identities_(old_identities):
             return method(self, *args, **kwargs)
     return wrapper
+
+
+# Anchors' whole journals, `{(datalake, anchor): frame or None}`, read once and shared by every datablock while a
+# tree call runs (`shares_anchor_journals`); `[depth, {...}]`. Process-wide, as `_OLD_IDENTITIES_` is.
+_ANCHOR_JOURNALS_ = [0, {}]
+_ANCHOR_JOURNALS_LOCK_ = threading.Lock()
+
+
+def shares_anchor_journals(method):
+    """*method* -- a tree call -- with each anchor's whole journal read at most once for as long as it runs.
+
+    A datablock that is not built looks for its pasts by hash, in each one's own directory; one filed nowhere
+    there sends it to its anchor's whole journal (`Datablock._journal_under_`), which over a large anchor is
+    thousands of files. Read once per tree call, shared by its datablocks, rather than once per datablock. What
+    the call itself writes is not needed there: those are the pasts of identities, written before it.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with _ANCHOR_JOURNALS_LOCK_:
+            _ANCHOR_JOURNALS_[0] += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            with _ANCHOR_JOURNALS_LOCK_:
+                _ANCHOR_JOURNALS_[0] -= 1
+                if _ANCHOR_JOURNALS_[0] == 0:
+                    _ANCHOR_JOURNALS_[1].clear()
+    return wrapper
+
+
+def _adopted_from_(entry):
+    """`(anchor, hash, tag, version, keyby)` of the datablock an `UNSAFE_redirect` *entry* adopted, from the
+    redirection it recorded -- its journal filter's `hash`, under the specialization's anchor, tag and version --
+    or None, a redirection by paths naming none."""
+    try:
+        redirection = ast.literal_eval(str(entry.get('redirection')))
+    except (ValueError, SyntaxError):
+        return None
+    if not isinstance(redirection, dict):
+        return None
+    hash = (redirection.get('filter') or {}).get('hash') if isinstance(redirection.get('filter'), dict) else None
+    if not isinstance(hash, str):
+        return None
+    sp = redirection.get('specialization') if isinstance(redirection.get('specialization'), dict) else {}
+    anchor = sp.get('anchor') if isinstance(sp.get('anchor'), str) and sp.get('anchor') != 'SAME' else entry.get('anchor')
+    version = sp['version'] if 'version' in sp else entry.get('version')
+    tag = sp.get('tag') or entry.get('tag')
+    return anchor, hash, tag, version, entry.get('keyby')
 
 
 # `_computed_at_` of each datablock an adoption was followed to, `{(anchor, hash, datalake): Timestamp}`: when a
@@ -633,7 +682,7 @@ def _computed_at_(records: pd.DataFrame, *, datalake, storage_options, _depth: i
 
     Its first build or copy. A datablock that only adopted its data -- its first record an `UNSAFE_redirect`,
     a specialization installed -- holds what the datablock it redirects to computed: followed there, through
-    the paths that adoption recorded (`BuildJournal.owner_entry`), and so on. Its first record, when the trail ends.
+    the hash its redirection recorded (`_adopted_from_`), and so on. Its first record, when the trail ends.
     """
     if records.empty:
         return None
@@ -642,27 +691,17 @@ def _computed_at_(records: pd.DataFrame, *, datalake, storage_options, _depth: i
         return built['when'].iloc[0]
     first = records.iloc[0]
     found = []
-    if _depth < 8:
-        try:
-            paths = ast.literal_eval(str(first.get('paths'))) if first.get('paths') is not None else {}
-        except (ValueError, SyntaxError):
-            paths = {}
-        owners = {}
-        for _, path in BuildJournal._flat_paths_(paths if isinstance(paths, dict) else {}):
-            owner = BuildJournal.owner_entry(path, datalake=datalake, storage_options=storage_options)
-            column = functools.partial(BuildJournalEntry.column, owner) if owner is not None else None
-            if owner is not None and (column('anchor'), column('hash')) != (first.get('anchor'), first.get('hash')):
-                owners[(column('anchor'), column('hash'))] = owner
-        for (anchor, hash), owner in owners.items():
-            key = (anchor, hash, str(datalake))
-            if key not in _COMPUTED_AT_:
-                column = functools.partial(BuildJournalEntry.column, owner)
-                theirs = _recordings_(anchor, hash, tag=column('tag'), version=column('version'), keyby=column('keyby'),
-                                      datalake=column('datalake') or datalake, storage_options=storage_options)
-                _COMPUTED_AT_[key] = _computed_at_(theirs, datalake=datalake, storage_options=storage_options,
-                                                   _depth=_depth + 1)
-            if _COMPUTED_AT_[key] is not None:
-                found.append(_COMPUTED_AT_[key])
+    target = _adopted_from_(first) if _depth < 8 else None
+    if target is not None:
+        anchor, hash, tag, version, keyby = target
+        key = (anchor, hash, str(datalake))
+        if key not in _COMPUTED_AT_:
+            theirs = _recordings_(anchor, hash, tag=tag, version=version, keyby=keyby, datalake=datalake,
+                                  storage_options=storage_options)
+            _COMPUTED_AT_[key] = _computed_at_(theirs, datalake=datalake, storage_options=storage_options,
+                                               _depth=_depth + 1)
+        if _COMPUTED_AT_[key] is not None:
+            found.append(_COMPUTED_AT_[key])
     return min(found) if found else first['when']
 
 
@@ -4099,6 +4138,7 @@ class Datablock:
         return self
 
     @takes_old_identities
+    @shares_anchor_journals
     def build_tree(self, *args, exclude_self: bool = False, deep: bool | str = False, **kwargs):
         """Build this block's tree bottom up: its children's subtrees, then itself.
 
@@ -4213,6 +4253,7 @@ class Datablock:
         return visit(self, ())
 
     @takes_old_identities
+    @shares_anchor_journals
     def try_specialize_tree(self) -> dict:
         """Specialize every block of this one's tree whose specialization resolves -- and build none.
 
@@ -9175,16 +9216,20 @@ class Datablock:
                     return BuildJournalFrame(rows, storage_options=self.storage_options, **filter_kwargs)
             else:
                 return BuildJournalFrame(journal, storage_options=self.storage_options, **filter_kwargs)
-        cache = self.__dict__.setdefault('__anchor_journals__', {})
-        if anchor not in cache:
+        # Shared by the tree while a tree call runs (`shares_anchor_journals`), else this instance's own.
+        shared = _ANCHOR_JOURNALS_[0] > 0
+        cache = _ANCHOR_JOURNALS_[1] if shared else self.__dict__.setdefault('__anchor_journals__', {})
+        key = (str(self.datalake), anchor) if shared else anchor
+        if key not in cache:
             try:
-                cache[anchor] = BuildJournal.read(
+                cache[key] = BuildJournal.read(
                     anchor, datalake=self.datalake, storage_options=self.storage_options, log=self.log)
             except FileNotFoundError:
-                cache[anchor] = None
-        if cache[anchor] is None:
+                cache[key] = None
+        anchor_journal = cache[key]
+        if anchor_journal is None:
             raise FileNotFoundError(f"no journal under {anchor!r} in {self.datalake!r}")
-        return BuildJournalFrame(cache[anchor], storage_options=self.storage_options, **filter_kwargs)
+        return BuildJournalFrame(anchor_journal, storage_options=self.storage_options, **filter_kwargs)
 
     def _toplevel_topics_(self, topics):
         """*topics* as TOP-LEVEL names, which is how a `paths` mapping is keyed."""
@@ -9433,7 +9478,10 @@ class Datablock:
                 key = ('hash_journal', sp.key)
                 if key not in memo:
                     try:
-                        memo[key] = self._hash_journal_(sp, fallback=not by_hash)
+                        # Filed nowhere its hash says, a past is looked for in its anchor's whole journal -- thousands
+                        # of files over a large anchor, per datablock -- only in the exhaustive search,
+                        # `old_identities=True`; else, by hash alone.
+                        memo[key] = self._hash_journal_(sp, fallback=not by_hash and _trying_old_identities_())
                     except FileNotFoundError:
                         memo[key] = None
                 sp_j = memo[key]

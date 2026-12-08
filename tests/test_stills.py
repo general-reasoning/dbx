@@ -20,7 +20,7 @@ import torch.nn as nn
 # whole module went unrun against a stale env.
 import lightning as L
 
-from dbx.datablocks import Datablock
+from dbx.datablocks import Datablock, _old_identities_
 from dbx.stills import (
     _FreeResumeCkpt_,
     ChunkShuffleSampler,
@@ -212,7 +212,8 @@ class TestIdentity:
         of itself.
         """
         def before(still):
-            assert still._before_children_() in still._specialization_variants_()
+            with _old_identities_(True):        # tried only when asked: `old_identities=True`
+                assert still._before_children_() in still._specialization_variants_()
             return still.get_hash(still._before_children_())
         assert before(make_still(tmp_path)) == '01d776b16bed25a97b422e909006371fade02c4a2cfd4da92d6b6299791e5dd4'
         assert before(make_still(tmp_path, learning_rate=0.3, width=4)) == \

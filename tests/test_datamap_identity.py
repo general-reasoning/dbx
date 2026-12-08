@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from dbx.datablocks import DATAFILE, SAME, Datablock
+from dbx.datablocks import DATAFILE, SAME, Datablock, _old_identities_
 from dbx.datatables import DATASLICE, Datacollator, Datatable, Datatablet
 from dbx.dataparts import DatatablePartition
 
@@ -67,9 +67,10 @@ def _partition(tmp_path):
 
 def _past(block, sp=None):
     """*block*'s hash as *sp* says it rendered before -- the identity a specialization reaches -- hashed as before
-    dbx 2026-12-08, as every block with nested blocks tries of itself."""
+    dbx 2026-12-08, as every block with nested blocks tries of itself with `old_identities=True`."""
     before = block._before_children_(sp)
-    assert before in block._specialization_variants_() or sp is not None
+    with _old_identities_(True):        # tried only when asked: `old_identities=True`
+        assert before in block._specialization_variants_() or sp is not None
     return block.get_hash(before)
 
 

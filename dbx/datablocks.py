@@ -510,6 +510,43 @@ def _children_(node) -> tuple:
     return node if isinstance(node, tuple) else (node.subdirs or ())
 
 
+def _var_blocks_(key, value) -> list:
+    """`(path, block)` for each Datablock VAR field *key* holds: *value* itself, at *key*; one in a list, tuple or
+    dict value, recursively, at its index or key -- `evals[1]`, `models['base']`, `runs['a'][0]`.
+
+    Each is a nested block, as a field holding one is: hashed by its spec, walked, built, validated, locked and
+    specialized.
+    """
+    if isinstance(value, Datablock):
+        return [(key, value)]
+    if isinstance(value, (list, tuple)):
+        return [pb for i, v in enumerate(value) for pb in _var_blocks_(f"{key}[{i}]", v)]
+    if isinstance(value, dict):
+        return [pb for k, v in value.items() for pb in _var_blocks_(f"{key}[{k!r}]", v)]
+    return []
+
+
+def _map_var_blocks_(key, value, fn):
+    """*value* with each block `_var_blocks_` finds in it replaced by `fn(path, block)`.
+
+    A list, tuple or dict holding none is *value* itself, untouched; one holding some is rebuilt as a plain list,
+    tuple or dict, in its order, so it renders as it did but for its blocks.
+    """
+    if isinstance(value, Datablock):
+        return fn(key, value)
+    if not _var_blocks_(key, value):
+        return value
+    if isinstance(value, dict):
+        return {k: _map_var_blocks_(f"{key}[{k!r}]", v, fn) for k, v in value.items()}
+    mapped = [_map_var_blocks_(f"{key}[{i}]", v, fn) for i, v in enumerate(value)]
+    return tuple(mapped) if isinstance(value, tuple) else mapped
+
+
+def _var_field_(path) -> str:
+    """The VAR field a `_var_blocks_` path is in: `evals[1]` and `models['base']` are in `evals` and `models`."""
+    return path.split('[')[0]
+
+
 def _doc_args_(marker) -> list:
     """A marker's documentation as call arguments: `doc=...`, `over={...}`. No identity holds them."""
     doc, over = marker.__dict__.get('doc'), marker.__dict__.get('over')
@@ -2023,7 +2060,9 @@ class Datablock:
         anchor: str | SAME = SAME
         # Legacy serialization flags to reconstruct historical identities.
         # Can be a collection of flags (e.g. ['signature', 'typing']), ['all']
-        # (or True) for all legacy flags, or None.
+        # (or True) for all legacy flags, or None. 'containers' renders the blocks
+        # in a VAR list, tuple or dict as their repr, as before dbx 2026-12-07;
+        # 'all' is the pre-typing era, which renders every leaf so anyway.
         legacy: tuple[str, ...] | list[str] | str | bool | None = field(default=None, kw_only=True)
         # Whether to redirect all topics recorded by the matched build entry,
         # rather than restricting redirection to the subset named in `topics`.
@@ -2059,7 +2098,8 @@ class Datablock:
         # How this block's nested VAR blocks rendered then: `{field: their
         # Specialization}`, each one of THAT block's own -- never written by
         # hand, but composed when a block looks for its past (see
-        # `_specialization_variants_`). A field not named renders as it is now.
+        # `_specialization_variants_`); a block in a list, tuple or dict by its
+        # path, `field[i]`, `field['key']`. A field not named renders as it is now.
         nested: dict | None = field(default=None, kw_only=True)
         # VAR fields the narrower block never had that no pin can name, each
         # with the fields that determine it: `{field: (determining field, ...)}`.
@@ -2105,7 +2145,7 @@ class Datablock:
                 raise TypeError(f"Specialization legacy= must be a list/tuple of strings, 'all', True, or None; got {leg!r}")
 
             if leg is not None:
-                allowed = {'all', 'signature', 'typing'}
+                allowed = {'all', 'signature', 'typing', 'containers'}
                 unknown = set(leg) - allowed
                 if unknown:
                     raise ValueError(f"Specialization legacy= contains unrecognized flag(s) {sorted(unknown)!r}; allowed flags are {sorted(allowed)!r}")
@@ -2270,6 +2310,11 @@ class Datablock:
         def legacy_signature(self) -> bool:
             """Whether legacy signature is enabled for this specialization."""
             return bool(self.legacy and ('all' in self.legacy or 'signature' in self.legacy))
+
+        @property
+        def legacy_containers(self) -> bool:
+            """Whether blocks in a list, tuple or dict render as their repr, as before dbx 2026-12-07 (`_typed_specdict_`)."""
+            return bool(self.legacy and 'containers' in self.legacy)
 
         # 4. Helpers -------------------------------------------------------
 
@@ -3977,12 +4022,13 @@ class Datablock:
         return self
 
     def _adopt_exempt_child_(self, s) -> bool:
-        """Specialize this block's `TREE_SKIP_BUILDING` child *s*, if it is not valid: True when that made it valid."""
-        c = getattr(self.var, s, None)
-        if not isinstance(c, Datablock) or c.valid():
-            return False
-        c.specialize()
-        return c.valid()
+        """Specialize this block's `TREE_SKIP_BUILDING` child *s* -- each, in a list, tuple or dict -- if it is not valid: True when that made one valid."""
+        adopted = False
+        for _, c in _var_blocks_(s, getattr(self.var, s, None)):
+            if not c.valid():
+                c.specialize()
+                adopted = c.valid() or adopted
+        return adopted
 
     def _adopt_exempt_(self, _seen=None) -> None:
         """Specialize every `TREE_SKIP_BUILDING` child in this block's tree that is not valid -- adopt, never build."""
@@ -3996,8 +4042,7 @@ class Datablock:
                 if self._adopt_exempt_child_(s):
                     self.log.verbose(f"ADOPTED: {s} of {self.anchorkey}, a TREE_SKIP_BUILDING child, its past")
                 continue
-            c = getattr(self.var, s, None)
-            if isinstance(c, Datablock):
+            for _, c in _var_blocks_(s, getattr(self.var, s, None)):
                 c._adopt_exempt_(seen)
 
     def walk_tree(self,
@@ -5319,7 +5364,8 @@ class Datablock:
                      pretty: bool = False,
                      omit=(),
                      redirect_vars=None,
-                     nested=None):
+                     nested=None,
+                     legacy_containers: bool = False):
         """The base identity string that `typestr` -- and hence `hash` and `code` -- is built from.
 
         Two independent opt-outs, because they were two different things
@@ -5371,7 +5417,7 @@ class Datablock:
             # Root kwargs only on explicit opt-in: signature and hash are
             # relocatable, and nothing about typing changes that.
             root = ''.join(f"{k}={v!r}, " for k, v in self._identity_rootkwargs_.items()) if norm else ''
-            sig = f"({root}spec={self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested)!r})"
+            sig = f"({root}spec={self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested, legacy_containers=legacy_containers)!r})"
         if deslash:
             sig = sig.replace('\\', '')
         self.log.detailed(f"signature: ------------> legacy={legacy}")
@@ -5750,7 +5796,8 @@ class Datablock:
         # building the logger name out of self.key and caching _hash on the way.
         parts = [self.signaturestr(deslash=deslash, legacy_typing=legacy_typing,
                                 legacy_signature=legacy_signature, omit=omit,
-                                redirect_vars=redirect_vars, nested=nested)]
+                                redirect_vars=redirect_vars, nested=nested,
+                                legacy_containers=specialization is not None and specialization.legacy_containers)]
         # The narrower block's version when the specialization names one, this
         # class's otherwise. Taking it from the class unconditionally was what
         # made VERSION unbumpable while a specialization was live: the
@@ -6631,7 +6678,8 @@ class Datablock:
                          legacy: 'bool | None' = None,
                          omit=(),
                          redirect_vars=None,
-                         nested=None) -> dict:
+                         nested=None,
+                         legacy_containers: bool = False) -> dict:
         """The spec as real Python values -- ints as ints, blocks as sub-dicts.
 
         Built from `self.var`, NOT by parsing the rendered signature. The
@@ -6660,7 +6708,15 @@ class Datablock:
 
         *nested*, when given, is `{field: Specialization}`: that field's
         block renders as that specialization -- one of the nested block's OWN --
-        says it rendered, recursively. See `_specialization_variants_`.
+        says it rendered, recursively. See `_specialization_variants_`. A block in
+        a list, tuple or dict is keyed by its path: `{'evals[1]': Specialization}`.
+
+        A field holding blocks in a list, tuple or dict -- recursively -- renders
+        as that container with each block's spec in its place, as a field holding
+        one block renders. Before dbx 2026-12-07 a block there rendered as its
+        repr -- as constructed, its tag, ops and datalake too; *legacy_containers*
+        renders it so again, to reach what was built then
+        (`Specialization(legacy=['containers'])`).
         """
         legacy = self._legacy_typing_(legacy)
         renames = {k: v for k, v in (redirect_vars or {}).items() if '.' not in k}
@@ -6692,6 +6748,13 @@ class Datablock:
                                                       redirect_vars=past.redirect_vars, nested=past.nested)
             elif isinstance(value, Datablock):
                 out[out_key] = value._typed_specdict_(legacy=legacy)
+            elif _var_blocks_(k, value) and not legacy_containers:
+                def rendered(path, block):
+                    past = nested.get(path)
+                    return (block._typed_specdict_(legacy=legacy) if past is None else
+                            block._typed_specdict_(legacy=legacy, omit=past.omitted,
+                                                   redirect_vars=past.redirect_vars, nested=past.nested))
+                out[out_key] = _map_var_blocks_(k, value, rendered)
             elif self.is_specline(raw):
                 # A specline standing for a block renders as that block, the
                 # same as holding the block directly -- which is what keeps
@@ -7196,16 +7259,17 @@ class Datablock:
         return fsspec.callbacks.TqdmCallback(tqdm_kwargs=dict(desc=desc, unit='B', unit_scale=True))
 
     def _iter_var_blocks_(self, exemptions_attr=None, skip_callback=None):
-        """Yield (key, Datablock) pairs from self.var that are not in the given exemptions list."""
+        """Yield (key, Datablock) pairs from self.var that are not in the given exemptions list.
+
+        A list, tuple or dict of Datablocks yields each, keyed by its path (`_var_blocks_`); an exemption names the field.
+        """
         exemptions = self._tree_skips_(exemptions_attr) if exemptions_attr else set()
         for s in self.spec.keys():
             if s in exemptions:
                 if skip_callback:
                     skip_callback(s)
                 continue
-            c = getattr(self.var, s)
-            if isinstance(c, Datablock):
-                yield s, c
+            yield from _var_blocks_(s, getattr(self.var, s))
 
     def _tree_skips_(self, attr):
         """The spec keys *attr* exempts, as a set, refusing what cannot be one.
@@ -8592,6 +8656,8 @@ class Datablock:
         """
         if isinstance(value, Datablock):
             return value._typed_specdict_()
+        if _var_blocks_(key, value):
+            return _map_var_blocks_(key, value, lambda _, block: block._typed_specdict_())
         if self.is_specline(value):
             try:
                 evaluated = databits.eval(value)
@@ -8916,13 +8982,14 @@ class Datablock:
         return variants
 
     def _nested_var_blocks_(self) -> list:
-        """`(field, block)` for each VAR field holding a block -- itself, or a specline that denotes one."""
+        """`(field, block)` for each VAR field holding a block -- itself, or a specline that denotes one -- and
+        `(path, block)` for each block in a list, tuple or dict a field holds, recursively (`_var_blocks_`)."""
         out = []
         spec = self.spec if isinstance(getattr(self, 'spec', None), dict) else {}
         for k in self.VAR.__dataclass_fields__:
             value = getattr(self.var, k)
-            if isinstance(value, Datablock):
-                out.append((k, value))
+            if _var_blocks_(k, value):
+                out.extend(_var_blocks_(k, value))
             elif self.is_specline(spec.get(k, value)):
                 try:
                     evaluated = databits.eval(spec.get(k, value))
@@ -9003,7 +9070,7 @@ class Datablock:
                                              *((specialization.redirect_vars or {}) if specialization else ())]
                    if '.' in p}
         only_nesting = lambda p: not p.spec and not p.redirect_vars and not p.determined
-        choices = [(k, [None, *(p for p in b._nested_pasts_(memo) if k not in reached or only_nesting(p))])
+        choices = [(k, [None, *(p for p in b._nested_pasts_(memo) if _var_field_(k) not in reached or only_nesting(p))])
                    for k, b in self._nested_var_blocks_()]
         choices = [(k, c) for k, c in choices if len(c) > 1]
         names = [k for k, _ in choices]
@@ -9219,7 +9286,7 @@ class Datablock:
         def visit(dblk):
             skips = dblk._tree_skips_('TREE_SKIP_BUILDING') | dblk._tree_skips_('TREE_SKIP_VALIDATION')
             for s, child in dblk._iter_var_blocks_():
-                if s in skips or child.anchorkeypath in seen:
+                if _var_field_(s) in skips or child.anchorkeypath in seen:
                     continue
                 seen.add(child.anchorkeypath)
                 out.append(child)

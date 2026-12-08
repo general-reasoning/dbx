@@ -110,6 +110,16 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **Datablocks in a VAR list, tuple or dict are nested, each by its path.** Recursively -- a dict's values by key --
+  each enters its container's hash by its spec alone, as a field holding one datablock does, not as its repr, which
+  carried its tag, its ops and its datalake. The tree walks (`walk_tree`, `build_tree`, `try_specialize_tree`,
+  `valid_var`, `valid_tree`), a build's shared locks and `TREE_SKIP_*` reach them, as `evals[0]`, `models['base']`,
+  `runs['a'][1]`, ...; specializations compose per datablock (`Specialization(nested={'evals[1]': ...})`), so a
+  container finds its past build when one's hash moved. A container holding no datablock renders as before. **This
+  moves the hash of every datablock with such a field.** `Specialization(spec={}, topics=SAME, legacy=['containers'])`
+  reconstructs the identity from before -- their repr as they are constructed now -- which reaches an old build
+  whose datablocks still construct as they did.
+
 - **hyp `--journal` shows the pipelines with a constructed entry datablock by default**, as
   `--pipelines-with-constructed-entrypoints-only` did: built, redirected, copied in. **`--pipelines-all`** shows every
   pipeline created, as hyp did by default before.

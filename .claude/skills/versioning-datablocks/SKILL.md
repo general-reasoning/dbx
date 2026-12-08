@@ -113,6 +113,14 @@ VERSION**. That gives two cases.
 
   Check either way with `p.entry.walk_tree()` hashes, before and after.
 
+Datablocks in a VAR list, tuple or dict -- recursively -- are nested the
+same way (dbx 2026-12-07): each by its spec, composed by its path
+(`nested={'evals[1]': ...}`), walked as `evals[0]`, `models['base']`, ... A
+build of such a field from before then was hashed from their repr -- tag, ops,
+datalake and all -- and is reached only by
+`Specialization(..., legacy=['containers'])`, and only while they still
+construct as they did.
+
 ## Example
 
 ```python

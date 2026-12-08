@@ -122,6 +122,20 @@ Typical ops: `device`, `device_batch_size`, `n_gpus`, `n_workers`,
 `parallelization`, `verbose`. Typical spec fields: sources (other
 datablocks), model and data parameters.
 
+**Nested datablocks.** A `VAR` field holding a datablock nests it: it enters
+the hash by its spec alone -- never its tag, its ops or its `VERSION` -- and
+`walk_tree`, `build_tree`, `try_specialize_tree`, `valid_var` and a build's
+shared locks reach it. A field holding datablocks in a list, tuple or dict --
+recursively, a dict's values by key -- nests each of them the same way: in the
+tree walks they are `evals[0]`, `models['base']`, `runs['a'][1]`, ..., a
+`TREE_SKIP_*` naming the field skips them all, and when one's hash moves its
+container finds its past build through that datablock's own specializations.
+A container holding no datablock renders as it always did. Before dbx
+2026-12-07 a datablock in a container entered the hash as its repr, as
+constructed -- its tag, ops and datalake too;
+`Specialization(..., legacy=['containers'])` renders it so again, to reach a
+build from then.
+
 ## Where it is stored
 
 Every datablock maps to a fixed directory:

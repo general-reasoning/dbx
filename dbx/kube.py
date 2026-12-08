@@ -384,6 +384,7 @@ class KubeRunner(Runner):
     create nothing. *workdirs* are synced in `_stage_`, after a dry run would have stopped.
     """
     RUN = KubeRun
+    RESUBMIT_OVERRIDES = ('deadline_hours', 'ttl_days', 'priority', 'env')
 
     # 4. Helpers: Runner's hooks ------------------------------------------------------------- #
 
@@ -424,6 +425,31 @@ class KubeRunner(Runner):
 
     def _create_(self, record: dict) -> None:
         _kubectl_(self._cluster_.context, 'create', '-f', '-', '-o', 'name', input=json.dumps(record['manifest']))
+
+    def _resubmit_record_(self, record: dict, session: str, **overrides) -> dict:
+        """The record's Job again, renamed -- its name's random suffix new, and `DBX_RUN` with it -- joining *session*,
+        with *overrides*: `deadline_hours`, `ttl_days`, `priority`, and `env` over its environment."""
+        self._refuse_overrides_(overrides)
+        manifest = json.loads(json.dumps(record['manifest']))
+        name = f"{manifest['metadata']['name'].rsplit('-', 1)[0]}-{uuid.uuid4().hex[:5]}"
+        manifest['metadata']['name'] = name
+        spec = manifest['spec']
+        if 'deadline_hours' in overrides:
+            spec['activeDeadlineSeconds'] = int(overrides['deadline_hours'] * 3600)
+        if 'ttl_days' in overrides:
+            spec['ttlSecondsAfterFinished'] = int(overrides['ttl_days'] * 86400)
+        if overrides.get('priority'):
+            manifest['metadata']['labels']['kueue.x-k8s.io/priority-class'] = overrides['priority']
+        container = spec['template']['spec']['containers'][0]
+        env = {e['name']: e['value'] for e in container['env']}
+        updates = {k: str(v) for k, v in (overrides.get('env') or {}).items()}
+        updates['DBX_RUN'] = name
+        if _clusters_.SESSION_ENV in env:  # A pipeline's call joins its submitter's session: now this one.
+            updates[_clusters_.SESSION_ENV] = session
+        container['env'] = ([{'name': k, 'value': updates.get(k, v)} for k, v in env.items()]
+                            + [{'name': k, 'value': v} for k, v in updates.items() if k not in env])
+        return dict(record, id=name, job=name, manifest=manifest,
+                    datalake=updates.get('DBX_DATALAKE', record.get('datalake')))
 
 
 KubeCluster.MODE, KubeCluster.RUNNER = 'kube', KubeRunner

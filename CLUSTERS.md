@@ -533,6 +533,15 @@ process, a later session:
 - `cancel()`: cancels the runs still pending or running, each journaled `job:cancel` where its
   `job:submit` is -- its pipeline, even when found by class (the pipeline's quote in its record is
   evaluated again for it). `runs().cancel()` and `runs()[i].cancel()` do the same for those listed.
+- `resubmit(**overrides)`: launches again exactly what a run's journaled record holds -- the
+  cluster, the command and expression, the revision pinned, the image, venv, env and resources, a
+  Kube Job's whole manifest -- as a new run, with a new id, under this command's session, and only
+  the overrides its kind takes (a Kube Job's: `deadline_hours`, `ttl_days`, `priority`, and `env`
+  over its environment). Its workdirs are not synced again. It is journaled `job:submit` where the
+  first was, on the pipeline of the hash it had then -- whatever today's code makes of its preset --
+  its record naming the first, `resubmit_of`. So a run pinned to an older revision, stopped by its
+  deadline, resumes at that revision: `dbx.runner(PipelineClass, 'crusoe').runs()[i].resubmit(deadline_hours=72)`.
+  `runs().resubmit(...)` resubmits each listed.
 - A `Run`'s own repr is what is journaled -- `KubeRun(lambda, <job>, build_tree, submitted
   2026-11-04 23:15, open)` -- without asking the cluster.
 
@@ -592,7 +601,8 @@ A kind subclasses three classes of `dbx.clusters`:
 
 - `Cluster`, with `MODE` (its name, e.g. 'slurm'), `RUNNER` (its Runner class) and a `name`;
 - `Runner`, implementing `_prepare_(command, **options)` (the record, its `id` among it),
-  `_create_(record)` (launch it), and as needed `_check_(options)` (refuse options it does not take),
+  `_create_(record)` (launch it), and as needed `_resubmit_record_(record, session, **overrides)`
+  (a record again as a new run's, with the `RESUBMIT_OVERRIDES` it takes), `_check_(options)` (refuse options it does not take),
   `_stage_(record, **options)` (get files in place), `_dry_run_(record, dry_run)` and
   `_check_options_()` (the least a `dry_run='cluster'` run takes); `RUN` is its Run class;
 - `Run`, implementing `_status_()`, `_logs_(tail)`, `_cancel_()`.

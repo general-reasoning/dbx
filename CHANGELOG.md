@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`Run.resubmit(**overrides)`, `Runs.resubmit`: launch a journaled run again.** Exactly what its `job:submit`
+  record holds -- cluster, command and expression, revision pinned, image, venv, env, resources, a Kube Job's whole
+  manifest -- as a new run with a new id, under this session, with only the overrides its kind takes (Kube:
+  `deadline_hours`, `ttl_days`, `priority`, `env`); workdirs are not synced again. Journaled `job:submit` where the
+  first was, on the pipeline of the hash it had then, whatever today's code makes it, with `resubmit_of` in its
+  record. So a pinned run stopped by its deadline resumes at its revision. `BuildJournal.write_as` (and
+  `PipeJournal`'s, which files under `.pipelines`) takes `note=`, `cluster=` and `run=`.
 - **hyp: view a datablock's DATADICTs.** A **view** menu in a datablock's window lays out each `DATADICT` -- a topic,
   or a file in a `DATADIR` -- read from its recorded path: scalars and small dicts as a key/value table, a list of
   dicts as a table, a large dict as its yaml; 1-D arrays plotted against their `<prefix>_step`, 2-D ones as a line per

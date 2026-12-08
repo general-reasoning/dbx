@@ -997,6 +997,60 @@ class TestClusterDryRun:
             dbx.clusters.verify(b, '0' * 8)
 
 
+class TestResubmit:
+    def _record_(self, row):
+        with open(row['note']) as f:
+            return json.load(f)
+
+    def test_it_launches_the_record_again_with_a_new_id_and_only_the_overrides(self, cluster, kubectl, tmp_path):
+        p = Single(spec={'n': 3}, datalake=str(tmp_path), n_gpus=2)
+        old = p.runner(cluster).build_tree()
+        new = p.runner(cluster).runs()[-1].resubmit(deadline_hours=72)
+        before, after = kubectl.created
+        assert new.id != old.id and after['metadata']['name'] == new.id
+        assert after['metadata']['name'].rsplit('-', 1)[0] == before['metadata']['name'].rsplit('-', 1)[0]
+        assert after['spec']['activeDeadlineSeconds'] == 72 * 3600 != before['spec']['activeDeadlineSeconds']
+        assert _env_(after)['DBX_RUN'] == new.id and _env_(after)['DBX_SESSION'] == new.record['session']
+        unchanged = lambda m: {**m, 'metadata': {**m['metadata'], 'name': None},
+                               'spec': {**m['spec'], 'activeDeadlineSeconds': None,
+                                        'template': {'spec': {**m['spec']['template']['spec'], 'containers': [
+                                            {**_container_(m), 'env': [e for e in _container_(m)['env']
+                                                                       if e['name'] not in ('DBX_RUN', 'DBX_SESSION')]}]}}}}
+        assert unchanged(after) == unchanged(before)
+        assert new.record['resubmit_of'] == old.id and new.record['expression'] == old.record['expression']
+        assert _pipe_events_(p) == ['job:submit', 'job:submit']
+        assert [r.id for r in p.runner(cluster).runs()] == [old.id, new.id]
+
+    def test_it_is_journaled_on_the_pipeline_it_was_submitted_on_whatever_the_code_makes_it_now(self, cluster, kubectl,
+                                                                                               tmp_path):
+        """Found through its class, no live pipeline of its hash: as a run pinned to an older revision is."""
+        p = Single(spec={'n': 4}, datalake=str(tmp_path))
+        old = p.runner(cluster).build_tree()
+        [found] = dbx.runner(Single, cluster, datalake=str(tmp_path)).runs()
+        assert found.on is None and found.id == old.id
+        new = found.resubmit(env={'EXTRA': 1})
+        assert _env_(kubectl.created[-1])['EXTRA'] == '1'
+        j = PipeJournal.read(f"{PipeJournal.ANCHOR}/{p.anchor}", datalake=str(tmp_path), index=None, event='^job:')
+        rows = j.sort_values('datetime').to_dict('records')
+        assert [(r['event'], r['hash'], r['run']) for r in rows] == [('job:submit', p.hash, old.id),
+                                                                     ('job:submit', p.hash, new.id)]
+        assert rows[1]['entrypath'] == rows[0]['entrypath'] == p.entrypath
+        assert self._record_(rows[1])['resubmit_of'] == old.id
+        assert [r.id for r in dbx.runner(Single, cluster, datalake=str(tmp_path)).runs()] == [old.id, new.id]
+
+    def test_an_option_it_does_not_take_is_refused_before_anything_is_sent(self, cluster, kubectl, tmp_path):
+        run = Single(datalake=str(tmp_path)).runner(cluster).build_tree()
+        with pytest.raises(TypeError, match='no n_gpus'):
+            run.resubmit(n_gpus=4)
+        assert len(kubectl.created) == 1
+
+    def test_runs_resubmit_each(self, cluster, kubectl, tmp_path):
+        p = Single(datalake=str(tmp_path))
+        p.runner(cluster).build_tree(), p.runner(cluster, force=True).build_tree()
+        assert len(p.runner(cluster).runs().resubmit(ttl_days=1)) == 2
+        assert [m['spec']['ttlSecondsAfterFinished'] for m in kubectl.created[2:]] == [86400, 86400]
+
+
 # --------------------------------------------------------------------------------------------- #
 # queues
 # --------------------------------------------------------------------------------------------- #

@@ -3926,8 +3926,11 @@ class BuildJournal:
                  entry: 'BuildJournalEntry',
                  event: str,
                  *,
+                 note: str | None = None,
                  redirection: 'str | dict | None' = None,
                  columns: dict | None = None,
+                 cluster: str | None = None,
+                 run: str | None = None,
                  storage_options=None) -> str:
         """Write an entry for *event* for the datablock *entry* records, as `write` would, from the entry alone.
 
@@ -3937,8 +3940,9 @@ class BuildJournal:
         data went. What the entry records of the datablock -- identity, paths,
         spec, quote and the rest -- is copied; the moment (`datetime`, `id`,
         `session`, `event`) and the process (`env`, `host`, `python`) are
-        this write's. *redirection* and *columns* as `write`'s. Filed where the
-        datablock's own entries are, under its `anchorkeypath`; returns its `id`.
+        this write's. *note* (a side file), *redirection*, *columns*, *cluster*
+        and *run* as `write`'s. Filed where the datablock's own entries are,
+        under its `anchorkeypath` (`_journals_of_`); returns its `id`.
         """
         if storage_options is None:
             storage_options = default_storage_options()
@@ -3946,7 +3950,7 @@ class BuildJournal:
         anchor = BuildJournalEntry.column(entry, 'anchor')
         hash = BuildJournalEntry.column(entry, 'hash')
         fs, _ = fsspec.url_to_fs(akp, **storage_options)
-        journals = os.path.join(akp, '.journal')
+        journals = cls._journals_of_(entry)
         fqcns = [os.path.basename(p.rstrip('/')) for p in fs.ls(journals, detail=False)] if fs.exists(journals) else []
         fqcn = fqcns[0] if len(fqcns) == 1 else anchor
         dj = cls.current()
@@ -3956,8 +3960,8 @@ class BuildJournal:
         row.update({'datetime': dt,
                     'session': dj.session,
                     'id': entry_id,
-                    'cluster': _env_.DBX_CLUSTER,
-                    'run': _env_.DBX_RUN,
+                    'cluster': cluster if cluster is not None else _env_.DBX_CLUSTER,
+                    'run': run if run is not None else _env_.DBX_RUN,
                     'event': event,
                     'redirection': redirection if (redirection is None or isinstance(redirection, str))
                     else str(redirection),
@@ -3971,12 +3975,22 @@ class BuildJournal:
             if clash:
                 raise ValueError(f"{cls.__name__}.write_as: columns {clash} are the entry's own")
             row.update(columns)
+        if note is not None:
+            note_dir = os.path.join(journals, fqcn, 'note', hash)
+            fs.makedirs(note_dir, exist_ok=True)
+            row['note'] = os.path.join(note_dir, f'{entry_id}-{fqcn}-note-{hash}-{dt}.txt')
+            write_str(note, row['note'], storage_options=storage_options)
         journal_dir = os.path.join(journals, fqcn, 'journal', hash)
         fs.makedirs(journal_dir, exist_ok=True)
         path = os.path.join(journal_dir, f'{fqcn}-journal-{hash}-{dt}-{entry_id}.parquet')
         with fs.open(path, 'wb') as f:
             pd.DataFrame.from_records([row]).to_parquet(f)
         return entry_id
+
+    @staticmethod
+    def _journals_of_(entry) -> str:
+        """The `.journal` directory the datablock *entry* records keeps its entries in: under its `anchorkeypath`."""
+        return os.path.join(BuildJournalEntry.column(entry, 'anchorkeypath'), '.journal')
 
     @classmethod
     def owner_entry(cls, path: str, *, datalake=None, storage_options=None) -> 'BuildJournalEntry | None':
@@ -5264,6 +5278,12 @@ class PipeJournal(BuildJournal):
         """A pattern an event fully matches when it is one of *names*: alone, or followed by `=` or `:` and the rest; None for no names."""
         names = [n for n in ([names] if isinstance(names, str) else names or ()) if n]
         return rf"(?:{'|'.join(map(re.escape, names))})(?:[=:].*)?" if names else None
+
+    @classmethod
+    def _journals_of_(cls, entry) -> str:
+        """`{datalake}/.pipelines/{anchor}/{key}/.journal`: where the pipeline *entry* records keeps its entries."""
+        column = functools.partial(BuildJournalEntry.column, entry)
+        return os.path.join(column('datalake'), cls.ANCHOR, column('anchor'), column('key'), '.journal')
 
     @classmethod
     def _lake_(cls, block):

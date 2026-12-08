@@ -122,8 +122,9 @@ class Run:
         self.closing = None
         # A function giving what to journal its close on, when *on* is None; set by `Runner.runs`.
         self._journal_on_ = None
-        # Its `job:submit` entry's datetime; set by `Runner.runs`.
+        # Its `job:submit` entry's datetime, and the entry; set by `Runner.runs`.
         self._submitted_ = None
+        self._submit_row_ = None
 
     def __repr__(self):
         """Its cluster, id, method, when submitted, and whether closed -- what is journaled; the cluster is not asked."""
@@ -204,6 +205,34 @@ class Run:
             self._cancel_()
             self._close_(CANCEL, f"{self._where_()} cancelled")
 
+    def resubmit(self, **overrides) -> 'Run':
+        """Launch again exactly what its journaled record holds, as a new run: its new Run.
+
+        The same cluster, command and expression, revision pinned, image, venv, env and resources -- a
+        Kube Job's whole manifest -- with a new id, under this command's session, and only *overrides*
+        applied, those its kind takes (`Runner.RESUBMIT_OVERRIDES`: a Kube Job's `deadline_hours`,
+        `ttl_days`, `priority`, `env`). Its workdirs are not synced again: the record names them as they
+        were staged. Journaled `job:submit` on what this one was submitted on -- the pipeline of the hash
+        it had then, whatever the code makes it now -- its record naming this run, `resubmit_of`. A run
+        read back from the journal (`Runner.runs`) is resubmitted from any process, any later session.
+        """
+        if self.id is None:
+            raise TypeError(f"{self!r} launched nothing to resubmit")
+        runner = self.cluster.RUNNER(None, self.cluster)
+        record = runner._resubmit_record_(self.record, _session_(), **overrides)
+        record.update(session=_session_(), submitted=datetime.datetime.now().isoformat(), resubmit_of=self.id)
+        journal = self._submit_journal_()
+        where = dict(cluster=self.cluster.name, run=record['id'])
+        journal(SUBMIT, note=json.dumps(record, indent=1, default=str), **where)
+        try:
+            runner._create_(record)
+        except Exception as e:
+            journal(FAIL, note=f"{self._where_()} not resubmitted as {record['id']}: {e}", **where)
+            raise
+        run = type(self)(self.cluster, record['id'], record, on=self.on)
+        run._journal_on_, run._submit_row_ = self._journal_on_, self._submit_row_
+        return run
+
     def output(self,
                idx: int | None = None,
                *,
@@ -239,6 +268,20 @@ class Run:
 
     def _where_(self) -> str:
         return f"{self.cluster.MODE}:{self.cluster.name} {self.id}"
+
+    def _submit_journal_(self):
+        """`journal(event, note=, cluster=, run=)`, journaling on what this run was submitted on: *on*, else its
+        `job:submit` entry's pipeline or datablock, as that entry records it -- its hash then, not the code's now."""
+        if self.on is not None:
+            return lambda event, note, **where: _journal_(self.on, event, note=note, **where)
+        row = self._submit_row_
+        if row is None:
+            raise LookupError(f"{self!r} is journaled on nothing known here: resubmit a run read back from the "
+                              f"journal, `Runner.runs()`")
+        if row['origin'] == 'pipe':
+            return lambda event, note, **where: PipeJournal.write_as(row, event, note=note,
+                                                                     columns={'entrypath': row['entrypath']}, **where)
+        return lambda event, note, **where: BuildJournal.write_as(row, event, note=note, **where)
 
     def _close_(self, event: str, note: str) -> None:
         if self.on is None and self._journal_on_ is not None and not self._closed_:
@@ -277,6 +320,10 @@ class Runs(list):
         df = self.dash(pod=False, close=False)[self.COLUMNS]
         return df.assign(submitted=df['submitted'].dt.strftime('%Y-%m-%d %H:%M'),
                          elapsed=df['elapsed'].map(_hms_)).to_string()
+
+    def resubmit(self, **overrides) -> 'Runs':
+        """`Run.resubmit` each, with *overrides*: the new runs."""
+        return Runs([run.resubmit(**overrides) for run in self])
 
     def cancel(self) -> 'Runs':
         """Cancel those still pending or running (asking the cluster), each journaled `job:cancel`; those cancelled.
@@ -372,6 +419,8 @@ class Runner:
     *what* is None for a bare command, launched with `_launch_`.
     """
     RUN: type = Run
+    # The options `Run.resubmit` takes over a run's record: none but what the kind names.
+    RESUBMIT_OVERRIDES: tuple = ()
 
     # 1. Protocol ---------------------------------------------------------------------------- #
 
@@ -570,7 +619,7 @@ class Runner:
             run.closing = closed[-1] if closed else None
             run._closed_ = bool(closed)
             run.entrypath = row['entrypath']
-            run._submitted_ = row['datetime']
+            run._submitted_, run._submit_row_ = row['datetime'], row
             out.append((run, row))
         return out
 
@@ -635,6 +684,16 @@ class Runner:
 
     def _create_(self, record: dict) -> None:
         raise NotImplementedError
+
+    def _resubmit_record_(self, record: dict, session: str, **overrides) -> dict:
+        """*record* again as a new run's -- a new id, *session* the one it joins -- with *overrides*, of `RESUBMIT_OVERRIDES`."""
+        raise NotImplementedError(f"{type(self).__name__} does not resubmit")
+
+    def _refuse_overrides_(self, overrides: dict) -> None:
+        bad = sorted(set(overrides) - set(self.RESUBMIT_OVERRIDES))
+        if bad:
+            raise TypeError(f"{type(self).__name__}: a resubmission takes no {', '.join(bad)}; it takes "
+                            f"{', '.join(self.RESUBMIT_OVERRIDES) or 'nothing'} over the record")
 
 
 def clusters(mode: str | None = None) -> dict:

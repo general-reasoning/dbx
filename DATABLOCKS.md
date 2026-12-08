@@ -144,13 +144,20 @@ constructed -- its tag, ops and datalake too;
 `Specialization(..., legacy=['containers'])` renders it so again, to reach a
 build from then.
 
-Before dbx 2026-12-08 a nested datablock entered by its spec alone. Every
-datablock holding one tries that identity of itself too, and each of its
-specializations so (`legacy=['children']`), with no declaration: a build of
-it is adopted only when every nested datablock it read is this one -- built,
-copied in or adopted, as it is or as a past its own specializations declare,
-by the time of that build. A child bumped since, with no specialization saying
-its old builds hold, makes that build stale, and it is built again.
+**Old and new identities.** A datablock's *new identity* (dbx 2026-12-08)
+renders each nested datablock by its type; its *old identity*, what every build
+before then is filed under, renders each by its spec alone, and so says nothing
+of which VERSION or TOPICS they had. A datablock holding nested ones tries its
+old identity too, and each of its specializations' so (`legacy=['children']`),
+with no declaration. A build X found there is adopted only when each nested
+datablock it read has *journal records* -- a build, a copy or an adoption,
+under its current identity or a past its own specializations declare -- dated
+no later than when X's data was computed: X's first build, or, when X was
+itself adopted, the build that adoption points to. Otherwise X read an earlier
+version of a nested datablock that nothing vouches for, and is stale:
+`build_tree()` builds the nested datablock anew where needed, then the
+datablock, under its new identity. `build()` alone refuses while a nested
+datablock is not valid. X stays where it is.
 
 ## Where it is stored
 

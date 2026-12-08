@@ -117,10 +117,12 @@ All notable changes to this project will be documented in this file.
   signature diff shows what moved under a container (`spec.model.version`). So a child's
   VERSION bump or TOPICS change moves every hash above it: no container reads as valid over what an earlier version
   of its child computed, and versioning a child no longer means bumping its consumers by hand. **This moves the hash
-  of every datablock holding a nested datablock.** Every such datablock tries its identity from before -- and each of
-  its specializations' -- with no declaration (`Specialization(legacy=['children'])`), and adopts a build of it only
-  when each nested datablock it read is this one: built, copied in or adopted, as it is or as a past its own
-  specializations declare, by the time of that build (`_nested_held_`). A build over a child bumped since, with no
+  of every datablock holding a nested datablock.** Every such datablock tries its old identity -- nested datablocks by spec
+  alone, what every earlier build is filed under -- and each of its specializations' so, with no declaration
+  (`Specialization(legacy=['children'])`). It adopts a build found there only when each nested datablock it read has
+  a journal record -- a build, copy or adoption, under its current identity or a past its own specializations declare
+  -- by when that build's data was computed: its first build, an adoption followed to the build it redirects to
+  (`_nested_held_`). A build over a child bumped since, with no
   specialization saying its old builds hold, is stale, and is built again.
 
 - **Datablocks in a VAR list, tuple or dict are nested, each by its path.** Recursively -- a dict's values by key --

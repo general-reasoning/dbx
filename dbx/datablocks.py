@@ -8975,20 +8975,26 @@ class Datablock:
         return {}
 
     def _before_children_(self, specialization=None):
-        """*specialization* -- None for this block as it is -- as it was hashed before dbx 2026-12-08: `legacy=['children']`."""
+        """*specialization* -- None for this block as it is -- in its old identity, `legacy=['children']`.
+
+        A block's NEW identity (dbx 2026-12-08) renders each nested block by its type: its spec, VERSION and TOPICS.
+        Its OLD identity -- what every build before then is filed under -- renders each by its spec alone, so it says
+        nothing of which VERSION or TOPICS the nested blocks had.
+        """
         if specialization is None:
             return self.Specialization(spec={}, topics=SAME, legacy=('children',),
-                                       note="this block as it is, hashed before its nested blocks' types were")
+                                       note="this block as it is, in its old identity: nested blocks by spec alone")
         return replace(specialization, legacy=tuple(sorted({*(specialization.legacy or ()), 'children'})))
 
     def _nested_held_(self, specialization, when) -> bool:
-        """Whether each nested block, as *specialization* renders it -- None: as it is -- was recorded by *when*.
+        """Whether each nested block, as *specialization* renders it -- None: as it is -- has journal records by *when*.
 
-        The guard on a past hashed before nested blocks' types were (`legacy=['children']`): its identity says
-        nothing of what VERSION and TOPICS its nested blocks had, so a build of it at *when* is this block's only if
-        the nested blocks it read then are these -- each, as it is or as the past its specialization names, built,
-        copied in or adopted by *when* (`_recorded_by_`). One bumped since, with no specialization of its own saying
-        its old builds hold, was not recorded as it is by then, and the build is not adopted.
+        The guard on a build found under this block's old identity (`_before_children_`): that identity says nothing
+        of which VERSION and TOPICS its nested blocks had, so a build of it whose data was computed at *when* is this
+        block's only if the nested blocks it read then are these. Each must have a journal record -- a build, a copy
+        or an adoption -- by *when*, under its current identity or a past its own specializations declare
+        (`_recorded_by_`). A nested block bumped since, with no specialization of its own saying its old builds hold,
+        has none by then: the build read an earlier version of it, is stale, and is not adopted.
         """
         nested = (specialization.nested if specialization is not None else None) or {}
         omitted = set(specialization.omitted) if specialization is not None else set()
@@ -8996,10 +9002,11 @@ class Datablock:
                    for path, child in self._nested_var_blocks_() if _var_field_(path) not in omitted)
 
     def _recorded_by_(self, specialization, when) -> bool:
-        """Whether this block, as *specialization* renders it -- None: as it is -- was built, copied in or adopted by *when*.
+        """Whether this block, as *specialization* renders it -- None: as it is -- has a journal record by *when*: built,
+        copied in or adopted.
 
-        Under that identity, or under the one it had before nested blocks' types were in it -- its own nested blocks
-        held at that record's time, in turn. A block storing nothing has no record: its nested blocks answer for it.
+        Under that new identity, or under its old one -- its own nested blocks with journal records by when that data
+        was computed, in turn. A block storing nothing has no journal records: its nested blocks answer for it.
         """
         cache = self.__dict__.setdefault('_recorded_by_cache_', {})
         key = (None if specialization is None else specialization.key, when)
@@ -9154,8 +9161,8 @@ class Datablock:
                 continue
             variants.extend(v for v in self._composed_(sp, memo) if v is not None and v.nested)
         if self._nested_var_blocks_() and not self._legacy_typing_():
-            # Each again as hashed before nested blocks' types were, and this block as it is: what every build
-            # made before dbx 2026-12-08 is filed by. Adopted only when guarded (`_nested_held_`).
+            # Each again in its old identity, nested blocks by spec alone, and this block as it is: what every build
+            # made before dbx 2026-12-08 is filed under. Adopted only when guarded (`_nested_held_`).
             variants.extend([*(self._before_children_(v) for v in variants if not v.legacy_typing),
                              self._before_children_()])
         self.__dict__['_specialization_variants_cache_'] = variants
@@ -9381,9 +9388,9 @@ class Datablock:
                 continue
             if sp.legacy_children and not self._nested_held_(sp, self._first_recorded_(sp, resolved[1])):
                 self.log.verbose(
-                    f"SPECIALIZATION: {sp!r} resolves for {self.anchorkeypath} to a build hashed before nested "
-                    f"blocks' types were, but a nested block it read is not one of these: changed since, its VERSION "
-                    f"or TOPICS, with no specialization of its own saying its old builds hold"
+                    f"SPECIALIZATION: {sp!r} resolves for {self.anchorkeypath} to a build under its old identity, but "
+                    f"a nested block has no journal record, as it is now, by when that build's data was computed: it "
+                    f"read an earlier VERSION or TOPICS of it, which no specialization of that block says hold"
                 )
                 continue
             yield sp, resolved

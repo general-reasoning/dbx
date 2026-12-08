@@ -9476,16 +9476,17 @@ class Datablock:
                 # No journal handed down: this one specialization's entries,
                 # from the narrower block's own directory -- kept for the redirect.
                 key = ('hash_journal', sp.key)
+                # Filed nowhere its hash says, a past is looked for in its anchor's whole journal -- thousands of
+                # files over a large anchor, per datablock -- only in the exhaustive search, `old_identities=True`;
+                # else by hash alone, and one filed nowhere there was never built.
+                whole = not by_hash and _trying_old_identities_()
                 if key not in memo:
                     try:
-                        # Filed nowhere its hash says, a past is looked for in its anchor's whole journal -- thousands
-                        # of files over a large anchor, per datablock -- only in the exhaustive search,
-                        # `old_identities=True`; else, by hash alone.
-                        memo[key] = self._hash_journal_(sp, fallback=not by_hash and _trying_old_identities_())
+                        memo[key] = self._hash_journal_(sp, fallback=whole)
                     except FileNotFoundError:
                         memo[key] = None
                 sp_j = memo[key]
-                if sp_j is None and by_hash:
+                if sp_j is None and not whole:
                     # Filed nowhere its hash would be: a past this block never had.
                     self.log.detailed(f"specialization: {sp!r}: no entry for hash {self.get_hash(sp)}")
                     continue

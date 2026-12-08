@@ -178,3 +178,15 @@ def test_a_build_after_the_change_is_found_by_its_own_hash(tmp_path):
     url = str(tmp_path)
     evaluation(url).build_tree()
     assert evaluation(url).valid()
+
+
+def test_a_recorded_signature_reads_back_and_a_diff_shows_what_moved_under_a_container(tmp_path, monkeypatch):
+    """What hyp shows: an entry's signature, parsed from the journal, and a diff of two entries, leaf by leaf."""
+    from dbx.journals import BuildJournal
+    url = str(tmp_path)
+    one = evaluation(url).build_tree()
+    assert BuildJournal.read('Eval', datalake=url, index=None).get(0, dropna=True).pretty.signature() == one.signature()
+    monkeypatch.setattr(Model, 'VERSION', '2')
+    two = evaluation(url).build_tree()
+    d = BuildJournal.diff([one.hash, two.hash], anchor='Eval', datalake=url)
+    assert d.loc['spec.model.version'].tolist() == ['1', '2']

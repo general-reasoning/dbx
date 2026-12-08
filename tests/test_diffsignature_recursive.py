@@ -10,6 +10,9 @@ changed leaf three levels down came back as::
 was an `IJEPAsaurUSStill` whose only difference from a recorded build was that
 `num_workers` and `prefetch_factor` had since been removed from VAR.
 
+A nested block's type renders in its container's signature, so its fields are under its `spec` --
+`spec.mid.spec.leaf.spec.label` -- beside its `version` and `topics`.
+
 Structuring has to be conservative in one specific way: values that merely
 *look* parenthesised (a tuple like `'(0.75, 1.5)'`) must stay leaves, or a
 diff would report `{}` for them and hide a real change.
@@ -73,20 +76,20 @@ class TestRecursiveDescent:
         a = _tree(tmp_path)
         b = _tree(tmp_path, label='CHANGED')
         diff = b.diffsignature(a.signaturestr())
-        assert diff == {'spec': {'mid': {'leaf': {'label': ('CHANGED', 'leaf')}}}}
+        assert diff == {'spec': {'mid': {'spec': {'leaf': {'spec': {'label': ('CHANGED', 'leaf')}}}}}}
 
     def test_only_the_differing_leaf_appears(self, tmp_path):
         """Sparse: siblings that match must not be carried along."""
         diff = _tree(tmp_path, seed=7).diffsignature(_tree(tmp_path).signaturestr())
-        assert diff == {'spec': {'mid': {'seed': (7, 42)}}}
-        assert 'leaf' not in diff['spec']['mid']
+        assert diff == {'spec': {'mid': {'spec': {'seed': (7, 42)}}}}
+        assert 'leaf' not in diff['spec']['mid']['spec']
 
     def test_two_changes_at_different_depths(self, tmp_path):
         a = _tree(tmp_path)
         b = _tree(tmp_path, label='CHANGED', epochs=99)
         diff = b.diffsignature(a.signaturestr())
         assert diff['spec']['epochs'] == (99, 10)
-        assert diff['spec']['mid']['leaf']['label'] == ('CHANGED', 'leaf')
+        assert diff['spec']['mid']['spec']['leaf']['spec']['label'] == ('CHANGED', 'leaf')
 
     def test_flat_mode_keeps_the_whole_subtree(self, tmp_path):
         a = _tree(tmp_path)
@@ -124,7 +127,7 @@ class TestTupleValuesStayLeaves:
         a = _tree(tmp_path, ratio=(0.75, 1.5))
         b = _tree(tmp_path, ratio=(0.5, 2.0))
         diff = b.diffsignature(a.signaturestr())
-        leafdiff = diff['spec']['mid']['leaf']
+        leafdiff = diff['spec']['mid']['spec']['leaf']['spec']
         assert 'ratio' in leafdiff
         # Evaluated back into real tuples, not left as text.
         assert leafdiff['ratio'] == ((0.5, 2.0), (0.75, 1.5))
@@ -188,7 +191,7 @@ class TestReport:
         b = _tree(tmp_path, label='CHANGED', epochs=99)
         text = b.diffsignature(a.signaturestr(), report=True)
         assert 'spec.epochs' in text
-        assert 'spec.mid.leaf.label' in text
+        assert 'spec.mid.spec.leaf.spec.label' in text
         assert text.count('self :') == 2
 
     def test_report_says_so_when_identical(self, tmp_path):
@@ -200,7 +203,7 @@ class TestReport:
         b = _tree(tmp_path, label='x' * 400)
         text = b.diffsignature(a.signaturestr(), report=True, maxlen=40)
         assert '(+' in text and 'chars)' in text
-        full = b.diffsignature(a.signaturestr())['spec']['mid']['leaf']['label'][0]
+        full = b.diffsignature(a.signaturestr())['spec']['mid']['spec']['leaf']['spec']['label'][0]
         assert full == 'x' * 400
 
     def test_maxlen_none_disables_truncation(self, tmp_path):

@@ -58,6 +58,19 @@ archive, which is what `torch.save` and Lightning write. A run killed while
 saving leaves a file that exists but is not intact; it is skipped, and the one
 before it is used.
 
+Any checkpoint, not only the latest: `ckpt_steps` lists the steps in the
+topic, oldest first, and `find_ckpt(step)` is the checkpoint at that step,
+read through the topic's redirection -- its path there, or with `pull=True` a
+local copy, checked with `__intact_ckpt__` (one that is not intact raises: there
+is no other to fall back on). `find_ckpt()` with no step is the latest. So an
+evaluation can read the adapter of a training's best step rather than its
+last:
+
+```python
+still.ckpt_steps                       # [250, 500, ..., 2250, ..., 5000]
+still.find_ckpt(2250, pull=True)       # its local path, intact
+```
+
 ### Where a run starts
 
 When a still is built, it starts from one of three places:
@@ -72,9 +85,11 @@ When a still is built, it starts from one of three places:
 
 A VAR `from_scratch` that is true skips the first, and a bare path in
 `ckpt_builder` is a full resume from that file (a run's own checkpoint that has
-moved). The base declares no VAR fields, because inheriting a field would move
-every subclass's hash; it reads `from_scratch` and `ckpt_builder` when a
-subclass declares them.
+moved). A VAR `ckpt_builder_step` that is not None warm-starts from that run's
+checkpoint at that step (`find_ckpt`) rather than its latest -- its best, say.
+The base declares no VAR fields, because inheriting a field would move every
+subclass's hash; it reads `from_scratch`, `ckpt_builder` and
+`ckpt_builder_step` when a subclass declares them.
 
 ### Local staging and the lake
 

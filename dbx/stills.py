@@ -182,6 +182,13 @@ class CheckpointBuilder(Datablock):
             f"the checkpoint another run may start from, or None when it has none"
         )
 
+    def find_ckpt(self, step: int | None = None, *, pull: bool = False) -> str | None:
+        """The checkpoint at training step *step*, or None when there is none; None asks for the latest
+        (`find_latest_ckpt`). A builder naming checkpoints by step overrides it."""
+        if step is None:
+            return self.find_latest_ckpt(pull=pull)
+        raise NotImplementedError(f"{type(self).__name__}.find_ckpt(step={step!r}): it names no checkpoints by step")
+
 
 class StillBase(CheckpointBuilder):
     """One training run's bookkeeping: its checkpoints, logs and completion.
@@ -200,7 +207,10 @@ class StillBase(CheckpointBuilder):
 
     Which checkpoint a run starts from: its own latest, unless the subclass's
     VAR says `from_scratch`; else, when its VAR has a `ckpt_builder`, that
-    other run's latest (a warm start: weights only) or a path (a full resume).
+    other run's latest (a warm start: weights only) -- or its checkpoint at
+    step `ckpt_builder_step`, when the subclass's VAR declares that and it is
+    not None -- or a path (a full resume). `find_ckpt(step)` is any
+    checkpoint of a run, by step; `ckpt_steps` lists them.
     The base declares no VAR of its own, so that inheriting it moves no
     subclass's hash; it reads these fields when a subclass declares them.
 
@@ -434,6 +444,41 @@ class StillBase(CheckpointBuilder):
             )
         return result
 
+    def find_ckpt(self, step: int | None = None, *, pull: bool = False) -> str | None:
+        """The checkpoint at training step *step* in the `ckpts` topic, or None when there is none there.
+
+        None asks for the latest: `find_latest_ckpt`. Read through the topic's redirection, as every read
+        is. With *pull* False, its path there -- not downloaded, not checked; with *pull* True, a local
+        copy, pulled to local staging unless one is there and intact (`__intact_ckpt__`). A checkpoint
+        asked for by step has no next-latest to fall back on: one that is not intact raises.
+        """
+        if step is None:
+            return self.find_latest_ckpt(pull=pull)
+        try:
+            entries = [(os.path.basename(e.rstrip('/')), e) for e in self.ls('ckpts')]
+        except Exception as e:
+            self.log.verbose(f"find_ckpt(step={step}): listing the ckpts topic failed: {e}")
+            return None
+        matches = sorted(path for name, path in entries if self._is_ckpt_name_(name) and self._ckpt_step_(name) == step)
+        if not matches:
+            return None
+        if len(matches) > 1:
+            raise ValueError(f"{self.anchorkeypath}: {len(matches)} checkpoints at step {step}: "
+                             f"{[os.path.basename(m) for m in matches]}")
+        remote = matches[0]
+        if not pull:
+            return remote
+        local = os.path.join(self.dirpath('ckpts', local=True), os.path.basename(remote))
+        if not (os.path.exists(local) and self.__intact_ckpt__(local)):
+            if os.path.abspath(local) != os.path.abspath(remote):
+                os.makedirs(os.path.dirname(local), exist_ok=True)
+                self.pull(remote, local, show_progress=True)
+        if not self._is_intact_ckpt_(local):
+            raise RuntimeError(f"{self.anchorkeypath}: the checkpoint at step {step}, {local}, is not intact "
+                               f"(`__intact_ckpt__`): truncated, or not a checkpoint")
+        self.log.info(f"find_ckpt: using {os.path.basename(local)} (step={step})")
+        return local
+
     # 3. Accessors ---------------------------------------------------------
 
     @property
@@ -444,6 +489,11 @@ class StillBase(CheckpointBuilder):
         except Exception:
             return []
         return sorted((n for n in entries if self._is_ckpt_name_(n)), key=self._ckpt_step_)
+
+    @property
+    def ckpt_steps(self) -> list[int]:
+        """The training steps of the checkpoints in the `ckpts` topic, oldest first: what `find_ckpt` takes."""
+        return [self._ckpt_step_(n) for n in self.ckpt_names]
 
     # 4. Helpers -----------------------------------------------------------
 
@@ -665,7 +715,8 @@ class StillBase(CheckpointBuilder):
             # are not the same run: continuing this one keeps its optimizer and
             # step count, starting from another one keeps only its weights.
             if self._warm_start_block_() is not None:
-                plan = f"warm start, weights only - {plan}"
+                step = getattr(self.var, 'ckpt_builder_step', None)
+                plan = f"warm start, weights only - {plan}" + ('' if step is None else f" at step {step}")
         return plan
 
     def _warm_start_block_(self):
@@ -742,11 +793,15 @@ class StillBase(CheckpointBuilder):
         if ckpt is None and ckpt_builder is not None:
             initial = self._warm_start_block_()
             if initial is not None:
-                ckpt = initial.find_latest_ckpt(pull=True)
+                # Its checkpoint at `ckpt_builder_step`, when the subclass declares that field and sets it;
+                # else its latest.
+                step = getattr(self.var, 'ckpt_builder_step', None)
+                ckpt = initial.find_ckpt(step, pull=True)
                 warm_start = True
                 if ckpt is None:
                     raise FileNotFoundError(
-                        f"the warm-start datablock in VAR.ckpt_builder has no checkpoints: {initial}"
+                        f"the warm-start datablock in VAR.ckpt_builder has "
+                        f"{'no checkpoints' if step is None else f'no checkpoint at step {step}'}: {initial}"
                     )
             else:
                 ckpt = str(ckpt_builder)

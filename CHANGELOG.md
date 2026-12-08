@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A still's checkpoints by step.** `StillBase.find_ckpt(step=None, *, pull=False)` is the checkpoint at that step,
+  through the topic's redirection -- with `pull=True` a local copy, intact-checked, raising when it is not -- and
+  the latest for None (`CheckpointBuilder.find_ckpt` too); `ckpt_steps` lists the steps. A subclass's VAR declaring
+  `ckpt_builder_step: int | None` warm-starts from its `ckpt_builder`'s checkpoint at that step rather than the
+  latest; read only where declared, so no other still's hash moves.
 - **`Run.resubmit(**overrides)`, `Runs.resubmit`: launch a journaled run again.** Exactly what its `job:submit`
   record holds -- cluster, command and expression, revision pinned, image, venv, env, resources, a Kube Job's whole
   manifest -- as a new run with a new id, under this session, with only the overrides its kind takes (Kube:

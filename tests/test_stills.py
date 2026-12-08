@@ -130,6 +130,14 @@ class ToyStill(Still):
     VERSION = 1
 
 
+class StepStill(ToyStill):
+    """A still that warm-starts from the checkpoint at a chosen step of its `ckpt_builder`."""
+
+    @dataclass
+    class VAR(ToyStill.VAR):
+        ckpt_builder_step: int | None = None
+
+
 # What ToyModelBuilder / ToyLightningBuilder take, as opposed to what the
 # still itself takes. make_still() routes each kwarg to whichever owns it.
 MODEL_KNOBS = ('width', 'depth', 'init_ckpt')
@@ -151,7 +159,7 @@ def toy_builders(root, **knobs):
                 training_dataset_builder=data, validation_dataset_builder=data)
 
 
-def make_still(root, **spec):
+def make_still(root, cls=None, **spec):
     knobs = {k: spec.pop(k) for k in (*MODEL_KNOBS, *LIGHTNING_KNOBS) if k in spec}
     base = dict(
         **toy_builders(root, **knobs),
@@ -162,7 +170,7 @@ def make_still(root, **spec):
         train_log_every_n_steps=4, gradient_clip_val=0.0,
     )
     base.update(spec)
-    return ToyStill(datalake=str(root), tag='toy', spec=base, num_workers=0)
+    return (cls or ToyStill)(datalake=str(root), tag='toy', spec=base, num_workers=0)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -496,6 +504,43 @@ class TestWarmStart:
         still = make_still(tmp_path / 'still', ckpt_builder=untrained)
         with pytest.raises(FileNotFoundError, match='no checkpoints'):
             still._resolve_resume_ckpt_()
+
+    def test_ckpt_steps_lists_them_and_find_ckpt_finds_each(self, source):
+        steps = source.ckpt_steps
+        assert len(steps) > 1 and steps == sorted(steps)
+        for step in steps:
+            assert source._ckpt_step_(os.path.basename(source.find_ckpt(step))) == step
+            local = source.find_ckpt(step, pull=True)
+            assert os.path.isfile(local) and source._ckpt_step_(os.path.basename(local)) == step
+        assert source.find_ckpt(pull=True) == source.find_latest_ckpt(pull=True), "None: the latest"
+        assert source.find_ckpt(max(steps) + 1) is None
+
+    def test_a_checkpoint_asked_for_by_step_that_is_not_intact_raises(self, source, monkeypatch):
+        """It has no next-latest to fall back on."""
+        monkeypatch.setattr(type(source), '__intact_ckpt__', lambda self, path: False)
+        with pytest.raises(RuntimeError, match='not intact'):
+            source.find_ckpt(source.ckpt_steps[0], pull=True)
+
+    def test_ckpt_builder_step_warm_starts_from_that_checkpoint(self, source, tmp_path):
+        first = source.ckpt_steps[0]
+        still = make_still(tmp_path, cls=StepStill, ckpt_builder=source, ckpt_builder_step=first)
+        ckpt, own_it, warm_start = still._resolve_resume_ckpt_()
+        assert warm_start is True and own_it is False
+        assert ckpt == source.find_ckpt(first, pull=True) != source.find_latest_ckpt(pull=True)
+        assert still._resume_plan_().endswith(f"at step {first}")
+
+    def test_ckpt_builder_step_none_is_the_latest(self, source, tmp_path):
+        still = make_still(tmp_path, cls=StepStill, ckpt_builder=source)
+        assert still._resolve_resume_ckpt_()[0] == source.find_latest_ckpt(pull=True)
+
+    def test_a_ckpt_builder_step_the_source_lacks_raises(self, source, tmp_path):
+        still = make_still(tmp_path, cls=StepStill, ckpt_builder=source, ckpt_builder_step=max(source.ckpt_steps) + 1)
+        with pytest.raises(FileNotFoundError, match='no checkpoint at step'):
+            still._resolve_resume_ckpt_()
+
+    def test_ckpt_builder_step_is_read_only_where_declared(self, tmp_path):
+        """No field on the base: declaring it is the subclass's, and moves no other still's hash."""
+        assert 'ckpt_builder_step' not in ToyStill.VAR.__dataclass_fields__
 
     def test_the_banner_says_weights_only(self, source, tmp_path):
         plan = make_still(tmp_path, ckpt_builder=source)._resume_plan_()

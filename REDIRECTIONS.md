@@ -116,7 +116,7 @@ from them, so its build can be found in the journal.
 | `redirect_vars` | `{current field: old field}`: a VAR field renamed. A dotted current name moves an entry out of a nested field |
 | `redirect_topics` | the topics to take, or `{current topic: old topic}`: a topic renamed |
 | `tag` | the tag it was filed under, when it differs |
-| `legacy` | `'signature'`, `'typing'` or `'all'`: hash it as an older dbx did |
+| `legacy` | `'signature'`, `'typing'`, `'containers'`, `'children'` or `'all'`: hash it as an older dbx did. `'children'` is tried by dbx on its own: see [Nested datablocks](#nested-datablocks-how-specializations-compose) |
 | `determined` | `{field: (fields that determine it)}`: a new field no pin can name, fixed by others |
 | `note` | why the two agree. Nothing else records it, and no reader can check it from the code |
 
@@ -280,6 +280,132 @@ where its data came `from`, went `to` and `how`. With `clear`, they also list
 `cleared`, `kept` and `redirected_back`. Each outcome is journaled on its
 datablock, as `UNSAFE_consolidate_redirection` or
 `UNSAFE_consolidate_redirection:SKIPPED`.
+
+## Nested datablocks: how specializations compose
+
+A datablock E whose `VAR` holds another datablock M -- directly, or in a list,
+tuple or dict -- **nests** it. This section is how E finds a past build when
+it or M has changed.
+
+### Complete identities
+
+E's identity is complete: in E's signature M renders as its **type**, not its
+spec alone:
+
+```python
+E.signature()['spec']['model'] == {'spec': {'n': 1}, 'version': '2', 'topics': ('topic:weights=...',)}
+```
+
+M's spec, `VERSION` and `TOPICS`, and so on down M's own nested datablocks.
+So any change to M -- a field, a `VERSION` bump, a topic -- moves E's hash,
+and every hash above it. A build of E is filed under a hash that pins exactly
+which M it was computed from. The signature is a dict of literals
+(`ast.literal_eval` reads its text back); a dotted name in a specialization,
+`model.n`, follows into M's fields; a signature diff shows what moved under
+E, `spec.model.version`.
+
+### What E tries
+
+When E is not built, `build()`, `build_tree()`, `specialize()` and
+`find_specialization()` look for a past of it, each a complete hash:
+
+1. **Each of E's own specializations** -- pins, renames, an old `VERSION`,
+   old topics, an old anchor -- with M rendered **as it is now**: its current
+   type.
+2. **Each of those again with M rendered as one of M's own declared pasts.**
+   M's `SPECIALIZATIONS` -- composed with its own nested datablocks' in turn
+   -- say how M was before and that its old builds hold. Only those: E's
+   pins never pick an older M on their own.
+3. E **as it is**, with M as one of its declared pasts: E unchanged, M
+   changed in a way M vouches for.
+
+Each is a hash, looked up in E's journal (`SPECIALIZATION_EVENTS`, data still
+there). The decision is **local**: E's journal, and E's and M's class
+declarations. M's journal is read only to leave out pasts of M it never
+recorded, which keeps the compositions few and changes no answer
+(`MAX_SPECIALIZATION_VARIANTS` caps them). Each class vouches for its own past:
+a rename is declared once, by the class whose field it is, and every datablock
+holding one of its instances finds what it built before.
+
+The combinations are `_specialization_variants_()`; `specializations()` lists
+the declared ones only, and `find_specialization()` says which, of all, a
+build would install.
+
+### An example
+
+```python
+class M(Datablock):
+    VERSION = '1'
+    TOPICS = {'weights': DATAFILE('w.pt')}
+    @dataclass
+    class VAR(Datablock.VAR):
+        n: int = 1
+
+class E(Datablock):
+    VERSION = '1'
+    TOPICS = {'scores': DATAFILE('scores.csv')}
+    @dataclass
+    class VAR(Datablock.VAR):
+        model: M = None
+        k: int = 1
+```
+
+| day | what happens |
+|---|---|
+| 1 | `E(model=M(n=1)).build_tree()`: M builds Y1, E builds X over it. X is filed under a hash naming M version 1 |
+| 2 | a bug is fixed in M: `VERSION` `'1'` -> `'2'`, and no specialization, since version 1's weights were wrong |
+| 3 | E gains `batch: int = 32` and `VERSION = '2'`, declaring `Specialization(spec={'batch': 32}, topics=SAME, version='1')` -- with batch 32, version 2 computes what version 1 did |
+| 4 | `E(model=M(n=1)).build_tree()` |
+
+On day 4:
+
+1. M, bottom up first: not built at version 2, and no specialization, so it
+   builds Y2.
+2. E's own hash names M version 2: not built.
+3. E's specialization drops `batch`, takes E version 1 -- and renders M as it
+   is now, version 2. Not X's hash.
+4. With M as one of its pasts: M declares none.
+5. Nothing found: E builds XX over Y2. X stays where it is, under its own
+   hash.
+
+Had day 2 been a refactor that changes nothing M computes, M would declare
+`Specialization(spec={}, topics=SAME, version='1')`. Step 4 renders M as
+version 1, the hash is X's, and E adopts X: correct, since M vouches that its
+version 1 builds hold.
+
+Without day 3 it is the same: E's hash moved with M's on day 2, nothing is
+found under it, and E is built again.
+
+### Old identities: builds from before dbx 2026-12-08
+
+Before dbx 2026-12-08, M rendered in E's signature by its spec alone. Every
+build from then is filed under E's **old identity**, which says nothing of
+which `VERSION` or `TOPICS` M had: in the example, X's old hash is the same
+whichever M version it was computed from, and the day-4 adoption above goes
+through -- E's declaration is true of E, and the stale X is adopted. Without
+day 3, E simply reads as valid over X.
+
+So E also tries its **old identities**: each of the hashes above with nested
+datablocks rendered by spec alone (`Specialization(legacy=['children'])`), with
+no declaration. A build X found there is adopted only when each nested
+datablock it read has **journal records** -- a `build:end`, a copy, or an
+`UNSAFE_redirect` -- under its current identity, or a past its own
+specializations declare, dated no later than when X's data was computed:
+
+- X's first build, or copy;
+- when X was itself adopted -- its first record an `UNSAFE_redirect`, a
+  rename say -- the build that adoption points to, followed through the paths
+  it recorded.
+
+In the example: X's data was computed on day 1, and M version 2's first
+record is day 2. X read version 1, which nothing vouches for: it is stale, not
+adopted, and E builds XX. Had M declared that version 1 holds, its version 1
+record from day 1 would vouch, and X would be adopted.
+
+This check is the one non-local step, and it is there only for builds filed
+under old identities: a complete hash needs none. Where it is blind, it is
+blind toward rebuilding: a nested datablock with no `TOPICS` has no journal
+records, and lets the build through; missing records refuse it.
 
 ## Locks
 

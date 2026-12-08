@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A Kube Job is named after the preset it runs.** A pipeline's run is `<user>-<fn>-<preset>-<5 hex>`, from its
+  tag (`module.fn:preset`), the preset losing its beginning to fit 63 characters -- its end tells presets apart --
+  and the class and method following only if they fit; the full tag annotates the Job (`dbx/tag`), with its
+  expression (`dbx/expression`), and is in the run's record. `Runs`' printout, `Runs.dash()` and
+  `KubeCluster.jobs()` / `dbx.kubejobs` show it, read from an older run's expression. Untagged runs are named as
+  before; existing runs, and their resubmissions, keep their names.
 - **A still's checkpoints by step.** `StillBase.find_ckpt(step=None, *, pull=False)` is the checkpoint at that step,
   through the topic's redirection -- with `pull=True` a local copy, intact-checked, raising when it is not -- and
   the latest for None (`CheckpointBuilder.find_ckpt` too); `ckpt_steps` lists the steps. A subclass's VAR declaring

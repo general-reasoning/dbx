@@ -175,7 +175,8 @@ class KubeCluster(_clusters_.Cluster):
     def jobs(self, *, user: str | None = None, mine_only: bool = False, status: str = 'running') -> pd.DataFrame:
         """The Jobs in the cluster's namespace, as a table, newest first; raises when kubectl cannot reach it.
 
-        One row per Job: `cluster, job, user, status, n_gpus` (all its pods'), `n_pods`, `pods` (their states,
+        One row per Job: `cluster, job, tag` (its pipeline's, `module.fn:preset`, from its `dbx/tag` annotation or
+        its expression), `user, status, n_gpus` (all its pods'), `n_pods`, `pods` (their states,
         `_pods_summary_`), `created, started, ended, command`, and `reason`, why a pending one is not running
         (`_pending_reason_`). A Job is running only once one of its pods is (`_job_status_`): admitted with its pods
         unscheduled, or their containers still being created, it is pending, and its reason says which. Every user's by default; *user*'s when given; with
@@ -206,7 +207,8 @@ class KubeCluster(_clusters_.Cluster):
             expression = {e.get('name'): e.get('value') for e in cont.get('env', [])}.get('DBX_SUBMIT_EXPRESSION')
             n_pods = int(j['spec'].get('parallelism') or 1)
             per_pod = int(float(cont.get('resources', {}).get('requests', {}).get('nvidia.com/gpu', 0)))
-            rows.append(dict(cluster=self.name, job=md['name'], user=owner, status=s, n_gpus=per_pod * n_pods,
+            tag = md.get('annotations', {}).get('dbx/tag') or _clusters_._tag_of_({'expression': expression})
+            rows.append(dict(cluster=self.name, job=md['name'], tag=tag, user=owner, status=s, n_gpus=per_pod * n_pods,
                              n_pods=n_pods,
                              pods=_pods_summary_(pods.get(md['name'], [])),
                              created=md.get('creationTimestamp'), started=st.get('startTime'),
@@ -540,7 +542,7 @@ def queues_main(argv: list | None = None) -> None:
 # What `KubeCluster.jobs` can be asked for: a Job's status, or every one.
 _JOB_STATUSES_ = ('running', 'pending', 'complete', 'failed', 'all')
 # The columns of `KubeCluster.jobs` and `KubeCluster.queues`.
-_JOB_COLUMNS_ = ['cluster', 'job', 'user', 'status', 'n_gpus', 'n_pods', 'pods', 'created', 'started', 'ended', 'reason',
+_JOB_COLUMNS_ = ['cluster', 'job', 'tag', 'user', 'status', 'n_gpus', 'n_pods', 'pods', 'created', 'started', 'ended', 'reason',
                  'command']
 # The quantity columns of `KubeCluster.queues`, by the resource they count: a count, or a quantity with its unit.
 _RESOURCE_PREFIXES_ = {'nvidia.com/gpu': 'n_gpus', 'cpu': 'n_cpus', 'memory': 'mem_gib'}
@@ -567,6 +569,7 @@ def _manifest_(command: str,
                c: KubeCluster,
                *,
                name: str = 'dbx',
+               tag: str | None = None,
                n_gpus: int = 0,
                n_cpus: int | None = None,
                mem_gib: int | None = None,
@@ -614,7 +617,7 @@ def _manifest_(command: str,
     cpu = n_cpus or (c.n_cpus_per_gpu * n_gpus if n_gpus else 8)
     mem = mem_gib or (c.mem_gib_per_gpu * n_gpus if n_gpus else 32)
     user = _slug_(c.user or os.environ.get('USER') or 'dbx', 16)
-    jobname = f"{user}-{_slug_(name, 40)}-{uuid.uuid4().hex[:5]}"
+    jobname = _job_name_(user, name, tag, uuid.uuid4().hex[:5])
     if revision is None and databits.DBX_USE_WORK_REPO is not None:
         revision = databits.gitrevision()
     pins = _pins_(revision, pin_source) if revision else []
@@ -644,6 +647,10 @@ def _manifest_(command: str,
     if priority or c.priority:
         labels['kueue.x-k8s.io/priority-class'] = priority or c.priority
     annotations = {'dbx/command': command, 'dbx/image': image}
+    if tag:
+        annotations['dbx/tag'] = tag
+    if env.get('DBX_SUBMIT_EXPRESSION'):
+        annotations['dbx/expression'] = env['DBX_SUBMIT_EXPRESSION']
     if pins:
         annotations['dbx/revision'] = ' '.join(f"{s}@{sha}" for s, sha in pins)
     if workdirs:
@@ -727,6 +734,31 @@ def _pins_(revision, pin_source) -> list:
                                  check=True).stdout.strip()
         pins.append((source, sha))
     return pins
+
+
+# The longest a Job's name may be: a DNS label, as its pods' `job-name` label holds it.
+JOB_NAME_MAX = 63
+
+
+def _job_name_(user: str, name: str, tag: str | None, suffix: str) -> str:
+    """A Job's name: `<user>-<name>-<suffix>`; for a pipeline's run, tagged `module.fn:preset`, `<user>-<fn>-<preset>-<suffix>`.
+
+    The preset is what tells one run of an entrypoint from the next, and its end what tells presets apart
+    (`..._front3_tuned`), so a preset too long for `JOB_NAME_MAX` loses its beginning. *name* -- the
+    pipeline's class and its method, by default -- follows the preset only when it fits.
+    """
+    budget = JOB_NAME_MAX - len(user) - len(suffix) - 2
+    if not tag:
+        return f"{user}-{_slug_(name, min(40, budget))}-{suffix}"
+    fn, _, preset = tag.rpartition(':')
+    head, tail = _slug_(fn.rsplit('.', 1)[-1], budget), _slug_(preset, len(preset))
+    room = budget - len(head) - 1
+    tail = tail[-room:].lstrip('-') if room > 0 else ''
+    core = '-'.join(p for p in (head, tail) if p)
+    op = _slug_(name, len(name))
+    if op and len(core) + 1 + len(op) <= budget:
+        core = f"{core}-{op}"
+    return f"{user}-{core}-{suffix}"
 
 
 def _slug_(s: str, n: int = 40) -> str:

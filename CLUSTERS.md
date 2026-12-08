@@ -418,6 +418,7 @@ says nothing.
 | `ray`, `ray_bin` | start a single-node Ray head first, for code that calls `ray.init(address='auto')` |
 | `anyscale` | False by default. True adds what an Anyscale image needs (`dbx.anyscale.job_options`): its `ray` user (1000:100), its Ray (`/home/ray/venv/bin/ray`), `ANYSCALE_WORKING_DIR`, and its image by default. |
 | `run_as`, `priority`, `deadline_hours`, `ttl_days`, `name` | the pod's uid/gid; Kueue priority class; deadline (24 h); how long a finished Job is kept (7 days); a name the Job's is made from |
+| `tag` | a pipeline's tag, `module.fn:preset`, set by `launch`: the Job is named `<user>-<fn>-<preset>-<5 hex>`, the preset losing its beginning to fit the 63 characters a Job's name may have, and `name` following only if it fits; the full tag is its `dbx/tag` annotation, beside `dbx/expression`. Untagged, it is `<user>-<name>-<5 hex>` |
 | `dry_run` | section 4 |
 
 `KubeCluster.options` are defaults for all of them; `env` and `setup` add to the cluster's.
@@ -521,7 +522,8 @@ process, a later session:
   the last row printed. A run is closed when the submitter's `job:complete`, `job:fail` or
   `job:cancel` is journaled (`run.closing` is that event and its time). *adopted* adds the runs
   of the builds the datablock adopted through a specialization: those its redirection reads from.
-  The printout's columns are `run, cluster, method, status, submitted, elapsed`; it asks the
+  The printout's columns are `run, tag, cluster, method, status, submitted, elapsed` -- `tag` the
+  pipeline's, which preset ran, from the record or, for an older one, its expression; it asks the
   cluster for each open run's status, and journals nothing.
 - `runs().dash(live=True, pod=True, close=True)`: the whole table, row `i` being `runs()[i]` -- `run,
   cluster, entry (the entry's key), method, status, submitted, started, ended, observed, elapsed,

@@ -14,6 +14,7 @@ import pytest
 
 import dbx
 from dbx import clusters as dbxclusters, kube
+from dbx.clusters import Runs
 from dbx.datablocks import DATAFILE, Datablock
 from dbx.journals import PipeJournal
 from dbx.pipelines import Pipeline
@@ -827,7 +828,7 @@ class TestRunner:
         cancelled.cancel()
         running = p.runner(cluster).launch('build')
         df = p.runner(cluster).runs().dash()
-        assert list(df.columns) == ['run', 'cluster', 'entry', 'method', 'status', 'reason', 'submitted', 'started',
+        assert list(df.columns) == ['run', 'tag', 'cluster', 'entry', 'method', 'status', 'reason', 'submitted', 'started',
                                     'ended', 'observed', 'elapsed', 'outcome', 'event']
         assert list(df['run']) == [done.id, cancelled.id, running.id]
         assert list(df['status']) == ['complete', 'cancelled', 'running']
@@ -846,7 +847,7 @@ class TestRunner:
         last = p.runner(cluster).launch('build')
         rs = p.runner(cluster).runs()
         lines = repr(rs).splitlines()
-        assert lines[0].split() == ['run', 'cluster', 'method', 'status', 'reason', 'submitted', 'elapsed']
+        assert lines[0].split() == ['run', 'tag', 'cluster', 'method', 'status', 'reason', 'submitted', 'elapsed']
         assert lines[1].split()[:5] == ['0', first.id, 'testc', 'build_tree', 'cancelled']
         assert lines[2].split()[:5] == ['1', last.id, 'testc', 'build', 'running']
         assert rs[-1].id == last.id and isinstance(rs[:1], dbx.clusters.Runs)
@@ -995,6 +996,40 @@ class TestClusterDryRun:
         assert got['hash'] == b.hash and got['valid'] is False
         with pytest.raises(ValueError, match='differs'):
             dbx.clusters.verify(b, '0' * 8)
+
+
+class TestJobNames:
+    """A pipeline's Job is named after its entrypoint and preset, which say what is running; the full tag annotates it."""
+    LONG = 'tests.my_entry:gatik-fleet-nov-2026_val_w6s1hz_qwen-drive-1.0-4b_qa_front3_tuned_e5_best'
+
+    def test_a_tagged_pipelines_job_is_named_by_entrypoint_and_preset_its_beginning_cut(self, cluster, kubectl, tmp_path):
+        run = Single(spec={'n': 3}, datalake=str(tmp_path), tag=self.LONG).runner(cluster).build_tree()
+        name = run.id
+        assert len(name) <= kube.JOB_NAME_MAX and name.startswith('me-my-entry-')
+        assert name[:-6].endswith('front3-tuned-e5-best') and 'gatik' not in name, "the preset's end is kept"
+        assert kubectl.created[0]['metadata']['name'] == name == _env_(kubectl.created[0])['DBX_RUN']
+
+    def test_a_short_preset_keeps_the_method_too(self, cluster, kubectl, tmp_path):
+        run = Single(spec={'n': 3}, datalake=str(tmp_path), tag='tests.my_entry:tiny').runner(cluster).build_tree()
+        assert run.id[:-6] == 'me-my-entry-tiny-single-build-tree'
+
+    def test_the_tag_and_the_expression_annotate_the_job_and_the_record_keeps_the_tag(self, cluster, kubectl, tmp_path):
+        run = Single(spec={'n': 3}, datalake=str(tmp_path), tag=self.LONG).runner(cluster).build_tree()
+        annotations = kubectl.created[0]['metadata']['annotations']
+        assert annotations['dbx/tag'] == self.LONG == run.record['tag']
+        assert annotations['dbx/expression'] == run.record['expression']
+
+    def test_an_untagged_run_is_named_as_before(self, cluster, kubectl, tmp_path):
+        run = Single(spec={'n': 3}, datalake=str(tmp_path)).runner(cluster).build_tree()
+        assert run.id.startswith('me-single-build-tree-') and 'dbx/tag' not in kubectl.created[0]['metadata']['annotations']
+
+    def test_the_dash_shows_the_tag_and_an_older_record_has_it_from_its_expression(self, cluster, kubectl, tmp_path):
+        p = Single(spec={'n': 3}, datalake=str(tmp_path), tag=self.LONG)
+        p.runner(cluster).build_tree()
+        runs = p.runner(cluster).runs()
+        assert list(runs.dash(pod=False, close=False)['tag']) == [self.LONG] and 'tag' in Runs.COLUMNS
+        older = {'expression': f"dbx.clusters.run(dbx.eval({p.quote()!r}), 'build_tree')"}
+        assert dbxclusters._tag_of_(older) == self.LONG
 
 
 class TestResubmit:

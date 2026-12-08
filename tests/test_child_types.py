@@ -1,6 +1,6 @@
 """
-A nested datablock is in its container's identity by its type: its spec, its VERSION, its TOPICS, and its own nested
-datablocks' types in turn -- never its tag or ops.
+A nested datablock is in its container's identity by its type: in the signature, in its place, its spec, its VERSION
+and its TOPICS, its own nested datablocks so in turn -- never its tag or ops.
 
 So a child's VERSION bump moves every hash above it, as a change to its spec does: a container is never read as valid
 over what an earlier version of its child computed. Before dbx 2026-12-08 a child entered by its spec alone; every
@@ -9,11 +9,12 @@ each child it read then is this one -- recorded, as it is or as a past it declar
 
     Eval(model=Model)
 """
+import ast
 from dataclasses import dataclass
 
 import pytest
 
-from dbx.datablocks import DATAFILE, SAME, Datablock
+from dbx.datablocks import ABSENT, DATAFILE, SAME, Datablock
 
 
 @pytest.fixture(autouse=True)
@@ -64,11 +65,14 @@ def before():
     """Hashing as before dbx 2026-12-08, while it is entered: nested blocks by their spec alone."""
     class Before:
         def __enter__(self):
-            self.saved = Datablock.__dict__['_children_type_']
-            Datablock._children_type_ = lambda self, specialization=None: {}
+            self.saved = Datablock.__dict__['_typed_type_']
+            Datablock._typed_type_ = lambda self, specialization=None, legacy=None: (
+                self._typed_specdict_(legacy=legacy) if specialization is None else
+                self._typed_specdict_(legacy=legacy, omit=specialization.omitted,
+                                      redirect_vars=specialization.redirect_vars, nested=specialization.nested))
 
         def __exit__(self, *exc):
-            Datablock._children_type_ = self.saved
+            Datablock._typed_type_ = self.saved
     return Before()
 
 
@@ -98,11 +102,24 @@ def test_a_childs_tag_and_ops_are_not_its_identity(tmp_path):
     assert evaluation(url, tag='tagged', n_workers=4).hash == evaluation(url).hash
 
 
-def test_the_type_names_each_childs_hash(tmp_path):
+def test_a_child_renders_in_the_signature_as_its_type(tmp_path):
     e = evaluation(str(tmp_path))
-    assert e.type()['children'] == {'model': e.var.model.hash} and f"children={{'model': " in e.typestr()
-    assert e.pretty.type()['children'] == e.type()['children']
-    assert 'children' not in e.var.model.type(), "a block holding none is hashed as before"
+    model = e.var.model
+    assert e.signature()['spec']['model'] == {'spec': {'n': 1}, 'version': '1',
+                                              'topics': model._topics_signature_()}
+    assert e.signature()['spec']['k'] == 1
+
+
+def test_the_signature_reads_back_as_plain_dicts(tmp_path):
+    e = report(str(tmp_path))
+    text = e.signaturestr()
+    assert ast.literal_eval(text[len('(spec='):-1]) == e.signature()['spec']
+
+
+def test_a_dotted_pin_follows_into_a_childs_fields(tmp_path):
+    e = evaluation(str(tmp_path))
+    assert e._spec_entry_(e._typed_specdict_(), 'model.n') == 1
+    assert e._spec_entry_(e._typed_specdict_(), 'model.version') is ABSENT
 
 
 def test_a_build_from_before_is_adopted_tree_and_all(tmp_path, before):

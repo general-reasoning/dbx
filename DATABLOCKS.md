@@ -122,12 +122,16 @@ Typical ops: `device`, `device_batch_size`, `n_gpus`, `n_workers`,
 `parallelization`, `verbose`. Typical spec fields: sources (other
 datablocks), model and data parameters.
 
-**Nested datablocks.** A `VAR` field holding a datablock nests it: it enters
-the hash by its type -- its spec, in the signature, and its hash, in the type's
-`children=` part, which carries its `VERSION`, its `TOPICS` and its own nested
-datablocks' types -- never its tag or its ops. So a child's `VERSION` bump or
-`TOPICS` change moves every hash above it, as a change to its spec does, and no
-container reads as valid over what an earlier version of its child computed.
+**Nested datablocks.** A `VAR` field holding a datablock nests it: in the
+signature, in its place, it renders as its type --
+`{'spec': {...}, 'version': '2', 'topics': (...)}`, its own nested datablocks
+so in turn -- never its tag or its ops. So a child's `VERSION` bump or `TOPICS`
+change moves every hash above it, as a change to its spec does, no container
+reads as valid over what an earlier version of its child computed, and a
+signature diff shows what moved (`spec.model.version`). The signature is a
+dict of literals: its text reads back with `ast.literal_eval`. A dotted name
+in a specialization -- `collator.columns.groupby` -- follows into a nested
+datablock's fields, its type's `spec`.
 `walk_tree`, `build_tree`, `try_specialize_tree`, `valid_var` and a build's
 shared locks reach it. A field holding datablocks in a list, tuple or dict --
 recursively, a dict's values by key -- nests each of them the same way: in the

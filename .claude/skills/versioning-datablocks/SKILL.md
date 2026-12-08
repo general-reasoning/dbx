@@ -90,9 +90,9 @@ bump before this rule. It still does.
 
 ## Nesting
 
-A nested datablock enters its parent's hash by its **type**: its spec, its
-VERSION, its TOPICS and its own nested datablocks' types (dbx 2026-12-08;
-before, by its spec alone). So any change to the child -- a field, a VERSION
+A nested datablock enters its parent's hash by its **type**: in the parent's
+signature it renders as `{'spec': ..., 'version': ..., 'topics': ...}`, its own
+nested datablocks so in turn (dbx 2026-12-08; before, by its spec alone). So any change to the child -- a field, a VERSION
 bump, a TOPICS change -- moves every hash above it, and the parents need no
 bump of their own.
 

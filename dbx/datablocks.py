@@ -549,6 +549,20 @@ def _var_field_(path) -> str:
     return path.split('[')[0]
 
 
+class _BlockType_(dict):
+    """A nested block in its container's signature: its type, `{'spec': ..., [its type entries,] 'version': ...,
+    'topics': (...)}` -- `Datablock._typed_type_`.
+
+    A dict, rendered as one by repr() -- so the identity text reads back, `ast.literal_eval`, as plain dicts -- and
+    told from a field's own dict only where a dotted name is followed into a nested block's fields (`_fields_of_`).
+    """
+
+
+def _fields_of_(node):
+    """What a dotted name continues into at *node*: a nested block's spec, else *node* itself."""
+    return node['spec'] if isinstance(node, _BlockType_) else node
+
+
 def _doc_args_(marker) -> list:
     """A marker's documentation as call arguments: `doc=...`, `over={...}`. No identity holds them."""
     doc, over = marker.__dict__.get('doc'), marker.__dict__.get('over')
@@ -2064,9 +2078,9 @@ class Datablock:
         # Can be a collection of flags (e.g. ['signature', 'typing']), ['all']
         # (or True) for all legacy flags, or None. 'containers' renders the blocks
         # in a VAR list, tuple or dict as their repr, as before dbx 2026-12-07;
-        # 'children' leaves its nested blocks' types out of its identity, as
-        # before dbx 2026-12-08 (`_children_type_`) -- every block with nested
-        # blocks tries it of itself, guarded (`_nested_held_`); 'all' is the
+        # 'children' renders its nested blocks by their spec alone, not their
+        # type, as before dbx 2026-12-08 (`_typed_type_`) -- every block with
+        # nested blocks tries it of itself, guarded (`_nested_held_`); 'all' is the
         # pre-typing era, which renders every leaf so anyway.
         legacy: tuple[str, ...] | list[str] | str | bool | None = field(default=None, kw_only=True)
         # Whether to redirect all topics recorded by the matched build entry,
@@ -2323,7 +2337,7 @@ class Datablock:
 
         @property
         def legacy_children(self) -> bool:
-            """Whether its identity leaves out its nested blocks' types, as before dbx 2026-12-08 (`_children_type_`)."""
+            """Whether its nested blocks render by their spec alone, as before dbx 2026-12-08 (`_typed_type_`)."""
             return bool(self.legacy and 'children' in self.legacy)
 
         # 4. Helpers -------------------------------------------------------
@@ -5375,7 +5389,8 @@ class Datablock:
                      omit=(),
                      redirect_vars=None,
                      nested=None,
-                     legacy_containers: bool = False):
+                     legacy_containers: bool = False,
+                     legacy_children: bool = False):
         """The base identity string that `typestr` -- and hence `hash` and `code` -- is built from.
 
         Two independent opt-outs, because they were two different things
@@ -5427,7 +5442,7 @@ class Datablock:
             # Root kwargs only on explicit opt-in: signature and hash are
             # relocatable, and nothing about typing changes that.
             root = ''.join(f"{k}={v!r}, " for k, v in self._identity_rootkwargs_.items()) if norm else ''
-            sig = f"({root}spec={self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested, legacy_containers=legacy_containers)!r})"
+            sig = f"({root}spec={self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested, legacy_containers=legacy_containers, legacy_children=legacy_children)!r})"
         if deslash:
             sig = sig.replace('\\', '')
         self.log.detailed(f"signature: ------------> legacy={legacy}")
@@ -5579,8 +5594,6 @@ class Datablock:
         *specialization* describes the narrower block that one names instead,
         as `typestr(specialization=)` renders it; *with_block* is typestr's.
         """
-        children = {} if self._legacy_typing_(legacy_typing if legacy_typing is not None else legacy) \
-            else self._children_type_(specialization)
         if specialization is None:
             return {
                 'signature': self.signature(
@@ -5590,20 +5603,21 @@ class Datablock:
                 'version': self.version,
                 'paths': getattr(self, '_paths_', None),
                 'topics': self._topics_signature_(),
-                **({'children': children} if children else {}),
             }
         version = self.version if specialization.version is ABSENT else specialization.version
         omit = specialization.omitted
         redirect_vars = getattr(specialization, 'redirect_vars', None)
         leg = legacy_typing if legacy_typing is not None else (legacy if legacy is not None else specialization.legacy_typing)
         return {
-            'signature': {'spec': self._typed_specdict_(legacy=leg, omit=omit, redirect_vars=redirect_vars)},
+            'signature': {'spec': self._typed_specdict_(legacy=leg, omit=omit, redirect_vars=redirect_vars,
+                                                        nested=specialization.nested,
+                                                        legacy_containers=specialization.legacy_containers,
+                                                        legacy_children=specialization.legacy_children)},
             **self._type_entries_(specialization, with_block=with_block),
             'version': version,
             'paths': getattr(self, '_paths_', None),
             'topics': self._topics_signature_(list(self._specialization_topics_(specialization)),
                                               declared=self._specialization_topics_(specialization)),
-            **({'children': children} if children else {}),
         }
 
     def tp(self, *, deslash: bool = False, legacy: 'bool | None' = None) -> dict:
@@ -5811,7 +5825,8 @@ class Datablock:
         parts = [self.signaturestr(deslash=deslash, legacy_typing=legacy_typing,
                                 legacy_signature=legacy_signature, omit=omit,
                                 redirect_vars=redirect_vars, nested=nested,
-                                legacy_containers=specialization is not None and specialization.legacy_containers)]
+                                legacy_containers=specialization is not None and specialization.legacy_containers,
+                                legacy_children=specialization is not None and specialization.legacy_children)]
         # The narrower block's version when the specialization names one, this
         # class's otherwise. Taking it from the class unconditionally was what
         # made VERSION unbumpable while a specialization was live: the
@@ -5820,9 +5835,6 @@ class Datablock:
         parts.append(f"version={version}")
         parts.extend(self._topics_signature_(
             topics, declared=None if specialization is None else self._specialization_topics_(specialization)))
-        children = {} if legacy_typing else self._children_type_(specialization)
-        if children:
-            parts.append(f"children={children!r}")
         tp = os.path.join(*parts)
         if deslash:
             tp = tp.replace('\\', '')
@@ -6696,8 +6708,9 @@ class Datablock:
                          omit=(),
                          redirect_vars=None,
                          nested=None,
-                         legacy_containers: bool = False) -> dict:
-        """The spec as real Python values -- ints as ints, blocks as sub-dicts.
+                         legacy_containers: bool = False,
+                         legacy_children: bool = False) -> dict:
+        """The spec as real Python values -- ints as ints, nested blocks as their types.
 
         Built from `self.var`, NOT by parsing the rendered signature. The
         rendering is text, and reading it back gives text: that is why
@@ -6734,8 +6747,23 @@ class Datablock:
         repr -- as constructed, its tag, ops and datalake too; *legacy_containers*
         renders it so again, to reach what was built then
         (`Specialization(legacy=['containers'])`).
+
+        A nested block renders as its type (`_typed_type_`): its spec so, its
+        type entries, its VERSION and its TOPICS -- so any change to it moves
+        this block's identity. Before dbx 2026-12-08 it rendered as its spec
+        alone, its own nested blocks so in turn; *legacy_children* renders it so
+        again (`Specialization(legacy=['children'])`). A dotted name follows into
+        a nested block's fields, its type's `spec` (`_fields_of_`).
         """
         legacy = self._legacy_typing_(legacy)
+
+        def nested_type(block, past=None):
+            if legacy or legacy_children:
+                return (block._typed_specdict_(legacy=legacy, legacy_children=legacy_children) if past is None else
+                        block._typed_specdict_(legacy=legacy, omit=past.omitted, redirect_vars=past.redirect_vars,
+                                               nested=past.nested, legacy_children=legacy_children))
+            return block._typed_type_(past, legacy=legacy)
+
         renames = {k: v for k, v in (redirect_vars or {}).items() if '.' not in k}
         moves = {k: v for k, v in (redirect_vars or {}).items() if '.' in k}
         nested = nested or {}
@@ -6760,18 +6788,11 @@ class Datablock:
             raw = self._var_term_(k)  # a default specline as its line, as the same line given: relocatable
             if k in nested:
                 block = value if isinstance(value, Datablock) else databits.eval(raw)
-                past = nested[k]
-                out[out_key] = block._typed_specdict_(legacy=legacy, omit=past.omitted,
-                                                      redirect_vars=past.redirect_vars, nested=past.nested)
+                out[out_key] = nested_type(block, nested[k])
             elif isinstance(value, Datablock):
-                out[out_key] = value._typed_specdict_(legacy=legacy)
+                out[out_key] = nested_type(value)
             elif _var_blocks_(k, value) and not legacy_containers:
-                def rendered(path, block):
-                    past = nested.get(path)
-                    return (block._typed_specdict_(legacy=legacy) if past is None else
-                            block._typed_specdict_(legacy=legacy, omit=past.omitted,
-                                                   redirect_vars=past.redirect_vars, nested=past.nested))
-                out[out_key] = _map_var_blocks_(k, value, rendered)
+                out[out_key] = _map_var_blocks_(k, value, lambda path, block: nested_type(block, nested.get(path)))
             elif self.is_specline(raw):
                 # A specline standing for a block renders as that block, the
                 # same as holding the block directly -- which is what keeps
@@ -6782,13 +6803,30 @@ class Datablock:
                     evaluated = databits.eval(raw)
                 except Exception:
                     evaluated = None
-                out[out_key] = (evaluated._typed_specdict_(legacy=legacy)
-                          if isinstance(evaluated, Datablock) else raw)
+                out[out_key] = nested_type(evaluated) if isinstance(evaluated, Datablock) else raw
             else:
                 out[out_key] = self._coerce_to_annotation_(value, fields[k].type)
         if moves or deep_omit:
             out = self._restructured_specdict_(out, renames, moves, deep_omit, legacy)
         return out
+
+    def _typed_type_(self, specialization=None, *, legacy: 'bool | None' = None) -> _BlockType_:
+        """This block's type, as a block nesting it renders it: `{'spec', [its type entries,] 'version', 'topics'}`.
+
+        Its spec as `_typed_specdict_` renders it, its own nested blocks as their types in turn; the version and topics
+        `typestr` joins. As *specialization* -- one of its own pasts -- says it was, when given.
+        """
+        sp = specialization
+        if sp is None:
+            spec = self._typed_specdict_(legacy=legacy)
+            version, topics = self.version, self._topics_signature_()
+        else:
+            spec = self._typed_specdict_(legacy=legacy, omit=sp.omitted, redirect_vars=sp.redirect_vars,
+                                         nested=sp.nested, legacy_containers=sp.legacy_containers)
+            version = self.version if sp.version is ABSENT else sp.version
+            topics = self._topics_signature_(list(self._specialization_topics_(sp)),
+                                             declared=self._specialization_topics_(sp))
+        return _BlockType_(spec=spec, **self._type_entries_(sp), version=version, topics=tuple(topics))
 
     def _restructured_specdict_(self, out, renames, moves, deep_omit, legacy) -> dict:
         """*out* with the dotted *moves* moved out and the dotted *deep_omit* dropped -- see `_typed_specdict_`."""
@@ -6805,11 +6843,11 @@ class Datablock:
             head, *rest = path.split('.')
             if head_of(path) not in out:
                 raise KeyError(f"{what}: {path!r} names no field of this block's spec")
-            holder = out[head_of(path)]
+            holder = _fields_of_(out[head_of(path)])
             if holder is None:
                 return {}, rest[-1]
             for part in rest[:-1]:
-                holder = holder.get(part) if isinstance(holder, dict) else None
+                holder = _fields_of_(holder.get(part)) if isinstance(holder, dict) else None
             if not isinstance(holder, dict):
                 raise KeyError(f"{what}: {path!r} names no entry of this block's spec")
             return holder, rest[-1]
@@ -6828,9 +6866,9 @@ class Datablock:
                 continue        # the field holds nothing -- a collator left None, say: nothing was renamed
             if not isinstance(out.get(head), dict):
                 raise KeyError(f"{what}: {historical!r} names no dict field of this block's spec to put it in")
-            holder = out[head]
+            holder = _fields_of_(out[head])
             for part in rest[:-1]:
-                holder = holder.setdefault(part, {})
+                holder = _fields_of_(holder.setdefault(part, {}))
             holder[rest[-1]] = value
         for path in deep_omit:
             holder, leaf = holder_of(path)
@@ -6848,13 +6886,14 @@ class Datablock:
         # only, so an empty dict the spec holds of its own stays.
         for path in [*moves, *deep_omit]:
             head, *rest = path.split('.')
-            chain, d = [(out, head_of(path))], out.get(head_of(path))
+            chain, d = [(out, head_of(path))], _fields_of_(out.get(head_of(path)))
             for part in rest[:-1]:
                 chain.append((d, part))
-                d = d.get(part) if isinstance(d, dict) else None
+                d = _fields_of_(d.get(part)) if isinstance(d, dict) else None
             for parent, key in reversed(chain):
-                # An earlier path may have emptied -- and dropped -- this one's head.
-                if isinstance(parent, dict) and parent.get(key) == {}:
+                # An earlier path may have emptied -- and dropped -- this one's head: a nested block too, its
+                # fields all moved out or pinned.
+                if isinstance(parent, dict) and key in parent and _fields_of_(parent[key]) == {}:
                     del parent[key]
         return out if legacy else dict(sorted(out.items()))
 
@@ -8672,16 +8711,15 @@ class Datablock:
         different pins only if they render differently.
         """
         if isinstance(value, Datablock):
-            return value._typed_specdict_()
+            return value._typed_type_()
         if _var_blocks_(key, value):
-            return _map_var_blocks_(key, value, lambda _, block: block._typed_specdict_())
+            return _map_var_blocks_(key, value, lambda _, block: block._typed_type_())
         if self.is_specline(value):
             try:
                 evaluated = databits.eval(value)
             except Exception:
                 evaluated = None
-            return (evaluated._typed_specdict_()
-                    if isinstance(evaluated, Datablock) else value)
+            return evaluated._typed_type_() if isinstance(evaluated, Datablock) else value
         if '.' in key:
             # An entry of a nested block's spec: compared as given, since the
             # annotation it would be coerced toward is the nested class's.
@@ -8690,9 +8728,10 @@ class Datablock:
 
     @staticmethod
     def _spec_entry_(typed: dict, key: str):
-        """The rendered value at *key* -- a field, or a dotted path into one -- or ABSENT."""
+        """The rendered value at *key* -- a field, or a dotted path into one, a nested block's fields -- or ABSENT."""
         node = typed
         for part in key.split('.'):
+            node = _fields_of_(node)
             if not isinstance(node, dict) or part not in node:
                 return ABSENT
             node = node[part]
@@ -8880,81 +8919,6 @@ class Datablock:
         Datastack names its BLOCK, a Datatable its TABLET.
         """
         return {}
-
-    def _children_type_(self, specialization=None) -> dict:
-        """`{path: hash}` of each nested block (`_nested_var_blocks_`), sorted: its type -- spec, VERSION, TOPICS, and
-        its own nested blocks' in turn -- in this block's identity, where its spec alone is in the signature.
-
-        So a nested block's VERSION bump, or a change to its TOPICS, moves every hash above it, as a change to its spec
-        does. As *specialization* renders them: a field it omits left out, one it renames under its old name, one it
-        nests rendered as that past. Empty for a past from before dbx 2026-12-08, `legacy=['children']`.
-        """
-        sp = specialization
-        if sp is not None and sp.legacy_children:
-            return {}
-        omitted = set(sp.omitted) if sp is not None else set()
-        renames = {k: v for k, v in ((sp.redirect_vars if sp is not None else None) or {}).items() if '.' not in k}
-        nested = (sp.nested if sp is not None else None) or {}
-        reached = self._reached_children_(sp) if sp is not None else {}
-        out = {}
-        for path, child in self._nested_var_blocks_():
-            field = _var_field_(path)
-            if field in omitted:
-                continue
-            past = nested.get(path)
-            if path in reached:
-                derived = reached[path]
-                if derived is None:          # every field of it moved out, or pinned: the past held none
-                    continue
-                past = derived if past is None else replace(past, spec={**past.spec, **derived.spec},
-                                                            redirect_vars={**(past.redirect_vars or {}),
-                                                                           **(derived.redirect_vars or {})} or None)
-            out[renames.get(field, field) + path[len(field):]] = child.hash if past is None else child.get_hash(past)
-        for name, (grandchild, past) in (self._moved_out_children_(sp) if sp is not None else {}).items():
-            out[name] = grandchild.hash if past is None else grandchild.get_hash(past)
-        return dict(sorted(out.items()))
-
-    def _reached_children_(self, specialization) -> dict:
-        """`{field: Specialization | None}` for each nested block *specialization* reaches into with a dotted pin or
-        rename: the same, one level down, as that block's own -- its type in the past -- or None when it leaves the
-        block no field, every one moved out or pinned, and the past held no block there."""
-        sp, out = specialization, {}
-        blocks = dict(self._nested_var_blocks_())
-        renames = {k: v for k, v in (sp.redirect_vars or {}).items() if '.' not in k}
-        for field in {k.split('.')[0] for k in [*sp.spec, *(sp.redirect_vars or {})] if '.' in k}:
-            child = blocks.get(field)
-            if child is None:
-                continue
-            head = renames.get(field, field)
-            spec = {k[len(field) + 1:]: v for k, v in sp.spec.items() if k.startswith(field + '.')}
-            moves = {}
-            for k, v in (sp.redirect_vars or {}).items():
-                if not k.startswith(field + '.'):
-                    continue
-                if '.' in v and v.split('.')[0] == head:
-                    moves[k[len(field) + 1:]] = v[len(head) + 1:]
-                else:                        # moved out of it: the past block had no such entry
-                    spec[k[len(field) + 1:]] = None
-            gone = {k for k in spec if '.' not in k}
-            out[field] = (None if set(child.VAR.__dataclass_fields__) <= gone else
-                          self.Specialization(spec=spec, topics=SAME, redirect_vars=moves or None))
-        return out
-
-    def _moved_out_children_(self, specialization) -> dict:
-        """`{name: (block, past)}` for each block a dotted rename moves out of a nested block to the top level -- a
-        child of the past, under its old name, as it is or as the past *specialization* nests for it."""
-        sp, out = specialization, {}
-        blocks = dict(self._nested_var_blocks_())
-        for k, v in (sp.redirect_vars or {}).items():
-            if '.' not in k or '.' in v or k.count('.') != 1:
-                continue
-            field, entry = k.split('.')
-            child = blocks.get(field)
-            grandchild = dict(child._nested_var_blocks_()).get(entry) if child is not None else None
-            if grandchild is not None:
-                outer = (sp.nested or {}).get(field)
-                out[v] = (grandchild, ((outer.nested or {}).get(entry) if outer is not None else None))
-        return out
 
     def _before_children_(self, specialization=None):
         """*specialization* -- None for this block as it is -- as it was hashed before dbx 2026-12-08: `legacy=['children']`."""
@@ -9181,7 +9145,7 @@ class Datablock:
         nested blocks' pasts; and its own fields as they are, around a nested
         block's past. Distinct identities only, none the same as now -- a past
         differing only in version or topics is one, since a nested block's type
-        is in its container's identity (`_children_type_`).
+        is in its container's identity (`_typed_type_`).
         """
         memo = {} if _memo is None else _memo
         # By identity, not id(): the nested blocks asked are mostly evaluated

@@ -110,9 +110,11 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- **A nested datablock is in its container's identity by its type, not its spec alone.** Its hash -- its VERSION, its
-  TOPICS, its own nested datablocks' types -- is in the container's type (`children={path: hash}`, after the topics;
-  `Datablock.type()['children']`), beside its spec in the signature; its tag and ops still are not. So a child's
+- **A nested datablock is in its container's identity by its type, not its spec alone.** In the signature, in its
+  place, it renders as `{'spec': {...}, [its type entries,] 'version': ..., 'topics': (...)}` (`_typed_type_`), its
+  own nested datablocks so in turn; its tag and ops still are not in it. The signature is a dict of literals, read
+  back with `ast.literal_eval`; a dotted name in a pin or rename follows into a nested datablock's fields, and a
+  signature diff shows what moved under a container (`spec.model.version`). So a child's
   VERSION bump or TOPICS change moves every hash above it: no container reads as valid over what an earlier version
   of its child computed, and versioning a child no longer means bumping its consumers by hand. **This moves the hash
   of every datablock holding a nested datablock.** Every such datablock tries its identity from before -- and each of

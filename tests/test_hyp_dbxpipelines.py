@@ -1353,7 +1353,7 @@ def test_diff_text_of_nothing_differing(diffed):
     frame = dbxpipelines.diff_frame(diffed, ["hcccc", "haaaa"], "ops")
     text = dbxpipelines.diff_text(frame, {}, "ops")
     assert text.startswith("hcccc\nhaaaa\n\ntag\n")       # the headers, there in every mode
-    assert text.endswith("no difference in ops among these 2")
+    assert text.endswith(dbxpipelines.diff_nothing(frame, "ops"))
 
 
 def test_the_diff_window_compares_what_is_picked(pipelines_app, diffed):
@@ -1382,7 +1382,9 @@ def test_the_diff_window_compares_what_is_picked(pipelines_app, diffed):
     assert marks["hbbbb"] == "[ ]   hbbbb" and marks["hdddd"] == "[x]   hdddd"
 
     mode.select("ops")
-    assert mode.label == "diff · ops" and "no difference in ops" in window.text
+    # These two differ in no op, but they are different datablocks: their tags differ, and the diff says so.
+    assert mode.label == "diff · ops" and "no difference in ops" not in window.text
+    assert "tag\n    hdddd   'pkg.pipelines.other'" in window.text
 
 
 def test_a_pipeline_window_diffs_against_a_second_hash_picked_from_its_menu(pipelines_app, diffed):
@@ -2173,7 +2175,7 @@ def test_a_diff_table_with_nothing_differing_says_so():
     import pandas as pd
 
     frame = pd.DataFrame({"a": ["t", "1", ()], "b": ["t", "1", ()]}, index=["tag", "VERSION", "TOPICS"], dtype=object)
-    assert dbxpipelines.diff_table(frame, {}, "ops") == ("no difference in ops among these 2", 0)
+    assert dbxpipelines.diff_table(frame, {}, "ops") == (dbxpipelines.diff_nothing(frame, "ops"), 0)
 
 
 def test_a_diff_windows_mode_menu_picks_a_mode_not_its_description():
@@ -2303,7 +2305,7 @@ def test_a_diff_tree_with_nothing_differing_says_so():
     import pandas as pd
 
     frame = pd.DataFrame({"a": ["t", "1", ()], "b": ["t", "1", ()]}, index=["tag", "VERSION", "TOPICS"], dtype=object)
-    assert dbxpipelines.diff_tree(frame, {}, "ops") == ("no difference in ops among these 2", 0)
+    assert dbxpipelines.diff_tree(frame, {}, "ops") == (dbxpipelines.diff_nothing(frame, "ops"), 0)
 
 
 def test_a_diff_trees_branches_fold_the_fields_under_them():
@@ -2375,3 +2377,50 @@ def test_clicking_a_hash_of_a_diff_opens_that_datablocks_window(pipelines_app, d
         assert lines[at][first:past] in ("hbbbb", "hcccc"), name
         clicked()
         assert opened[-1] == (lines[at][first:past], str(diffed[diffed["hash"] == lines[at][first:past]].iloc[0]["anchorkeypath"])), name
+
+
+def _identities_():
+    """Four hashes whose signatures agree and whose identities do not: a VERSION and a TOPICS apart."""
+    import pandas as pd
+
+    return pd.DataFrame({"aaaa1111": ["pkg:t", "1", ("out",)],
+                         "bbbb2222": ["pkg:t", "2", ("out",)],
+                         "cccc3333": ["pkg:t", "2", ("out", "viz")],
+                         "dddd4444": ["pkg:t", "2", ("out", "viz")]},
+                        index=["tag", "VERSION", "TOPICS"], dtype=object)
+
+
+def test_a_diff_table_of_hashes_alike_in_signature_shows_the_version_and_topics_they_differ_in():
+    """The hole: four hashes with one signature between them are still four datablocks, and the table must say why."""
+    frame = _identities_()
+    text, _ = dbxpipelines.diff_table(frame, {}, "signature")
+    assert "no difference" not in text, "their identities differ: VERSION and TOPICS"
+    head = [c.strip() for c in text.split("\n")[0].split("│")]
+    assert head == ["hash", "VERSION", "TOPICS"], "the headers that differ, and no agreeing field"
+    assert "'1'" in text and "'2'" in text
+
+
+def test_a_diff_tree_of_hashes_alike_in_signature_shows_them_too():
+    frame = _identities_()
+    text, _ = dbxpipelines.diff_tree(frame, {}, "signature")
+    assert "no difference" not in text
+    assert [line.split("│")[0].strip() for line in text.split("\n")[2:]] == ["VERSION", "TOPICS"]
+
+
+def test_a_diff_list_of_hashes_alike_in_signature_does_not_claim_they_are_the_same():
+    frame = _identities_()
+    text = dbxpipelines.diff_text(frame, {}, "signature")
+    assert "no difference" not in text
+    assert "VERSION" in text and "TOPICS" in text
+
+
+def test_hashes_alike_in_every_field_say_so_and_point_at_the_other_modes():
+    import pandas as pd
+
+    frame = pd.DataFrame({"a": ["t", "1", ("out",)], "b": ["t", "1", ("out",)]},
+                         index=["tag", "VERSION", "TOPICS"], dtype=object)
+    said = dbxpipelines.diff_table(frame, {}, "ops")[0]
+    assert said.startswith("no difference in ops among these 2")
+    assert "tag, VERSION and TOPICS included" in said and "try the other modes" in said
+    assert dbxpipelines.diff_tree(frame, {}, "ops")[0] == said
+    assert dbxpipelines.diff_text(frame, {}, "ops").endswith(said)

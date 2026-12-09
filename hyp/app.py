@@ -309,6 +309,10 @@ class Dropdown:
     `on_context(value, pos)` -- the points menu's, a point's own right click.
     With *keep_open*, picking an item leaves the list open, for picking
     several in turn -- items that toggle, say -- and a click off it closes it.
+    With *pinned* as well, a click off it neither closes it nor is taken from
+    what it is over: it stays up, for picking one after another and looking
+    at each, until the x in its corner closes it: Esc is left to the window
+    it is over, which it outlives.
     """
 
     ROWS = 16
@@ -326,9 +330,11 @@ class Dropdown:
                  on_context=None,
                  copy=None,
                  copy_hint="right-click: copy",
-                 keep_open=False):
+                 keep_open=False,
+                 pinned=False):
         self.label = label
         self.keep_open = keep_open
+        self.pinned = pinned  # it stays open until closed: see the class
         # Right click on an item: `on_context(value, pos)`; None, and a right click only closes the list.
         self.on_context = on_context
         self.visible = visible
@@ -344,6 +350,7 @@ class Dropdown:
         self.top = 0
         self.button = pygame.Rect(0, 0, 0, 0)
         self.list = pygame.Rect(0, 0, 0, 0)
+        self.closer = pygame.Rect(0, 0, 0, 0)  # pinned: the x in its corner, as last drawn
         self.row_h = 18
         self.copy = copy
         self.copy_hint = copy_hint
@@ -392,6 +399,15 @@ class Dropdown:
             items = self.current() or []
             i = self._row_at_(ev.pos)
             picked = i is not None and i < len(items)
+            if self.pinned:
+                if self.closer.collidepoint(ev.pos):
+                    self.open = False
+                    return True
+                if not self.list.collidepoint(ev.pos):
+                    return False  # it stays open, and the click is whatever it is over's
+                if picked:
+                    self.select(items[i][1])
+                return True
             self.open = picked and self.keep_open
             if picked:
                 self.select(items[i][1])
@@ -427,7 +443,7 @@ class Dropdown:
             n = len(self.current() or [])
             self.top = max(0, min(max(0, n - self.ROWS), self.top - (round(dy) or (1 if dy > 0 else -1))))
             return True
-        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE and self.open:
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE and self.open and not self.pinned:
             self.open = False
             return True
         return False
@@ -485,7 +501,7 @@ class Dropdown:
         key = (len(texts), texts[0], texts[-1], footer is not None)
         if self._widest_[0] != key:
             self._widest_ = (key, max(font.size(t)[0] for t in texts + ([self.copy_hint] if footer else [])))
-        width = max(self.button.width, self._widest_[1] + 24)
+        width = max(self.button.width, self._widest_[1] + 24 + (18 if self.pinned else 0))
         width = min(width, surf.get_width() - 8)
         self.list = pygame.Rect(self.button.x, self.button.bottom + 2, width, self.row_h * (len(shown) + bool(footer)) + 8)
         self.list.right = min(self.list.right, surf.get_width() - 4)
@@ -494,6 +510,16 @@ class Dropdown:
         pygame.draw.rect(surf, (30, 35, 45), self.list, border_radius=4)
         pygame.draw.rect(surf, EDGE, self.list, 1, border_radius=4)
         mx, my = pygame.mouse.get_pos()
+        self.closer = pygame.Rect(0, 0, 0, 0)
+        if self.pinned:
+            # It stays open until this is clicked: the x in its top right corner.
+            self.closer = pygame.Rect(self.list.right - 20, self.list.y + 3, 16, 16)
+            hot = self.closer.collidepoint(mx, my)
+            if hot:
+                pygame.draw.rect(surf, (52, 60, 76), self.closer, border_radius=3)
+            c = self.closer.inflate(-8, -8)
+            for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
+                pygame.draw.line(surf, EDGE if hot else LABEL, a, b, 1)
         for i, t in enumerate(shown):
             row = pygame.Rect(self.list.x + 1, self.list.y + 4 + i * self.row_h, self.list.width - 2, self.row_h)
             if items and row.collidepoint(mx, my):
@@ -1685,10 +1711,29 @@ class Hyp:
         (self.bring_to_front if how == "front" else self.send_to_back)(layer)
 
     def open_popup(self, items, on_select, pos, empty="none", **kw):
-        """Open a menu of *items* on the disk at *pos* -- as a Dropdown takes them, *kw* too -- calling *on_select* with the one picked."""
+        """Open a menu of *items* on the disk at *pos* -- as a Dropdown takes them, *kw* too -- calling *on_select* with the one picked.
+
+        It opens over the windows open now and under any opened after it, so
+        that a pinned list stands over the window it was asked from and under
+        what is picked from it.
+        """
         self.popup = Dropdown("", items, on_select, empty=empty, **kw)
         self.popup.button = pygame.Rect(pos[0], pos[1], 0, 0)
         self.popup.open = True
+        self.popup_level = len(self.viewers)
+
+    def _over_popup_(self):
+        """The windows opened after the menu on the disk, which are drawn over it; empty where there is no menu."""
+        return [] if self.popup is None else self.viewers[self.popup_level :]
+
+    def _under_window_(self, ev):
+        """Whether *ev* is a click where a window drawn over the menu covers it: the window's, since it is the one in view there."""
+        if not self._over_popup_():
+            return False
+        pos = getattr(ev, "pos", None)
+        if pos is None and ev.type != pygame.KEYDOWN:
+            pos = pygame.mouse.get_pos()  # a wheel carries none: where the mouse is, is where it turns
+        return bool(pos is not None and self.viewers[-1].rect.collidepoint(pos))
 
     def push_viewer(self, viewer):
         """Open *viewer* over the ones open: inset so that they show around it, and below the header of the top one."""
@@ -1755,6 +1800,7 @@ class Hyp:
                                     on_context=lambda i, pos: self.__context_point__(i, pos))
         self._points_ = (None, None, [])  # (snapshot, settings, items): what the points menu last listed
         self.popup = None  # a menu opened on the disk, at the mouse: see open_popup
+        self.popup_level = 0  # how many windows were open under it: those opened since are drawn over it
         self.reload_button = Button("reload", self.reload)
         self.reembed_button = Button("re-embed", self.reembed)
         # A specialization's own controls in the top bar, right to left from the points menu: see draw_chrome.
@@ -1914,12 +1960,16 @@ class Hyp:
         if len(self.layers) > 1 and not self.viewers and self.layers_menu.handle(ev):
             return
         if self.popup is not None and (ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEWHEEL, pygame.KEYDOWN)
-                                       or ev.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP) and self.popup.vdrag is not None):
-            # The menu's, whatever it is: a click picks an item or, elsewhere, only closes it.
-            self.popup.handle(ev)
+                                       or ev.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP) and self.popup.vdrag is not None) \
+                and not self._under_window_(ev):
+            # The menu's, whatever it is: a click picks an item or, elsewhere, only closes it -- unless it is
+            # pinned, which a click off it leaves open, for whatever it is over to handle.
+            pinned = getattr(self.popup, "pinned", False)  # a popup need not be a Dropdown: docs' TilePicker is not
+            taken = self.popup.handle(ev)
             if not self.popup.open:
                 self.popup = None
-            return
+            if taken or not pinned:
+                return
         if self.viewers:
             if ev.type in (pygame.KEYDOWN, pygame.MOUSEWHEEL, pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP) and self.viewers[-1].handle(ev) == "close":
                 self.viewers.pop()
@@ -2299,7 +2349,10 @@ class Hyp:
         if len(self.layers) > 1:
             self.layers_menu.draw_button(surf, self.small, x, 10, STATUS)
         key, fn = self.__text_rendering__()
+        over = self._over_popup_()
         for viewer in self.viewers:
+            if viewer is not None and over and viewer is over[0]:
+                self.popup.draw_list(surf, self.small)  # the menu those opened from it are drawn over
             if isinstance(viewer, TextViewer):  # a DiskViewer draws points, not text
                 viewer.render(key, fn)
             viewer.draw(surf, self.font, self.mono, numbers=self.settings.get("line numbers"))
@@ -2310,7 +2363,7 @@ class Hyp:
             for control in self.controls:
                 if control.visible():
                     control.draw_list(surf, self.small)
-        if self.popup is not None:
+        if self.popup is not None and not self._over_popup_():
             self.popup.draw_list(surf, self.small)
         if self.loading():
             self.draw_loading(now)

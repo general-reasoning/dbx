@@ -1068,3 +1068,73 @@ def test_a_click_on_a_span_of_a_line_calls_that_spans_link(app):
     click(9)                                     # the separator between them: no link
     click(2, row=1)                              # a line with no spans
     assert called == ["a", "b"]
+
+
+def test_a_pinned_list_stays_open_through_a_click_off_it_until_its_x(app):
+    import pygame
+
+    from hyp.app import Dropdown
+
+    picked = []
+    menu = Dropdown("", [("one", 1), ("two", 2)], picked.append, pinned=True, keep_open=True)
+    menu.button = pygame.Rect(40, 40, 0, 0)
+    menu.open = True
+    surf = pygame.Surface((800, 600))
+    menu.draw_list(surf, app.small)
+
+    row = pygame.Rect(menu.list.x + 1, menu.list.y + 4, menu.list.width - 2, menu.row_h)
+    assert menu.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=row.center)) is True
+    assert picked == [1] and menu.open, "picked, and still open"
+    assert menu.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(600, 500))) is False, \
+        "off it: not its click, and it stays"
+    assert menu.open
+    assert menu.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)) is False, "Esc is the window's"
+    assert menu.open
+
+    menu.draw_list(surf, app.small)
+    assert menu.closer.width > 0 and menu.list.contains(menu.closer)
+    assert menu.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=menu.closer.center)) is True
+    assert not menu.open, "its x closes it"
+
+
+def test_a_popup_stands_over_the_window_it_was_asked_from_and_under_what_is_opened_from_it(app):
+    """So that a pinned list is in view over its window, what is picked from it is read over the list, and the list is there again when that closes."""
+    import pygame
+
+    from hyp.app import TextViewer
+
+    picked = []
+    asked = TextViewer("asked from", "a line")
+    app.push_viewer(asked)
+    app.open_popup([("one", 1)], picked.append, (400, 300), pinned=True)   # where the next window will cover it
+    assert not app._over_popup_(), "nothing opened from it yet: it is drawn over every window"
+    v = TextViewer("t", "a line")
+    app.push_viewer(v)
+    app.draw(0)
+    assert app._over_popup_() == [v], "the window opened from it is drawn over it"
+
+    inside = app.popup.list.center
+    assert v.rect.collidepoint(inside), "the window covers the list here"
+    app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=inside), 0)
+    assert picked == [], "the window is what is in view there: the click is its"
+    assert app.popup is not None and app.popup.open
+
+    app.viewers.pop()
+    app.draw(0)
+    app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.popup.list.center), 0)
+    assert picked == [1], "with the window closed, the list is there to pick from again"
+
+
+def test_a_click_off_a_pinned_popup_reaches_the_window_under_it(app):
+    import pygame
+
+    from hyp.app import TextViewer
+
+    v = TextViewer("t", "a line\nanother")
+    app.push_viewer(v)
+    app.open_popup([("one", 1)], lambda v: None, (40, 40), pinned=True)
+    app.draw(0)
+    assert app.popup is not None
+    app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=v.close.center), 0)
+    assert app.popup is not None, "the popup outlives the window it was over"
+    assert not app.viewers, "and the click closed that window"

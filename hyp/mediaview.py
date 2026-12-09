@@ -5,8 +5,8 @@ entry recorded, so a window can offer them to pick from. `MediaViewer` shows the
 viewers as a `TextViewer` is: a picture scaled to the window, a video played in it.
 
 A video is decoded by ffmpeg, through `imageio-ffmpeg` (in the `hyp` extra), the only decoder here; without
-it the window says what to install. It plays at the file's own frame rate, Space pauses and plays it, Left and
-Right step a frame at a time, Home returns to its start, and the bar under it is dragged to scrub. There is no
+it the window says what to install. It plays at the file's own frame rate. The buttons under it -- its start, a frame back, play or pause, a frame on
+-- work it, and so do Space, Left, Right and Home; the bar beside them is dragged to scrub. There is no
 sound: ffmpeg's frames are pictures, and hyp has no mixer.
 """
 import io
@@ -24,6 +24,10 @@ PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
 VIDEOS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
 # How many frames back or forward a scrub may seek by stepping, rather than by seeking the decoder anew.
 SEEK_STEPS = 24
+# A video's controls, left to right under it: `MediaViewer.control` works one, by its button or its key.
+CONTROLS = ("start", "back", "play", "on")
+# How wide and tall a control's button is drawn.
+BUTTON = 18
 
 
 def kind(path):
@@ -212,7 +216,7 @@ class MediaViewer:
         self.over = None
         self.header_bottom = 0
         self.rect = pygame.Rect(0, 0, 0, 0)
-        self.close = pygame.Rect(0, 0, 0, 0)
+        self.closer = pygame.Rect(0, 0, 0, 0)  # the x in its corner, as last drawn
         self.title_color = lambda: None
         self.picture = None  # the picture shown, as a surface
         self.video = None
@@ -222,6 +226,7 @@ class MediaViewer:
         self.at = 0.0  # the frame played to, which may be between two
         self.since = None  # when the frame it is playing from was drawn
         self.bar = pygame.Rect(0, 0, 0, 0)  # a video's scrub bar, as last drawn
+        self.buttons = []  # a video's controls, [(name, rect)], as last drawn: see CONTROLS
         self.scrubbing = False
         self._scaled_ = (None, None)  # (what it was scaled from, the scaled surface): scaled once a size
 
@@ -263,23 +268,34 @@ class MediaViewer:
 
     # -- the window ------------------------------------------------------------
 
+    def close(self):
+        """Let go of what it holds: its decoder, and the temporary file it read a video from."""
+        if self.video is not None:
+            self.video.close()
+        if self.local:
+            try:
+                os.unlink(self.local)
+            except OSError:
+                pass
+        self.local = None
+
     def handle(self, ev):
         """Returns "close" or None."""
         if ev.type == pygame.KEYDOWN:
             if ev.key == pygame.K_ESCAPE:
-                return self._closed_()
-            if self.video is not None:
-                if ev.key == pygame.K_SPACE:
-                    self.playing = not self.playing
-                    self.since = time.monotonic()
-                elif ev.key in (pygame.K_LEFT, pygame.K_RIGHT):
-                    self.playing = False
-                    self._seek_(self.at + (1 if ev.key == pygame.K_RIGHT else -1))
-                elif ev.key == pygame.K_HOME:
-                    self._seek_(0)
+                self.close()
+                return "close"
+            name = {pygame.K_SPACE: "play", pygame.K_LEFT: "back", pygame.K_RIGHT: "on", pygame.K_HOME: "start"}.get(ev.key)
+            if name is not None:
+                self.control(name)
         elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
-            if self.close.collidepoint(ev.pos):
-                return self._closed_()
+            if self.closer.collidepoint(ev.pos):
+                self.close()
+                return "close"
+            for name, box in self.buttons:
+                if box.collidepoint(ev.pos):
+                    self.control(name)
+                    return None
             if self.video is not None and self.bar.inflate(0, 12).collidepoint(ev.pos):
                 self.playing, self.scrubbing = False, True
                 self._scrub_(ev.pos)
@@ -288,6 +304,21 @@ class MediaViewer:
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
             self.scrubbing = False
         return None
+
+    def control(self, name):
+        """Work one of the controls -- 'start', 'back', 'play', 'on' -- as its button or its key asks.
+
+        'play' plays it or pauses it; the others pause it, since a step or a
+        jump is made to look at where it lands.
+        """
+        if self.video is None:
+            return
+        if name == "play":
+            self.playing = not self.playing
+            self.since = time.monotonic()
+            return
+        self.playing = False
+        self._seek_(0 if name == "start" else self.at + (1 if name == "on" else -1))
 
     def draw(self, surf, font, mono, numbers=False):
         w, h = surf.get_size()
@@ -301,14 +332,14 @@ class MediaViewer:
         pad = 14
         pygame.draw.rect(surf, WINDOW_BG, self.rect, border_radius=8)
         pygame.draw.rect(surf, EDGE, self.rect, 1, border_radius=8)
-        self.close = pygame.Rect(x + rw - 34, y + 8, 24, 24)
-        hot = self.close.collidepoint(pygame.mouse.get_pos())
+        self.closer = pygame.Rect(x + rw - 34, y + 8, 24, 24)
+        hot = self.closer.collidepoint(pygame.mouse.get_pos())
         if hot:
-            pygame.draw.rect(surf, (52, 60, 76), self.close, border_radius=4)
-        c = self.close.inflate(-12, -12)
+            pygame.draw.rect(surf, (52, 60, 76), self.closer, border_radius=4)
+        c = self.closer.inflate(-12, -12)
         for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
             pygame.draw.line(surf, EDGE if hot else TEXT, a, b, 2)
-        title = _fit_(font, self.title, self.close.x - 12 - (x + pad))
+        title = _fit_(font, self.title, self.closer.x - 12 - (x + pad))
         surf.blit(font.render(title, True, self.title_color() or EDGE), (x + pad, y + pad))
         self.header_bottom = y + pad + font.get_linesize() + 4
 
@@ -329,18 +360,6 @@ class MediaViewer:
     def _keep_(self, key, scaled):
         self._scaled_ = (key, scaled)
 
-    def _closed_(self):
-        """Close it: its decoder and the temporary file it read from go with it."""
-        if self.video is not None:
-            self.video.close()
-        if self.local:
-            try:
-                os.unlink(self.local)
-            except OSError:
-                pass
-        self.local = None
-        return "close"
-
     def _hint_(self):
         if self.video is None:
             return "Esc: close"
@@ -358,7 +377,7 @@ class MediaViewer:
             self._seek_(round((pos[0] - self.bar.x) / self.bar.width * (self.video.n - 1)))
 
     def _play_(self, body, surf):
-        """Draw the frame it has played to, and the bar under it; advance it where it is playing."""
+        """Draw the frame it has played to, and the controls and bar under it; advance it where it is playing."""
         now = time.monotonic()
         if self.playing and self.since is not None:
             # By the time gone by, not a frame a draw: a slow draw drops frames rather than playing it slowly.
@@ -369,12 +388,43 @@ class MediaViewer:
         frame = self.video.frame(int(self.at))
         if frame is not None:
             _blit_fit_(surf, frame, body, self._scaled_, self._keep_)
-        self.bar = pygame.Rect(body.x, body.bottom + 8, body.width, 6)
+        # The controls, then the scrub bar along the rest of the row.
+        row = pygame.Rect(body.x, body.bottom + 6, body.width, BUTTON)
+        self.buttons = [(name, pygame.Rect(row.x + i * (BUTTON + 6), row.y, BUTTON, BUTTON))
+                        for i, name in enumerate(CONTROLS)]
+        mouse = pygame.mouse.get_pos()
+        for name, box in self.buttons:
+            hot = box.collidepoint(mouse)
+            if hot:
+                pygame.draw.rect(surf, (52, 60, 76), box, border_radius=4)
+            _glyph_(surf, "pause" if name == "play" and self.playing else name, box, EDGE if hot else TEXT)
+        left = self.buttons[-1][1].right + 12
+        self.bar = pygame.Rect(left, row.centery - 3, max(8, row.right - left), 6)
         pygame.draw.rect(surf, (40, 46, 58), self.bar, border_radius=3)
         if self.video.n:
             done = self.bar.copy()
             done.width = max(4, round(self.bar.width * min(1.0, self.at / max(1, self.video.n - 1))))
             pygame.draw.rect(surf, EDGE if self.scrubbing else DIM, done, border_radius=3)
+
+
+def _glyph_(surf, name, box, color):
+    """Draw a control's mark in *box*: ▸ play, ❚❚ pause, ❘◂ a frame back, ▸❘ a frame on, ❘◂◂ its start."""
+    c = box.inflate(-box.width // 3, -box.height // 3)
+    bar = max(2, c.width // 5)
+    if name == "play":
+        pygame.draw.polygon(surf, color, [c.topleft, c.bottomleft, (c.right, c.centery)])
+    elif name == "pause":
+        pygame.draw.rect(surf, color, (c.x, c.y, bar, c.height))
+        pygame.draw.rect(surf, color, (c.right - bar, c.y, bar, c.height))
+    elif name in ("start", "back"):
+        pygame.draw.rect(surf, color, (c.x, c.y, bar, c.height))  # the mark it goes back to
+        half = (c.right - c.x - bar) // 2
+        heads = [(c.x + bar, c.right)] if name == "back" else [(c.x + bar, c.x + bar + half), (c.x + bar + half, c.right)]
+        for x0, x1 in heads:
+            pygame.draw.polygon(surf, color, [(x1, c.y), (x1, c.bottom), (x0, c.centery)])
+    elif name == "on":
+        pygame.draw.polygon(surf, color, [(c.x, c.y), (c.x, c.bottom), (c.right - bar, c.centery)])
+        pygame.draw.rect(surf, color, (c.right - bar, c.y, bar, c.height))
 
 
 def _blit_fit_(surf, picture, body, scaled, keep):

@@ -1,4 +1,4 @@
-"""Which columns the slices share is declared on the block, not at each call.
+"""Which columns the slices share is declared on the datablock, not at each call.
 
 `shared=` and `validate_shared=` were per-call parameters of `dataset()`, so
 the read-time alignment check was configured by every consumer rather than once
@@ -7,7 +7,7 @@ they were WRITTEN: the caller is the wrong party to know it, and every caller of
 one table needs the same answer.
 
 So a `Datatablet` or `Datatable` declares `shared_slice_columns`, and a
-block reading an upstream block's slices alongside its own -- a `Featuretablet`
+datablock reading an upstream datablock's slices alongside its own -- a `Featuretablet`
 over its `Datatablet` -- declares `shared_upstream_column` for the column
 that answers the question spanning the two: is feature row *i* the features OF
 sample row *i*?
@@ -44,7 +44,7 @@ class Samples(Datatablet):
     @dataclass
     class VAR(Datatablet.VAR):
         n: int = 4
-        index: int = 0     # its place in its table: two tablets alike in all else are two blocks
+        index: int = 0     # its place in its table: two tablets alike in all else are two datablocks
 
     def __build__(self):
         columns = {'a': {'idx': 'int', 'x': 'int'}, 'b': {'idx': 'int', 'y': 'int'}}
@@ -67,10 +67,10 @@ class SampleTable(Datatable):
 
 
 class Derived(Layered, Datatablet):
-    """The shape a `Featuretablet` has: own slice plus an upstream block's.
+    """The shape a `Featuretablet` has: own slice plus an upstream datablock's.
 
     Carries the upstream's bookkeeping column through, which is what makes the
-    cross-block alignment checkable at all.
+    cross-datablock alignment checkable at all.
     """
 
     VERSION = 1
@@ -101,7 +101,7 @@ class TestTheDeclarationIsTheDefault:
         ds = samples.dataset()
         assert ds.shared == {'idx'} and ds.validate_shared is True
 
-    def test_a_block_declaring_nothing_checks_nothing(self, tmp_path):
+    def test_a_datablock_declaring_nothing_checks_nothing(self, tmp_path):
         plain = Samples(datalake=str(tmp_path))
         plain.build()
         ds = plain.dataset()
@@ -167,8 +167,8 @@ class TestAKeyOnlyOneSourceCarriesIsRefused:
 
     The loop passes it on every row, so the alignment it was named to check
     goes unchecked -- and reads as checked, which is worse than not asking.
-    It is the failure mode of declaring the columns once on the block: the
-    block cannot know which slices a caller will read together.
+    It is the failure mode of declaring the columns once on the datablock: the
+    datablock cannot know which slices a caller will read together.
     """
 
     def test_a_projection_that_drops_it_is_refused(self, samples):
@@ -201,7 +201,7 @@ class TestTheUpstreamDeclaration:
         d.build()
         return d
 
-    def test_it_defaults_the_cross_block_comparison(self, derived):
+    def test_it_defaults_the_cross_datablock_comparison(self, derived):
         ds = derived.dataset('d', 'a')
         assert ds.shared == {'idx'} and ds.validate_shared is True
 

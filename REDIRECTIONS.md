@@ -155,7 +155,7 @@ All three of these read the journal and write nothing:
 
 A row is truthy when it resolved, so `[r for r in dblk.specializations() if not r]`
 lists the misses. Its `why` is specific: a pin that does not hold
-(`it is for window='hann' and this block has window='hamming'`), no journal
+(`it is for window='hann' and this datablock has window='hamming'`), no journal
 entry with the reconstructed hash, or an entry whose data has since been
 removed.
 
@@ -289,7 +289,7 @@ it or M has changed.
 
 ### Complete identities
 
-E's identity is complete: in E's signature M renders as its **type**, not its
+E's identity is complete: in E's signature M renders as its **identity**, not its
 spec alone:
 
 ```python
@@ -311,7 +311,7 @@ When E is not built, `build()`, `build_tree()`, `specialize()` and
 
 1. **Each of E's own specializations** -- pins, renames, an old `VERSION`,
    old topics, an old anchor -- with M rendered **as it is now**: its current
-   type.
+   identity.
 2. **Each of those again with M rendered as one of M's own declared pasts.**
    M's `SPECIALIZATIONS` -- composed with its own nested datablocks' in turn
    -- say how M was before and that its old builds hold. Only those: E's

@@ -216,6 +216,11 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
   `pipeline` id; and this tree's, those one `build_tree` wrote, sharing a
   `tree` id. A group of fewer than two has no disk. A click on a point opens
   that datablock's window;
+- **tree datablocks** -- in a datablock's window, those of its session that
+  share its `tree` id, laid out as the tree they make: each under the one
+  whose spec nests it, found by the hash its manifest names it by (or, in an
+  entry from before manifests, by its anchor and spec); one nested in two
+  under both. Then, for two or more, their disk;
 - **diff entry datablocks** -- with two or more constructed: how they differ,
   in a diff window whose **hashes** menu picks each in or out;
 - **diff** -- a menu of the other hashes of the same pipeline class in the
@@ -235,15 +240,28 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
 
 ### What an entry shows
 
-An entry's recorded texts come in this order: **cite**, **ops**, **quote**
-(laid out as the cite is, a keyword a line), **spec**, **signature**,
-**type**, **repr**, **env**. Then where it ran and was read from: `python`
+An entry's recorded texts come in this order: **cite**, **manifest** (or,
+before it was recorded, **spec**), **ops**,
+**quote** (laid out as the cite is, a keyword a line), **signature**,
+**identity** (an entry's `type` before 2026-12-08, its `manifest` on 2026-12-08), **repr**, **env**. Then where it ran and was read from: a
+pipeline's `cluster`, `run` and `log`; `python`
 and `host`, the interpreter and machine that wrote it; `gitrepo` and
 `wrkrepo`; and `journal_entry_path`, the journal file the entry was read
 from (an `ssh://` url for a datalake on another host). Its `datalake` is
 shown as that url too, with the path its host recorded under it: on
 the datalake's host the datalake is a local path, which means nothing here.
 The status line starts with `DBX_DATALAKE=...`, the datalake hyp reads.
+An entry's **manifest** -- anchor, hash, VERSION, TOPICS and the whole spec,
+each nested datablock as its own manifest -- follows its cite, in place of
+its spec. An entry from before 2026-12-07 has none, and shows its spec, each
+nested datablock as its anchor and spec alone (that dump holds no TOPICS or
+VERSION), never its whole state.
+A recorded text longer than 16,000 characters is cut short there, at a
+line that says so: click it, or pick the text from **read**, to open all of
+it in a window of its own. **read** lists those texts first, then the
+topics; a pipeline's window has it too. The captured **output**, shown by
+its last 1 MB, and a topic's **read**, by its first 200,000 characters,
+say what they left out at a line that opens all of it the same way.
 `topics` shows each marker's `doc=` -- commentary, in no hash -- only with
 **topic docs** on, in **settings**; `over=`, the range of a placeholder, is
 always shown. `redirection` and `topics` fold

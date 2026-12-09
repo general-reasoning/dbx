@@ -17,7 +17,7 @@ class MockDatalog(Datalog):
         super().detailed(msg)
 
 # Test Datablock subclass
-class MyBlock(Datablock):
+class MyDatablock(Datablock):
     def __build__(self):
         pass
 
@@ -29,16 +29,16 @@ def setup_env(monkeypatch):
     monkeypatch.setattr('dbx.datablocks.Datalog', MockDatalog)
     monkeypatch.setattr(MockDatalog, 'calls', [])
 
-def _calls(block, level):
+def _calls(dblk, level):
     return [msg for lvl, msg in MockDatalog.calls
             if lvl == level and 'Forming var from spec' in msg]
 
 def test_verbose_var_false():
     """Verify that VERBOSE_VAR=False uses log.detailed for var formation."""
-    class BlockFalse(MyBlock):
+    class DatablockFalse(MyDatablock):
         VERBOSE_VAR = False
 
-    b = BlockFalse()
+    b = DatablockFalse()
     # Trigger var formation
     _ = b.var
 
@@ -51,10 +51,10 @@ def test_verbose_var_false():
 
 def test_verbose_var_true():
     """Verify that VERBOSE_VAR=True uses log.verbose for var formation."""
-    class BlockTrue(MyBlock):
+    class DatablockTrue(MyDatablock):
         VERBOSE_VAR = True
 
-    b = BlockTrue()
+    b = DatablockTrue()
     # Trigger var formation
     _ = b.var
 
@@ -67,18 +67,18 @@ def test_verbose_var_true():
 
 def test_verbose_var_missing():
     """Verify that missing VERBOSE_VAR defaults to False (log.detailed)."""
-    b = MyBlock()
-    # MyBlock doesn't define VERBOSE_VAR, so it inherits False from Datablock
+    b = MyDatablock()
+    # MyDatablock doesn't define VERBOSE_VAR, so it inherits False from Datablock
     _ = b.var
 
     assert len(_calls(b, 'detailed')) == 2
 
 def test_legacy_verbose_config_true():
     """The deprecated VERBOSE_CONFIG spelling still selects log.verbose."""
-    class LegacyBlock(MyBlock):
+    class LegacyDatablock(MyDatablock):
         VERBOSE_CONFIG = True
 
-    b = LegacyBlock()
+    b = LegacyDatablock()
     _ = b.var
 
     assert len(_calls(b, 'verbose')) == 2

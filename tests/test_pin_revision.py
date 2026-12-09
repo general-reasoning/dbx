@@ -585,7 +585,7 @@ class TestInstRemoteDispatch:
     def entry(self):
         import pandas as pd
         return dbxmod.BuildJournalEntry(pd.Series({
-            'anchor': 'pkg.mod.Block',
+            'anchor': 'pkg.mod.Datablock',
             'hash': 'a' * 64,
             'revision': 'dbxsha:projsha',
         }))
@@ -658,14 +658,14 @@ class TestInstRemoteEqualsRinst:
         # Where BuildJournalEntry.inst looks `remote` up: dbx.journals, since the split.
         monkeypatch.setattr(journals_mod, 'remote', lambda **kw: calls.append(kw) or _Handle())
         monkeypatch.setattr(dbxmod.BuildJournalEntry, 'read',
-                            lambda self, *a, **k: '$pkg.mod.Block(datalake="u")')
+                            lambda self, *a, **k: '$pkg.mod.Datablock(datalake="u")')
         return calls
 
     @pytest.fixture
     def entry(self):
         import pandas as pd
         return dbxmod.BuildJournalEntry(pd.Series({
-            'anchor': 'pkg.mod.Block', 'hash': 'a' * 64, 'revision': 'dbxsha:projsha',
+            'anchor': 'pkg.mod.Datablock', 'hash': 'a' * 64, 'revision': 'dbxsha:projsha',
         }))
 
     @pytest.mark.parametrize('kwargs', EQUIVALENT_KWARGS,

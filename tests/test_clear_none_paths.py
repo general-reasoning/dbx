@@ -87,7 +87,7 @@ class MixedTopics(Datablock):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_block(cls, tmp_path, **kwargs):
+def _make_datablock(cls, tmp_path, **kwargs):
     return cls(datalake=str(tmp_path), **kwargs)
 
 
@@ -99,41 +99,41 @@ class TestClearAllDirTopics:
     """TOPICS = {'images': None, 'masks': None} — path() always None."""
 
     def test_path_returns_dirpath_for_dir_topics(self, tmp_path):
-        block = _make_block(AllDirTopics, tmp_path)
-        for topic in block.TOPICS:
-            assert block.path(topic) == block.dirpath(topic)
+        dblk = _make_datablock(AllDirTopics, tmp_path)
+        for topic in dblk.TOPICS:
+            assert dblk.path(topic) == dblk.dirpath(topic)
 
     def test_clear_all_does_not_raise(self, tmp_path):
         """UNSAFE_clear() must not crash when path(topic) is None."""
-        block = _make_block(AllDirTopics, tmp_path)
-        block.__build__()
-        assert block.valid()
+        dblk = _make_datablock(AllDirTopics, tmp_path)
+        dblk.__build__()
+        assert dblk.valid()
         # This used to raise: AttributeError: 'NoneType' has no attribute 'startswith'
-        block.UNSAFE_clear(OVERRIDE=True)
+        dblk.UNSAFE_clear(OVERRIDE=True)
         # Should return self
-        assert isinstance(block.UNSAFE_clear(OVERRIDE=True), AllDirTopics)
+        assert isinstance(dblk.UNSAFE_clear(OVERRIDE=True), AllDirTopics)
 
     def test_clear_specific_dir_topic_does_not_raise(self, tmp_path):
         """UNSAFE_clear('images') must not crash when path('images') is None."""
-        block = _make_block(AllDirTopics, tmp_path)
-        block.__build__()
-        assert block.valid()
-        block.UNSAFE_clear('images', OVERRIDE=True)
+        dblk = _make_datablock(AllDirTopics, tmp_path)
+        dblk.__build__()
+        assert dblk.valid()
+        dblk.UNSAFE_clear('images', OVERRIDE=True)
 
     def test_clear_with_clear_dirpath_removes_dirs(self, tmp_path):
         """clear_dirpath=True should remove the actual topic directories."""
-        block = _make_block(AllDirTopics, tmp_path)
-        block.__build__()
-        assert block.valid()
-        block.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
-        for topic in block.TOPICS:
-            assert not os.path.exists(block.dirpath(topic))
+        dblk = _make_datablock(AllDirTopics, tmp_path)
+        dblk.__build__()
+        assert dblk.valid()
+        dblk.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
+        for topic in dblk.TOPICS:
+            assert not os.path.exists(dblk.dirpath(topic))
 
     def test_clear_returns_self(self, tmp_path):
-        block = _make_block(AllDirTopics, tmp_path)
-        block.__build__()
-        result = block.UNSAFE_clear(OVERRIDE=True)
-        assert result is block
+        dblk = _make_datablock(AllDirTopics, tmp_path)
+        dblk.__build__()
+        result = dblk.UNSAFE_clear(OVERRIDE=True)
+        assert result is dblk
 
 
 # ---------------------------------------------------------------------------
@@ -144,51 +144,51 @@ class TestClearMixedTopics:
     """TOPICS = {'logs': 'train.log', 'checkpoints': None}."""
 
     def test_path_returns_dirpath_only_for_dir_topic(self, tmp_path):
-        block = _make_block(MixedTopics, tmp_path)
-        assert block.path('logs') is not None
-        assert block.path('logs') != block.dirpath('logs')  # file topic: path != dirpath
-        assert block.path('checkpoints') == block.dirpath('checkpoints')  # dir topic: path == dirpath
+        dblk = _make_datablock(MixedTopics, tmp_path)
+        assert dblk.path('logs') is not None
+        assert dblk.path('logs') != dblk.dirpath('logs')  # file topic: path != dirpath
+        assert dblk.path('checkpoints') == dblk.dirpath('checkpoints')  # dir topic: path == dirpath
 
     def test_clear_all_does_not_raise(self, tmp_path):
         """Clearing all topics must handle the None-path topic gracefully."""
-        block = _make_block(MixedTopics, tmp_path)
-        block.__build__()
-        assert block.valid()
-        block.UNSAFE_clear(OVERRIDE=True)
+        dblk = _make_datablock(MixedTopics, tmp_path)
+        dblk.__build__()
+        assert dblk.valid()
+        dblk.UNSAFE_clear(OVERRIDE=True)
 
     def test_clear_file_topic_removes_file(self, tmp_path):
         """Clearing the file-based topic should remove its file."""
-        block = _make_block(MixedTopics, tmp_path)
-        block.__build__()
-        log_path = block.path('logs')
+        dblk = _make_datablock(MixedTopics, tmp_path)
+        dblk.__build__()
+        log_path = dblk.path('logs')
         assert os.path.isfile(log_path)
-        block.UNSAFE_clear('logs', OVERRIDE=True)
+        dblk.UNSAFE_clear('logs', OVERRIDE=True)
         assert not os.path.exists(log_path)
 
     def test_clear_dir_topic_does_not_raise(self, tmp_path):
         """Clearing the dir-based topic (path=None) must not crash."""
-        block = _make_block(MixedTopics, tmp_path)
-        block.__build__()
-        assert block.validtopic('checkpoints')
-        block.UNSAFE_clear('checkpoints', OVERRIDE=True)
+        dblk = _make_datablock(MixedTopics, tmp_path)
+        dblk.__build__()
+        assert dblk.validtopic('checkpoints')
+        dblk.UNSAFE_clear('checkpoints', OVERRIDE=True)
 
     def test_clear_dir_topic_with_clear_dirpath(self, tmp_path):
         """clear_dirpath=True on the dir-based topic removes its directory."""
-        block = _make_block(MixedTopics, tmp_path)
-        block.__build__()
-        ckpt_dir = block.dirpath('checkpoints')
+        dblk = _make_datablock(MixedTopics, tmp_path)
+        dblk.__build__()
+        ckpt_dir = dblk.dirpath('checkpoints')
         assert os.path.isdir(ckpt_dir)
-        block.UNSAFE_clear('checkpoints', OVERRIDE=True, clear_dirpath=True)
+        dblk.UNSAFE_clear('checkpoints', OVERRIDE=True, clear_dirpath=True)
         assert not os.path.exists(ckpt_dir)
         # logs topic should be untouched
-        assert os.path.isfile(block.path('logs'))
+        assert os.path.isfile(dblk.path('logs'))
 
     def test_rebuild_after_clear(self, tmp_path):
         """Full cycle: build → clear → rebuild."""
-        block = _make_block(MixedTopics, tmp_path)
-        block.__build__()
-        assert block.valid()
-        block.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
-        block.__build__()
-        assert block.valid()
+        dblk = _make_datablock(MixedTopics, tmp_path)
+        dblk.__build__()
+        assert dblk.valid()
+        dblk.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
+        dblk.__build__()
+        assert dblk.valid()
 

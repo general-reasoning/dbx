@@ -46,7 +46,7 @@ class TestDefaultStorageOptions:
 # ---------------------------------------------------------------------------
 
 def _make_entry(datalake='/tmp/dbx',
-                anchor='mod.Block',
+                anchor='mod.Datablock',
                 hash_='abc123',
                 storage_options=None):
     """Helper to construct a BuildJournalEntry with minimal fields."""
@@ -80,18 +80,18 @@ class TestBuildJournalEntryStorageOptions:
         assert 'bucket/data' in root
 
     def test_anchorkeypath_local(self):
-        entry = _make_entry(datalake='/tmp/dbx', anchor='mod.Block', hash_='abc123')
+        entry = _make_entry(datalake='/tmp/dbx', anchor='mod.Datablock', hash_='abc123')
         # local paths: no protocol prefix
         path = entry.pretty.anchorkeypath
-        assert '/tmp/dbx/mod.Block' in path
+        assert '/tmp/dbx/mod.Datablock' in path
 
     def test_anchorkeypath_memory_fs(self):
-        entry = _make_entry(datalake='memory://bucket/data', anchor='mod.Block',
+        entry = _make_entry(datalake='memory://bucket/data', anchor='mod.Datablock',
                             hash_='abc123')
         path = entry.pretty.anchorkeypath
         # Should include protocol for non-local fs
         assert path.startswith('memory://')
-        assert 'mod.Block' in path
+        assert 'mod.Datablock' in path
 
     def test_read_passes_storage_options(self):
         """read() should forward storage_options to read_str."""
@@ -128,7 +128,7 @@ class TestBuildJournalStorageOptions:
         df = pd.DataFrame({
             'hash': ['abc'],
             'datetime': ['2026-01-01T00-00-00.000000'],
-            'anchor': ['mod.Block'],
+            'anchor': ['mod.Datablock'],
             'url': ['/tmp/dbx'],
         })
         frame = BuildJournalFrame(df, storage_options=so)
@@ -142,7 +142,7 @@ class TestBuildJournalStorageOptions:
         df = pd.DataFrame({
             'hash': ['abc'],
             'datetime': ['2026-01-01T00-00-00.000000'],
-            'anchor': ['mod.Block'],
+            'anchor': ['mod.Datablock'],
             'url': ['/tmp/dbx'],
         })
         frame = BuildJournalFrame(df, storage_options=so)

@@ -9,11 +9,11 @@ Verifies:
 2. journal={'iloc': -1} reads the last entry's norm.
 3. journal={'loc': <label>} reads that entry's norm.
 4. journal={'id': <entry id>} reads that entry's norm, wherever it is filed.
-5. Comparing a block to its own just-built entry yields no diff.
+5. Comparing a datablock to its own just-built entry yields no diff.
 6. Supplying none / more than one selector raises ValueError.
 
-`NormBlock` does not set `LEGACY_NORM`, so its int spec value renders as
-`{'x': 2}` -- repr'd once. A `LEGACY_NORM = True` block would render the
+`NormDatablock` does not set `LEGACY_NORM`, so its int spec value renders as
+`{'x': 2}` -- repr'd once. A `LEGACY_NORM = True` datablock would render the
 same value `{'x': '2'}`, repr'd twice, which is indistinguishable from the
 string `'2'`. See `Datablock.LEGACY_NORM`.
 """
@@ -28,7 +28,7 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-class NormBlock(Datablock):
+class NormDatablock(Datablock):
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -44,9 +44,9 @@ class NormBlock(Datablock):
 def _built_pair(tmp_path):
     """Build `a` (x=1) which writes the journal; return (a, b) where `b`
     (x=2) shares the anchor's journal but is not built."""
-    a = NormBlock(datalake=str(tmp_path), spec={'x': 1})
+    a = NormDatablock(datalake=str(tmp_path), spec={'x': 1})
     a.build()
-    b = NormBlock(datalake=str(tmp_path), spec={'x': 2})
+    b = NormDatablock(datalake=str(tmp_path), spec={'x': 2})
     return a, b
 
 
@@ -56,7 +56,7 @@ class TestRawOtherNorm:
         a, b = _built_pair(tmp_path)
         diff = b.diffsignature(a.signaturestr())
         assert diff == {'spec': {'x': (2, 1)}}
-        # Leaves are typed: the signature text says `2`, not `'2'`, because NormBlock
+        # Leaves are typed: the signature text says `2`, not `'2'`, because NormDatablock
         # is not LEGACY_NORM. raw=True gives the source text back.
         assert b.diffsignature(a.signaturestr(), raw=True) == {'spec': {'x': ('2', '1')}}
         # recursive=False restores the flat, whole-subtree-per-key comparison

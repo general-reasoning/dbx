@@ -70,6 +70,20 @@ bump before this rule. It still does.
    Every specialization the class already had that says `topics=SAME` now means
    the new TOPICS, so rewrite each with the old declaration too. A helper mapped
    over the list is the usual way (see the example below).
+
+   **A bump that re-makes a topic drops it from EVERY specialization**, not
+   just the newest. Each specialization is a claim checked against the current
+   VERSION: its `redirect_topics` says those topics of that old build are what
+   today's code writes. The bump makes that false for every older VERSION that
+   granted the topic, and only editing each says so. Leaving the topic out of
+   the newest specialization withholds nothing. A datablock is filled from
+   every past that resolves, newest first, so an older specialization still
+   naming the topic supplies the very files the bump meant to replace, and the
+   datablock comes out valid. A class whose older VERSION grants a topic that
+   a newer one does not is warned when it is defined
+   (`SpecializationGrantWarning`, naming the topic and both VERSIONs). Filter
+   the warning only where the newer builds lack the topic for another reason,
+   such as partial copies.
 4. **Check that the old builds still reach their data** before committing:
    - the hash moved: new hash != old hash;
    - `dblk.find_specialization()` finds the old build, and `dblk.specializations()`
@@ -85,12 +99,15 @@ bump before this rule. It still does.
    `why` in `specializations()` says "a partial copy". The entry's `copied`
    column names what it brought (since dbx 2026-12-07); an older entry is read
    as every topic but those its note says were skipped, and a topic whose path
-   is not there is never adopted.
+   is not there is never adopted. A partial copy found under a datablock's old
+   identity as it is (`old_identities=True`, nested datablocks by spec alone)
+   needs no declaration: it is adopted for what it copied, the rest built in
+   place by the same code.
 5. **Commit** the VAR change, the bump and the specialization together.
 
 ## Nesting
 
-A nested datablock enters its parent's hash by its **type**: in the parent's
+A nested datablock enters its parent's hash by its **identity**: in the parent's
 signature it renders as `{'spec': ..., 'version': ..., 'topics': ...}`, its own
 nested datablocks so in turn (dbx 2026-12-08; before, by its spec alone). So any change to the child -- a field, a VERSION
 bump, a TOPICS change -- moves every hash above it, and the parents need no

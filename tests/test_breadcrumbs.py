@@ -3,7 +3,7 @@
 
 It used to be handed `path(topic)`, which for a directory topic IS the
 directory -- so opening it for writing raised IsADirectoryError and
-`leave_breadcrumbs()` was unusable on any block with one.  Now the caller
+`leave_breadcrumbs()` was unusable on any datablock with one.  Now the caller
 passes `dirpath(topic)` and says what to write inside it:
 
     crumbs='data.txt'  ->  {dirpath}/data.txt   (a file topic's own file)
@@ -131,7 +131,7 @@ class TestLeaveBreadcrumbsAtPathDirectly:
 
 
 class TestValidityIsPreserved:
-    """Breadcrumbs exist to make a block read as valid; that must still hold."""
+    """Breadcrumbs exist to make a datablock read as valid; that must still hold."""
 
     def test_file_topics_become_valid(self, tmp_path):
         b = FileTopics(datalake=str(tmp_path))
@@ -144,7 +144,7 @@ class TestValidityIsPreserved:
         b.leave_breadcrumbs()
         assert b.valid() is True
 
-    def test_a_breadcrumbed_block_is_skipped_by_build(self, tmp_path):
+    def test_a_breadcrumbed_datablock_is_skipped_by_build(self, tmp_path):
         """Which is the point of a breadcrumb: it stands in for the artifact.
 
         build() short-circuits on valid(), so the crumb suppresses the build

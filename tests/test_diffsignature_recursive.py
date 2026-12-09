@@ -1,6 +1,6 @@
-"""Recursive, sparse `diffnorm`: descend into nested blocks instead of blobbing.
+"""Recursive, sparse `diffnorm`: descend into nested datablocks instead of blobbing.
 
-A norm is flat text, so a nested block arrives inside the parent's spec dict as
+A norm is flat text, so a nested datablock arrives inside the parent's spec dict as
 one long string. The old comparison stopped at the top-level kwargs, so a single
 changed leaf three levels down came back as::
 
@@ -10,7 +10,7 @@ changed leaf three levels down came back as::
 was an `IJEPAsaurUSStill` whose only difference from a recorded build was that
 `num_workers` and `prefetch_factor` had since been removed from VAR.
 
-A nested block's type renders in its container's signature, so its fields are under its `spec` --
+A nested datablock's identity renders in its container's signature, so its fields are under its `spec` --
 `spec.mid.spec.leaf.spec.label` -- beside its `version` and `topics`.
 
 Structuring has to be conservative in one specific way: values that merely
@@ -102,7 +102,7 @@ class TestRecursiveDescent:
         # raw=True is the un-deserialised form: one long string, as rendered.
         raw_self = b.diffsignature(a.signaturestr(), recursive=False, raw=True)['spec'][0]
         # One value covering the whole subtree, not a per-leaf descent. It is
-        # shorter than it used to be because the nested block is now an inline
+        # shorter than it used to be because the nested datablock is now an inline
         # dict rather than an escaped string of an escaped string.
         assert isinstance(raw_self, str)
         assert 'leaf' in raw_self and 'seed' in raw_self
@@ -121,7 +121,7 @@ class TestRecursiveDescent:
 
 
 class TestTupleValuesStayLeaves:
-    """`'(0.75, 1.5)'` is parenthesised but is NOT a nested block."""
+    """`'(0.75, 1.5)'` is parenthesised but is NOT a nested datablock."""
 
     def test_tuple_change_is_reported(self, tmp_path):
         a = _tree(tmp_path, ratio=(0.75, 1.5))
@@ -153,7 +153,7 @@ class TestTupleValuesStayLeaves:
 class TestDeslash:
 
     def test_deslash_strips_escapes_from_reported_values(self, tmp_path):
-        """Escapes arise where a nested block is embedded as a quoted STRING.
+        """Escapes arise where a nested datablock is embedded as a quoted STRING.
 
         The non-legacy rendering nests a dict inline and so carries none; the
         legacy one still does, which is where this guard now applies.
@@ -230,7 +230,7 @@ class TestJournalFilters:
     def test_extra_keys_filter_the_journal(self, tmp_path):
         """The exact bug: iloc=0 alone is the newest entry of ANY event.
 
-        For a block whose artifact was copied in rather than built, the newest
+        For a datablock whose artifact was copied in rather than built, the newest
         entry is an `UNSAFE_copy_from:END` at the CURRENT identity, so the
         diff came back empty and the real difference against the recorded build
         stayed hidden.
@@ -303,7 +303,7 @@ class TestTypedLeaves:
         ratio: object = (0.75, 1.5)
         label: str = 'abc'
 
-    def _blocks(self):
+    def _datablocks(self):
         class L(Datablock):
             LEGACY_NORM = True
             TOPICS = {'o': 'o.txt'}
@@ -316,7 +316,7 @@ class TestTypedLeaves:
         return M(datalake='/tmp/dbx-typed'), L(datalake='/tmp/dbx-typed')
 
     def test_types_survive_into_the_diff(self):
-        modern, legacy = self._blocks()
+        modern, legacy = self._datablocks()
         diff = modern.diffsignature(legacy.signaturestr())['spec']
         assert diff['n'] == (128, '128')
         assert diff['ori_extent'] == (15.0, '15.0')
@@ -324,7 +324,7 @@ class TestTypedLeaves:
         assert diff['ratio'] == ((0.75, 1.5), '(0.75, 1.5)')
 
     def test_self_side_types_are_the_real_python_types(self):
-        modern, legacy = self._blocks()
+        modern, legacy = self._datablocks()
         diff = modern.diffsignature(legacy.signaturestr())['spec']
         assert isinstance(diff['n'][0], int)
         assert isinstance(diff['ori_extent'][0], float)
@@ -335,7 +335,7 @@ class TestTypedLeaves:
                    for k in ('n', 'ori_extent', 'nothing', 'ratio'))
 
     def test_raw_gives_the_source_text_back(self):
-        modern, legacy = self._blocks()
+        modern, legacy = self._datablocks()
         diff = modern.diffsignature(legacy.signaturestr(), raw=True)['spec']
         assert diff['n'] == ('128', "'128'")
         assert diff['ori_extent'] == ('15.0', "'15.0'")

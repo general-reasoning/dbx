@@ -1,15 +1,15 @@
-"""The identities the datamap refactor must keep: a partition's, its parts', and every block built on a part.
+"""The identities the datamap refactor must keep: a partition's, its parts', and every datablock built on a part.
 
 See DATAPARTITION.md, "TODO: three choices, untangled -- datamaps, and tables
 mapped along them", Identities. The hashes below were taken from the code
-before the refactor (dbx 0e6ca42). A part enters the identity of a block built
+before the refactor (dbx 0e6ca42). A part enters the identity of a datablock built
 on it as its rendered spec only -- `{'fold': k, 'partition': {...}}` -- so the
 part's and the partition's classes may change, and their VARs, versions and
 topics may not.
 
-Since dbx 2026-12-08 a nested block's type is in its container's identity, which
+Since dbx 2026-12-08 a nested datablock's identity is in its container's identity, which
 moves every hash below holding one: each is reached as it was hashed before
-(`legacy=['children']`), which every such block tries of itself.
+(`legacy=['children']`), which every such datablock tries of itself.
 """
 from dataclasses import dataclass
 
@@ -49,7 +49,7 @@ class Clip(Datatable):
 
 
 class Downstream(Datablock):
-    """A block built on a part, as a deep feature clip is built on a CPTAC fold."""
+    """A datablock built on a part, as a deep feature clip is built on a CPTAC fold."""
     TOPICS = {'out': DATAFILE('out.txt')}
 
     @dataclass
@@ -65,18 +65,18 @@ def _partition(tmp_path):
         collator=collator))
 
 
-def _past(block, sp=None):
-    """*block*'s hash as *sp* says it rendered before -- the identity a specialization reaches -- hashed as before
-    dbx 2026-12-08, as every block with nested blocks tries of itself with `old_identities=True`."""
-    before = block._before_children_(sp)
+def _past(dblk, sp=None):
+    """*datablock*'s hash as *sp* says it rendered before -- the identity a specialization reaches -- hashed as before
+    dbx 2026-12-08, as every datablock with nested datablocks tries of itself with `old_identities=True`."""
+    before = dblk._before_children_(sp)
     with _old_identities_(True):        # tried only when asked: `old_identities=True`
-        assert before in block._specialization_variants_() or sp is not None
-    return block.get_hash(before)
+        assert before in dblk._specialization_variants_() or sp is not None
+    return dblk.get_hash(before)
 
 
-def _built_on(block, field, nested):
-    """The hash of a block built on *block*, as it hashed when *block* rendered as its past *nested*."""
-    return _past(block, type(block).Specialization(spec={}, topics=SAME, nested={field: nested}))
+def _built_on(dblk, field, nested):
+    """The hash of a datablock built on *datablock*, as it hashed when *datablock* rendered as its past *nested*."""
+    return _past(dblk, type(dblk).Specialization(spec={}, topics=SAME, nested={field: nested}))
 
 
 @pytest.mark.pinned
@@ -228,7 +228,7 @@ def test_a_part_of_whole_tablets_builds_no_map(tmp_path):
 def test_a_part_of_whole_tablets_builds_no_map_and_another_table_pulls_back_along_it(tmp_path):
     """Every tablet taken whole, no lot is read: build_tree builds the pullback, valid, and not its map's tablets.
 
-    The map is still there -- the same block, in the pullback's VAR -- and another table laid out alike
+    The map is still there -- the same datablock, in the pullback's VAR -- and another table laid out alike
     is pulled back along it, still unbuilt: each tablet that table's own, as the partition records it.
     """
     import os

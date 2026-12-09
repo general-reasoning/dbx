@@ -1,12 +1,12 @@
 """
-`SYNTOPIC` — a synthetic topic, one the block never stores.
+`SYNTOPIC` — a synthetic topic, one the datablock never stores.
 
 `DIRTOPIC` and `SYNTOPIC` are both "no filename", but they answer different
 questions: a `DIRTOPIC` topic IS a location (a real directory that happens to
 hold no single named file), whereas a synthetic one has no location at all.
 Nothing on the filesystem is named, created, listed, copied or cleared for a
 `SYNTOPIC`, and — since a topic that was never going to be written cannot be
-missing — it cannot hold a block back from being valid.
+missing — it cannot hold a datablock back from being valid.
 
 The two must never collapse into each other, which is why `SYNTOPIC` is `()`
 and not another `None`-alike — these tests pin that separation.
@@ -37,7 +37,7 @@ class Mixed(Datablock):
 
 
 @pytest.fixture
-def block(tmp_path):
+def dblk(tmp_path):
     return Mixed(datalake=str(tmp_path))
 
 
@@ -61,39 +61,39 @@ class TestSYNTOPICIsItsOwnMarker:
 
 class TestSYNTOPICHasNoLocation:
 
-    def test_path_is_none(self, block):
-        assert block.path('cache') is None
+    def test_path_is_none(self, dblk):
+        assert dblk.path('cache') is None
 
-    def test_dirpath_is_none(self, block):
-        assert block.dirpath('cache') is None
+    def test_dirpath_is_none(self, dblk):
+        assert dblk.dirpath('cache') is None
 
-    def test_the_other_topics_are_unaffected(self, block):
-        assert block.path('data').endswith('data.txt')
-        assert block.path('masks') == block.dirpath('masks')
+    def test_the_other_topics_are_unaffected(self, dblk):
+        assert dblk.path('data').endswith('data.txt')
+        assert dblk.path('masks') == dblk.dirpath('masks')
 
-    def test_it_is_neither_a_dir_topic_nor_a_file_topic(self, block):
-        assert block._is_syntopic_('cache')
-        assert not block._is_dir_topic_('cache')
-        assert block._is_dir_topic_('masks')
-        assert not block._is_syntopic_('masks')
-        assert not block._is_syntopic_('data')
+    def test_it_is_neither_a_dir_topic_nor_a_file_topic(self, dblk):
+        assert dblk._is_syntopic_('cache')
+        assert not dblk._is_dir_topic_('cache')
+        assert dblk._is_dir_topic_('masks')
+        assert not dblk._is_syntopic_('masks')
+        assert not dblk._is_syntopic_('data')
 
-    def test_paths_records_it_as_none(self, block):
-        assert block.paths()['cache'] is None
+    def test_paths_records_it_as_none(self, dblk):
+        assert dblk.paths()['cache'] is None
 
-    def test_it_is_still_a_topic(self, block):
-        assert 'cache' in block.topics()
+    def test_it_is_still_a_topic(self, dblk):
+        assert 'cache' in dblk.topics()
 
 
 class TestSYNTOPICCreatesNothing:
 
-    def test_ensure_dirpath_creates_nothing(self, block):
-        assert block.path('cache', ensure_dirpath=True) is None
-        assert not os.path.exists(os.path.join(block.anchorkeypath, 'cache'))
+    def test_ensure_dirpath_creates_nothing(self, dblk):
+        assert dblk.path('cache', ensure_dirpath=True) is None
+        assert not os.path.exists(os.path.join(dblk.anchorkeypath, 'cache'))
 
-    def test_dirpath_ensure_creates_nothing(self, block):
-        assert block.dirpath('cache', ensure=True) is None
-        assert not os.path.exists(os.path.join(block.anchorkeypath, 'cache'))
+    def test_dirpath_ensure_creates_nothing(self, dblk):
+        assert dblk.dirpath('cache', ensure=True) is None
+        assert not os.path.exists(os.path.join(dblk.anchorkeypath, 'cache'))
 
     def test_leave_breadcrumbs_skips_it(self, tmp_path):
         # No DIRTOPIC topic here: leave_breadcrumbs() opens path(topic) as a file,
@@ -110,12 +110,12 @@ class TestSYNTOPICCreatesNothing:
 
 class TestSYNTOPICIsVacuouslyValid:
 
-    def test_a_syntopic_does_not_block_validity(self, block):
-        block.build()
-        assert block.validtopic('cache')
-        assert block.valid()
+    def test_a_syntopic_does_not_datablock_validity(self, dblk):
+        dblk.build()
+        assert dblk.validtopic('cache')
+        assert dblk.valid()
 
-    def test_a_block_of_only_syntopics_is_valid(self, tmp_path):
+    def test_a_datablock_of_only_syntopics_is_valid(self, tmp_path):
         class AllSyn(Datablock):
             TOPICS = {'a': SYNTOPIC, 'b': SYNTOPIC}
 
@@ -126,52 +126,52 @@ class TestSYNTOPICIsVacuouslyValid:
         b.build()
         assert b.valid()
 
-    def test_a_missing_real_topic_still_invalidates(self, block):
+    def test_a_missing_real_topic_still_invalidates(self, dblk):
         """Guard: SYNTOPIC must not make validity vacuous for the OTHER topics."""
-        assert not block.valid()
+        assert not dblk.valid()
 
 
 class TestSYNTOPICIsInertOnTheFilesystem:
 
-    def test_ls_and_list_are_empty(self, block):
-        block.build()
-        assert block.ls('cache') == []
-        assert block.list('cache') == []
+    def test_ls_and_list_are_empty(self, dblk):
+        dblk.build()
+        assert dblk.ls('cache') == []
+        assert dblk.list('cache') == []
 
-    def test_size_is_zero(self, block):
-        block.build()
-        assert block.size('cache') == 0
+    def test_size_is_zero(self, dblk):
+        dblk.build()
+        assert dblk.size('cache') == 0
 
-    def test_clear_leaves_the_other_topics_alone(self, block):
-        block.build()
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert not os.path.exists(block.path('data'))
+    def test_clear_leaves_the_other_topics_alone(self, dblk):
+        dblk.build()
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert not os.path.exists(dblk.path('data'))
 
-    def test_clear_dirpath_does_not_raise(self, block):
-        block.build()
-        block.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
+    def test_clear_dirpath_does_not_raise(self, dblk):
+        dblk.build()
+        dblk.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
 
 
 class TestSYNTOPICInTheJournal:
 
-    def test_recorded_and_read_back(self, block):
-        block.build()
-        entry = block.buildjournal(iloc=-1)
+    def test_recorded_and_read_back(self, dblk):
+        dblk.build()
+        entry = dblk.buildjournal(iloc=-1)
         assert entry.pretty.TOPICS['cache'] == SYNTOPIC
         assert entry.pretty.paths()['cache'] is None
         assert entry.pretty._is_syntopic_('cache')
         assert not entry.pretty._is_dir_topic_('cache')
 
-    def test_entry_listing_is_empty(self, block):
-        block.build()
-        entry = block.buildjournal(iloc=-1)
+    def test_entry_listing_is_empty(self, dblk):
+        dblk.build()
+        entry = dblk.buildjournal(iloc=-1)
         assert entry.pretty.ls('cache') == []
         assert entry.pretty.size('cache') == 0
 
-    def test_dirtopic_and_syntopic_stay_distinct_through_the_journal(self, block):
+    def test_dirtopic_and_syntopic_stay_distinct_through_the_journal(self, dblk):
         """A round trip through str(dict) must not turn () into None."""
-        block.build()
-        topics = block.buildjournal(iloc=-1).pretty.TOPICS
+        dblk.build()
+        topics = dblk.buildjournal(iloc=-1).pretty.TOPICS
         assert topics['masks'] is DIRTOPIC
         assert topics['cache'] == SYNTOPIC
         assert topics['masks'] is not topics['cache']

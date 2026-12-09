@@ -1,13 +1,13 @@
 """
-A VAR field holding Datablocks in a list, tuple or dict -- recursively -- holds as many nested blocks, each by its path.
+A VAR field holding Datablocks in a list, tuple or dict -- recursively -- holds as many nested datablocks, each by its path.
 
-Each element is what a field holding one block is: in its container's identity by its spec alone -- not its tag or
+Each element is what a field holding one datablock is: in its container's identity by its spec alone -- not its tag or
 ops -- walked and built by the tree walks (`evals[0]`, `evals[1]`, ...), validated as its upstream, locked shared
 by a build of its container, and specialized: when an element's hash moves, its container finds its past build
 through the element's own specializations. Before, an element entered the identity as its repr, as constructed.
 
     Comparison(evals=(Eval(model=Model), Eval(model=Model)))
-    Board(boards={'zero': Eval, 'tuned': [Eval, 'not a block']})
+    Board(boards={'zero': Eval, 'tuned': [Eval, 'not a datablock']})
 """
 from dataclasses import dataclass
 
@@ -84,7 +84,7 @@ def test_an_element_enters_the_identity_by_its_type_not_its_tag_or_ops(tmp_path)
     url = str(tmp_path)
     plain = comparison(url)
     assert comparison(url, tag='tagged', n_workers=4).hash == plain.hash, "an element's tag and ops are not its identity"
-    assert plain._typed_specdict_()['evals'] == tuple(e._typed_type_() for e in plain.var.evals)
+    assert plain._typed_specdict_()['evals'] == tuple(e._typed_identity_() for e in plain.var.evals)
 
 
 def test_an_element_changed_moves_the_hash(tmp_path):
@@ -162,7 +162,7 @@ def board(url, model=Model, **element_kwargs):
     evals = [Eval(datalake=url, anchor='Eval', spec={'model': model(datalake=url, anchor='Model', spec={'n': n}),
                                                      'k': n}, **element_kwargs)
              for n in (1, 2)]
-    return Board(datalake=url, anchor='Board', spec={'boards': {'zero': evals[0], 'tuned': [evals[1], 'not a block']}})
+    return Board(datalake=url, anchor='Board', spec={'boards': {'zero': evals[0], 'tuned': [evals[1], 'not a datablock']}})
 
 
 def test_a_dict_nests_its_blocks_recursively_by_key(tmp_path):
@@ -170,8 +170,8 @@ def test_a_dict_nests_its_blocks_recursively_by_key(tmp_path):
     b = board(url)
     assert board(url, tag='tagged', n_workers=4).hash == b.hash, "an element's tag and ops are not its identity"
     zero, tuned = b.var.boards['zero'], b.var.boards['tuned'][0]
-    assert b._typed_specdict_()['boards'] == {'zero': zero._typed_type_(),
-                                              'tuned': [tuned._typed_type_(), 'not a block']}
+    assert b._typed_specdict_()['boards'] == {'zero': zero._typed_identity_(),
+                                              'tuned': [tuned._typed_identity_(), 'not a datablock']}
     assert [path for path, _ in b.walk_tree()] == [("boards['zero']", 'model'), ("boards['zero']",),
                                                    ("boards['tuned'][0]", 'model'), ("boards['tuned'][0]",), ()]
     assert {d.anchorkeypath for d in b._inputs_()} == {x.anchorkeypath for e in (zero, tuned) for x in (e, e.var.model)}

@@ -402,7 +402,7 @@ says nothing.
 - **Options** are the kind's, and are refused at `runner(...)` when it does not take them -- a
   misspelling fails before anything is sent. `n_gpus` defaults to the pipeline's `n_gpus`, or 0.
 - **A shell command:** `LAMBDA.submit(command, **options)`, the same Job without a
-  pipeline; journaled only when given `block=`. `LAMBDA.job(command, **options)` is its manifest.
+  pipeline; journaled only when given `datablock=`. `LAMBDA.job(command, **options)` is its manifest.
 
 #### Kube options (`KubeCluster.job`)
 
@@ -418,6 +418,7 @@ says nothing.
 | `ray`, `ray_bin` | start a single-node Ray head first, for code that calls `ray.init(address='auto')` |
 | `anyscale` | False by default. True adds what an Anyscale image needs (`dbx.anyscale.job_options`): its `ray` user (1000:100), its Ray (`/home/ray/venv/bin/ray`), `ANYSCALE_WORKING_DIR`, and its image by default. |
 | `run_as`, `priority`, `deadline_hours`, `ttl_days`, `name` | the pod's uid/gid; Kueue priority class; deadline (24 h); how long a finished Job is kept (7 days); a name the Job's is made from |
+| `tag` | a pipeline's tag, `module.fn:preset`, set by `launch`: the Job is named `<user>-<fn>-<preset>-<5 hex>`, the preset losing its beginning to fit the 63 characters a Job's name may have, and `name` following only if it fits; the full tag is its `dbx/tag` annotation, beside `dbx/expression`. Untagged, it is `<user>-<name>-<5 hex>` |
 | `dry_run` | section 4 |
 
 `KubeCluster.options` are defaults for all of them; `env` and `setup` add to the cluster's.
@@ -521,7 +522,8 @@ process, a later session:
   the last row printed. A run is closed when the submitter's `job:complete`, `job:fail` or
   `job:cancel` is journaled (`run.closing` is that event and its time). *adopted* adds the runs
   of the builds the datablock adopted through a specialization: those its redirection reads from.
-  The printout's columns are `run, cluster, method, status, submitted, elapsed`; it asks the
+  The printout's columns are `run, tag, cluster, method, status, submitted, elapsed` -- `tag` the
+  pipeline's, which preset ran, from the record or, for an older one, its expression; it asks the
   cluster for each open run's status, and journals nothing.
 - `runs().dash(live=True, pod=True, close=True)`: the whole table, row `i` being `runs()[i]` -- `run,
   cluster, entry (the entry's key), method, status, submitted, started, ended, observed, elapsed,
@@ -635,8 +637,8 @@ locks datablocks in a Postgres database named by `DBX_DB`:
   `UNSAFE_copy_from` (and a shared lock on its source), `UNSAFE_redirect`,
   `UNSAFE_clear_redirection`, `UNSAFE_consolidate_redirection`, a still's `UNSAFE_done`.
   `UNSAFE_ship` takes a shared lock on the datablock and an exclusive one on where it ships to.
-  `UNSAFE_ship_tag` and `UNSAFE_ship_redirect` ship through it, and a stack's `UNSAFE_*_blocks`
-  methods lock each block they write.
+  `UNSAFE_ship_tag` and `UNSAFE_ship_redirect` ship through it, and a stack's `UNSAFE_*_datablocks`
+  methods lock each datablock they write.
 - With `DBX_DB` unset, every lock is a no-op and nothing else changes. With it set and the database
   unreachable, the first lock raises, saying how to bring the database up or unset `DBX_DB`.
 
@@ -867,7 +869,7 @@ dbx.pprint "$C.job('nvidia-smi', n_gpus=1)"                  # its manifest, not
 dbx.pprint "$C.sync('/mnt/team-x/code')"         # a tree onto the cluster's storage; workdirs= does this for a run
 ```
 
-`submit` journals nothing unless given `block=`: it is a shell command, not a pipeline run.
+`submit` journals nothing unless given `datablock=`: it is a shell command, not a pipeline run.
 
 **Over several clusters** (`dbx.kube`; consoles too).
 

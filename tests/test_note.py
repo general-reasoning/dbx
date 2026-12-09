@@ -30,7 +30,7 @@ def setup_env(monkeypatch):
 # Test Datablock
 # ---------------------------------------------------------------------------
 
-class NoteBlock(Datablock):
+class NoteDatablock(Datablock):
     TOPICS = {'out': 'out.txt'}
 
     @dataclass
@@ -39,7 +39,7 @@ class NoteBlock(Datablock):
 
 
 def _make(tmp_path, **kw):
-    return NoteBlock(datalake=str(tmp_path), **kw)
+    return NoteDatablock(datalake=str(tmp_path), **kw)
 
 
 # ---------------------------------------------------------------------------

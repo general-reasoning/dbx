@@ -1,10 +1,10 @@
-"""A quote writes its nested blocks bare, so nothing in it is escaped, at any depth.
+"""A quote writes its nested datablocks bare, so nothing in it is escaped, at any depth.
 
-Held as a string literal, a nested block's quote was escaped once more at every
+Held as a string literal, a nested datablock's quote was escaped once more at every
 level of nesting -- every backslash doubled -- so a quote twelve levels deep was
 98% backslashes, and parsing it took seconds. Written bare, ``'inner':
 fqcn(...)``, there is nothing to escape. Quotes recorded the old way must still
-evaluate, to the same block.
+evaluate, to the same datablock.
 """
 import pytest
 from dataclasses import dataclass
@@ -38,23 +38,23 @@ class Link(Datablock):
 
 
 def chain(tmp_path, depth=DEPTH):
-    block = Link(datalake=str(tmp_path), spec=dict(n=0, source=SPECLINE)).set(tag='link0')
+    dblk = Link(datalake=str(tmp_path), spec=dict(n=0, source=SPECLINE)).set(tag='link0')
     for i in range(1, depth):
-        block = Link(datalake=str(tmp_path), spec=dict(inner=block, n=i), n_workers=3).set(tag=f'link{i}')
-    return block
+        dblk = Link(datalake=str(tmp_path), spec=dict(inner=dblk, n=i), n_workers=3).set(tag=f'link{i}')
+    return dblk
 
 
-def innermost(block):
-    while block.var.inner is not None:
-        block = block.var.inner
-    return block
+def innermost(dblk):
+    while dblk.var.inner is not None:
+        dblk = dblk.var.inner
+    return dblk
 
 
-def old_quote(block, monkeypatch):
-    """*block*'s quote as it was rendered before: every nested block a string, escaped."""
+def old_quote(dblk, monkeypatch):
+    """*datablock*'s quote as it was rendered before: every nested datablock a string, escaped."""
     with monkeypatch.context() as m:
         m.setattr(databits, 'bare_specline', lambda value: None)
-        return block.quote()
+        return dblk.quote()
 
 
 def test_a_deep_quote_has_nothing_escaped(tmp_path, monkeypatch):
@@ -63,7 +63,7 @@ def test_a_deep_quote_has_nothing_escaped(tmp_path, monkeypatch):
     assert len(old_quote(top, monkeypatch)) > 4 * len(top.quote()), "the old rendering this replaces doubled at every level"
 
 
-def test_a_deep_quote_evaluates_to_the_same_blocks(tmp_path):
+def test_a_deep_quote_evaluates_to_the_same_datablocks(tmp_path):
     top = chain(tmp_path)
     back = dbx_eval(top.quote())
     assert back.hash == top.hash and back.n_workers == top.n_workers
@@ -88,7 +88,7 @@ def test_a_specline_is_written_bare_and_read_back_unexpanded(tmp_path):
 
 
 def test_two_evaluations_share_no_spec(tmp_path):
-    """The parse of a quote is read once per process; what each block is given is its own."""
+    """The parse of a quote is read once per process; what each datablock is given is its own."""
     q = chain(tmp_path, depth=3).quote()
     a, b = dbx_eval(q), dbx_eval(q)
     assert a.spec is not b.spec
@@ -96,7 +96,7 @@ def test_two_evaluations_share_no_spec(tmp_path):
     assert b.spec['n'] == 2
 
 
-def test_cite_specline_lays_out_a_bare_nested_block(tmp_path):
+def test_cite_specline_lays_out_a_bare_nested_datablock(tmp_path):
     top = chain(tmp_path, depth=3)
     laid_out = cite_specline(top.quote())
     nested = [line for line in laid_out.splitlines() if line.lstrip().startswith(f"'inner': ${Link.__module__}.Link(")]
@@ -115,3 +115,35 @@ def test_cite_specline_lays_out_a_bare_nested_block(tmp_path):
 ])
 def test_bare_specline(value, bare):
     assert bare_specline(value) == bare
+
+
+def test_cite_specline_lays_out_a_repr_as_cited():
+    from dbx.journals import cite_specline
+
+    ops = ("info=True, verbose=False, debug=False, detailed=False, revision=None, keyby='version_shorthash', "
+           "uuid16=False, redirect=True, SPECIALIZATIONS=[], validate_vars=True, storage_options={}, local=None, "
+           "local_must_exist=False")
+    inner = f"pkg.B(spec={{'n': '3', 'name': \"'b'\"}}, tag=None, {ops})"
+    outer = f"pkg.A(spec={{'adapter': 'None', 'b': {inner!r}}}, tag='t', {ops})"
+    text = cite_specline(f"$pkg.Top(spec={{'parts': ({outer},)}})")
+    assert text == (
+        "$pkg.Top(\n"
+        "    spec={\n"
+        "        'parts': (\n"
+        "            $pkg.A(\n"
+        "                tag='t',\n"
+        "                spec={\n"
+        "                    'adapter': None,\n"
+        "                    'b': $pkg.B(\n"
+        "                        spec={\n"
+        "                            'n': 3,\n"
+        "                            'name': 'b',\n"
+        "                        },\n"
+        "                    ),\n"
+        "                },\n"
+        "            ),\n"
+        "        ),\n"
+        "    },\n"
+        ")"
+    )
+    assert cite_specline("$pkg.A(spec={'x': '3'})") == "$pkg.A(\n    spec={\n        'x': '3',\n    },\n)", "not a repr: as before"

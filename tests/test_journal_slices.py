@@ -1,4 +1,4 @@
-"""A journal entry records what can be read from its block: `slices`, its own and upstream, with their columns."""
+"""A journal entry records what can be read from its datablock: `slices`, its own and upstream, with their columns."""
 import ast
 
 import pytest
@@ -15,8 +15,8 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-def _entry_slices(block):
-    j = block.buildjournal()
+def _entry_slices(dblk):
+    j = dblk.buildjournal()
     return ast.literal_eval(j.iloc[-1]['slices'])
 
 
@@ -84,17 +84,17 @@ def test_a_plain_tables_slices_are_its_tablets(tmp_path):
 
 
 def test_rebuilding_a_valid_tables_tablets_is_journaled_on_the_table(tmp_path):
-    """build_blocks leaves entries of the table's own, with its slices -- beside its build's, not over them."""
+    """build_datablocks leaves entries of the table's own, with its slices -- beside its build's, not over them."""
     table = DummySampleTable(datalake=str(tmp_path), spec=dict(samples_per_tablet=5), tag='samples').build()
     events = lambda: sorted(table.buildjournal()['event'])
     assert events() == ['build:end', 'build:start']
-    table.build_blocks()                            # every tablet valid: nothing built, nothing written
+    table.build_datablocks()                            # every tablet valid: nothing built, nothing written
     assert events() == ['build:end', 'build:start']
-    table.build_blocks([0])                         # the same instance that wrote build:end
-    assert events() == ['build:end', 'build:start', 'build_blocks:begin', 'build_blocks:end']
-    entry = table.buildjournal(event='build_blocks:end').iloc[-1]
+    table.build_datablocks([0])                         # the same instance that wrote build:end
+    assert events() == ['build:end', 'build:start', 'build_datablocks:begin', 'build_datablocks:end']
+    entry = table.buildjournal(event='build_datablocks:end').iloc[-1]
     assert ast.literal_eval(entry['slices']) == table.readable_slices()
-    assert entry['note'] == f"1 of {table.n_blocks} blocks: [0]"
+    assert entry['note'] == f"1 of {table.n_datablocks} datablocks: [0]"
 
 
 def test_update_is_a_note_under_its_own_event(tmp_path):

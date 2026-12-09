@@ -1,7 +1,7 @@
 """
 `DIRTOPIC` — the self-documenting spelling of a directory topic in dict-TOPICS.
 
-`DIRTOPIC` *is* `None`, so this is a naming change and nothing else: a block
+`DIRTOPIC` *is* `None`, so this is a naming change and nothing else: a datablock
 written with `DIRTOPIC` and one written with a bare `None` must be
 indistinguishable, down to the hash.  These tests pin that equivalence so the
 constant cannot quietly drift into a distinct sentinel, which would split every
@@ -53,22 +53,22 @@ class TestDIRTOPICIsNone:
 class TestDIRTOPICBehavesAsADirectoryTopic:
 
     @pytest.fixture
-    def block(self, tmp_path):
+    def dblk(self, tmp_path):
         return WithDIR(datalake=str(tmp_path))
 
-    def test_dir_topic_path_is_the_dirpath(self, block):
-        assert block.path('checkpoints') == block.dirpath('checkpoints')
+    def test_dir_topic_path_is_the_dirpath(self, dblk):
+        assert dblk.path('checkpoints') == dblk.dirpath('checkpoints')
 
-    def test_file_topic_path_is_not(self, block):
-        assert block.path('logs') == os.path.join(block.dirpath('logs'), 'train.log')
+    def test_file_topic_path_is_not(self, dblk):
+        assert dblk.path('logs') == os.path.join(dblk.dirpath('logs'), 'train.log')
 
-    def test_is_dir_topic(self, block):
-        assert block._is_dir_topic_('checkpoints')
-        assert not block._is_dir_topic_('logs')
+    def test_is_dir_topic(self, dblk):
+        assert dblk._is_dir_topic_('checkpoints')
+        assert not dblk._is_dir_topic_('logs')
 
-    def test_builds_and_validates(self, block):
-        block.build()
-        assert block.valid()
+    def test_builds_and_validates(self, dblk):
+        dblk.build()
+        assert dblk.valid()
 
 
 class TestDIRTOPICDoesNotChangeIdentity:

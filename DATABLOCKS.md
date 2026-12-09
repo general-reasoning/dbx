@@ -101,7 +101,7 @@ dblk.ops     # {'n_workers': 4}             -- operation: how it is built
 | Two datablocks that differ only in it | hold different data | are the same datablock, built differently |
 | In the journal | the `spec` column (`entry.read('spec')`, `entry.pretty.spec`) | the `ops` column (`entry.read('ops')`, `entry.pretty.ops`) |
 | `BuildJournalFrame.diff` mode | `signature`: the leaves of the spec (`spec.x`, `spec.up.spec.y`) | `ops` |
-| Passed on by a pipeline | its `VAR` builds the tree's VARs | `Block(spec=..., **self.operational)` |
+| Passed on by a pipeline | its `VAR` builds the tree's VARs | `Datablock(spec=..., **self.operational)` |
 
 The test for which kind a setting is: if changing it should give you
 different data, it is identity and goes in `VAR`; if the same data should
@@ -123,7 +123,7 @@ Typical ops: `device`, `device_batch_size`, `n_gpus`, `n_workers`,
 datablocks), model and data parameters.
 
 **Nested datablocks.** A `VAR` field holding a datablock nests it: in the
-signature, in its place, it renders as its type --
+signature, in its place, it renders as its identity --
 `{'spec': {...}, 'version': '2', 'topics': (...)}`, its own nested datablocks
 so in turn -- never its tag or its ops. So a child's `VERSION` bump or `TOPICS`
 change moves every hash above it, as a change to its spec does, no container
@@ -131,7 +131,7 @@ reads as valid over what an earlier version of its child computed, and a
 signature diff shows what moved (`spec.model.version`). The signature is a
 dict of literals: its text reads back with `ast.literal_eval`. A dotted name
 in a specialization -- `collator.columns.groupby` -- follows into a nested
-datablock's fields, its type's `spec`.
+datablock's fields, its identity's `spec`.
 `walk_tree`, `build_tree`, `try_specialize_tree`, `valid_var` and a build's
 shared locks reach it. A field holding datablocks in a list, tuple or dict --
 recursively, a dict's values by key -- nests each of them the same way: in the
@@ -145,7 +145,7 @@ constructed -- its tag, ops and datalake too;
 build from then.
 
 **Old and new identities.** A datablock's *new identity* (dbx 2026-12-08)
-renders each nested datablock by its type; its *old identity*, what every build
+renders each nested datablock by its identity; its *old identity*, what every build
 before then is filed under, renders each by its spec alone, and so says nothing
 of which VERSION or TOPICS they had. A datablock holding nested ones tries its
 old identity too, and each of its specializations' so (`legacy=['children']`),
@@ -184,7 +184,7 @@ Every datablock maps to a fixed directory:
 | `var` | the instance's spec as that dataclass, defaults filled in | -- |
 | `VERSION` | a class's version, bumped when what it builds changes without its spec changing | yes |
 | `TOPICS` | the outputs a class declares | yes |
-| `hash` | the sha256 of the type string: class, spec, `VERSION`, `TOPICS` | -- |
+| `hash` | the sha256 of its identity (`identitystr`): class, spec, `VERSION`, `TOPICS` | -- |
 | `signature` | the spec's leaves, as a readable string; what a `signature` diff compares | -- |
 | `tag` | a human label (`.set(tag='TRAIN')`, or a pipeline's `module.qualname:name`); kept in the journal, out of the path unless `keyby` names it | no |
 | `description` | what the datablock is, in words (`description='...'`); kept in the journal and shown by hyp under the tag, out of the path, and out of `quote()` while `None` | no |

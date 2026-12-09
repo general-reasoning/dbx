@@ -1,5 +1,5 @@
 """
-`BuildJournal`: the handle a block writes its journal through and reads it with.
+`BuildJournal`: the handle a datablock writes its journal through and reads it with.
 
 Constructing one touches no storage; `read()` reads, `write()` writes. A
 handle has a `session` fixed for its lifetime and written to every entry,
@@ -54,7 +54,7 @@ def written_order(b, **filters):
 
 
 class Stack(Datastack):
-    BLOCK = Built
+    DATABLOCK = Built
     TOPICS = {'meta': 'meta.txt'}
 
     @dataclass
@@ -62,10 +62,10 @@ class Stack(Datastack):
         n: int = 2
 
     @property
-    def n_blocks(self):
+    def n_datablocks(self):
         return self.var.n
 
-    def __block__(self, idx):
+    def __datablock__(self, idx):
         return Built(datalake=self.datalake, spec={'x': idx})
 
 
@@ -85,7 +85,7 @@ class TestReadingIsAQuery:
         assert isinstance(frame, BuildJournalFrame) and sorted(frame['event']) == ['build:end', 'build:start']
         assert isinstance(BuildJournal.read(b.anchor, loc=0, datalake=str(tmp_path)), BuildJournalEntry)
 
-    def test_a_block_reads_under_its_own_datalake(self, tmp_path, monkeypatch):
+    def test_a_datablock_reads_under_its_own_datalake(self, tmp_path, monkeypatch):
         """Whatever the default datalake is."""
         monkeypatch.setenv('DBX_DATALAKE', str(tmp_path / 'elsewhere'))
         b = block(tmp_path / 'lake')
@@ -93,8 +93,8 @@ class TestReadingIsAQuery:
         assert len(b.buildjournal(event='build:end')) == 1
 
 
-class TestABlockHasNoJournalOfItsOwn:
-    """Which session an entry goes under is the open `with`'s to say, never a block's."""
+class TestADatablockHasNoJournalOfItsOwn:
+    """Which session an entry goes under is the open `with`'s to say, never a datablock's."""
 
     def test_buildjournal_is_not_an_argument(self, tmp_path):
         with pytest.raises(TypeError, match=r"with dbx\.BuildJournal\(\)"):
@@ -270,7 +270,7 @@ class TestWithScope:
         assert BuildJournal.current() is DEFAULT_BUILDJOURNAL
 
     def test_threads_see_the_main_threads(self, tmp_path):
-        """Why it is process-wide and not a ContextVar: a thread pool's callables build blocks too."""
+        """Why it is process-wide and not a ContextVar: a thread pool's callables build datablocks too."""
         from concurrent.futures import ThreadPoolExecutor
         with BuildJournal() as dj:
             with ThreadPoolExecutor(2) as ex:
@@ -300,7 +300,7 @@ class TestWithScope:
         assert seen['after'] is dj
 
     def test_no_dfn_is_recorded(self, tmp_path):
-        """A block's definition is read off its quote, its spec and its kwargs: no entry records a dfn of its own."""
+        """A datablock's definition is read off its quote, its spec and its kwargs: no entry records a dfn of its own."""
         b = block(tmp_path)
         b.build()
         entry = b.buildjournal(iloc=0)
@@ -319,7 +319,7 @@ class TestExec:
         from dbx.databits import read_exec_journal
         return read_exec_journal(datalake=str(tmp_path), iloc=0)
 
-    def test_blocks_share_one_session_and_the_row_lists_their_entries(self, tmp_path):
+    def test_datablocks_share_one_session_and_the_row_lists_their_entries(self, tmp_path):
         a, b = dbx.exec("a = Built(datalake=root, spec={'x': 1}); b = Built(datalake=root, spec={'x': 2}); "
                         "a.build(); b.build(); (a, b)", Built=Built, root=str(tmp_path))
         row = self._row(tmp_path)
@@ -331,7 +331,7 @@ class TestExec:
         assert sorted(ids(row['buildjournal_entries'])) == sorted(i for j in written for i in j['id'])
         assert {s for j in written for s in j['session']} == {session}
 
-    def test_a_block_constructed_deep_inside_is_covered(self, tmp_path):
+    def test_a_datablock_constructed_deep_inside_is_covered(self, tmp_path):
         def pipeline():
             blk = Built(datalake=str(tmp_path), spec={'x': 5})
             blk.build()
@@ -408,7 +408,7 @@ class TestExecJournal:
         assert dbx.journal(iloc=0).dataentries() == []
 
     def test_rerun_executes_it_again_as_a_new_command(self, tmp_path):
-        """A rebuild of a valid block writes nothing, so the command writes a note -- which always writes."""
+        """A rebuild of a valid datablock writes nothing, so the command writes a note -- which always writes."""
         s = "b = Built(datalake=root, spec={'x': 4}); b.write_journal_entry(event='note'); b.hash"
         h = dbx.exec(s, Built=Built, root=str(tmp_path))
         first = dbx.journal(iloc=0)
@@ -420,7 +420,7 @@ class TestExecJournal:
 
 
 class TestRepr:
-    """`repr()`: every kwarg, where `quote()` keeps only what reconstructs a block."""
+    """`repr()`: every kwarg, where `quote()` keeps only what reconstructs a datablock."""
 
     def test_it_carries_what_quote_leaves_out(self, tmp_path):
         b = block(tmp_path, tree='T-1')
@@ -432,20 +432,20 @@ class TestRepr:
         b = block(tmp_path)
         r = b.repr()
         # url and anchor as quote() renders them: only when given, so that a
-        # block rooted by DBX_DATALAKE stays relocatable.
+        # datablock rooted by DBX_DATALAKE stays relocatable.
         assert all(f"{k}=" in r for k in b.dfn if not k.startswith('__') and k not in ('url', 'anchor'))
 
-    def test_the_tree_is_the_one_the_block_has(self, tmp_path):
+    def test_the_tree_is_the_one_the_datablock_has(self, tmp_path):
         """Generated on first access -- and repr() renders it, not the None before it."""
         b = block(tmp_path)
         assert f"tree={b.tree!r}" in b.repr()
 
-    def test_evaluable_back_to_the_same_block(self, tmp_path):
+    def test_evaluable_back_to_the_same_datablock(self, tmp_path):
         b = block(tmp_path, tag='t')
         again = dbx.eval(b.repr())
         assert (again.hash, again.tree, again.repr()) == (b.hash, b.tree, b.repr())
 
-    def test_a_nested_block_renders_as_its_own_repr(self, tmp_path):
+    def test_a_nested_datablock_renders_as_its_own_repr(self, tmp_path):
         inner = block(tmp_path, tree='INNER')
 
         class Outer(Datablock):
@@ -556,7 +556,7 @@ class TestJournalIndex:
         assert dbx.journal(loc=row_id)['exec'] == '1 + 1'
         assert dbx.journal(loc=row_id)['id'] == row_id, "the column stays a column"
 
-    def test_a_block_journal_by_default(self, tmp_path):
+    def test_a_datablock_journal_by_default(self, tmp_path):
         b = block(tmp_path)
         b.build()
         entry_id = b.buildjournal(iloc=0)['id']
@@ -661,7 +661,7 @@ class TestFilterPatterns:
         frame = dbx.journal(pd.DataFrame({'id': ids, 'hash': ['h'] * 3}), id=pattern, index=None)
         assert sorted(frame['id']) == expected
 
-    def test_the_block_journal(self, tmp_path):
+    def test_the_datablock_journal(self, tmp_path):
         b = block(tmp_path)
         b.build()
         entry_id = b.buildjournal(iloc=0)['id']
@@ -728,7 +728,7 @@ class TestConstructed:
         assert entry.anchors() == sorted({a.anchor, o.anchor})
         got = entry.constructed()
         assert set(got) == {a.anchor, o.anchor}
-        assert sorted(got[a.anchor]['hash']) == sorted([a.hash, b.hash, n.hash]), "a noted block is constructed too"
+        assert sorted(got[a.anchor]['hash']) == sorted([a.hash, b.hash, n.hash]), "a noted datablock is constructed too"
         assert list(got[o.anchor]['hash']) == [o.hash]
         one = entry.constructed(a.anchor)
         assert isinstance(one, BuildJournalFrame) and len(one) == 3
@@ -753,7 +753,7 @@ class TestConstructed:
         frame = BuildJournalFrame(pd.DataFrame({
             'anchor': ['s.S'] * 11,
             'hash': ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7', 'h8', 'h9', 'h10', 'h11'],
-            'event': ['UNSAFE_redirect', 'UNSAFE_redirect_blocks:end', 'build:end',
+            'event': ['UNSAFE_redirect', 'UNSAFE_redirect_datablocks:end', 'build:end',
                       'build_tree:x:end', 'UNSAFE_copy_from:END', 'note', 'note:checked', 'update', 'update:begin',
                       'touch', 'touched'],
         }))
@@ -785,7 +785,7 @@ class TestExecJournalBuildJournalParameters:
         assert list(frame.index) == list(frame['id'])
         assert list(dbx.execjournal(iloc=0).buildjournal(index=None).index) == [0, 1, 2, 3, 4]
 
-    def test_by_anchor_class_string_or_block(self, tmp_path):
+    def test_by_anchor_class_string_or_datablock(self, tmp_path):
         a, o, n = self._run(tmp_path)
         e = dbx.execjournal(iloc=0)
         for anchor in (Built, Built.anchor, a):
@@ -862,19 +862,19 @@ class Timed(Datablock):
 
 
 class FailingStack(Datastack):
-    """Two `Timed` blocks: the first builds after 6s, the second fails after 3s.
+    """Two `Timed` datablocks: the first builds after 6s, the second fails after 3s.
 
     So the failure reaches the parent first, and the success only while it
     drains the workers -- the result that used to go down with the raise.
     """
-    BLOCK = Timed
+    DATABLOCK = Timed
     TOPICS = {'meta': 'meta.txt'}
 
     @property
-    def n_blocks(self):
+    def n_datablocks(self):
         return 2
 
-    def __block__(self, idx):
+    def __datablock__(self, idx):
         return Timed(datalake=self.datalake, spec={'delay': 6.0 if idx == 0 else 3.0, 'fail': idx == 1})
 
 
@@ -904,16 +904,16 @@ class TestAcrossProcesses:
         e = dbx.execjournal(iloc=0)
         frame = e.buildjournal()
         built = frame[frame['event'] == 'build:end']
-        assert sorted(built['hash']) == sorted([s.hash] + [b.hash for b in s.blocks()])
+        assert sorted(built['hash']) == sorted([s.hash] + [b.hash for b in s.datablocks()])
         assert set(frame['session']) == {e['session']}
 
-    def test_a_block_that_failed_in_a_worker(self, tmp_path):
+    def test_a_datablock_that_failed_in_a_worker(self, tmp_path):
         with pytest.raises(Exception):
             dbx.exec("FailingStack(datalake=root, parallelization='multiprocessing', n_workers=2).build()",
                      FailingStack=FailingStack, root=str(tmp_path))
         frame = dbx.execjournal(iloc=0).buildjournal()
         events = frame[frame['anchor'] == Timed.anchor]['event']
-        # The failed block's own entries, from its worker -- the stack records a
+        # The failed datablock's own entries, from its worker -- the stack records a
         # build:exception of its own, in this process -- and its sibling's,
         # which succeeded after the failure had stopped the collecting.
         assert sorted(events) == ['build:end', 'build:exception', 'build:start', 'build:start']
@@ -1010,8 +1010,8 @@ class TestSessionIndex:
             session, datalake=str(tmp_path))
         assert dbx.session_entries(session, datalake=str(tmp_path))
 
-    def test_a_session_outside_a_command_is_indexed_under_its_blocks_datalake(self, tmp_path):
-        """Built without `dbx.exec`, a block is found by its session as one built with it is: the process's default, or a `with`'s."""
+    def test_a_session_outside_a_command_is_indexed_under_its_datablocks_datalake(self, tmp_path):
+        """Built without `dbx.exec`, a datablock is found by its session as one built with it is: the process's default, or a `with`'s."""
         default = block(tmp_path)
         default.build()
         with BuildJournal() as dj:
@@ -1057,7 +1057,7 @@ class TestSessionIndex:
         assert len(dbx.execjournal(iloc=0).dataentries()) == 2
 
     def test_a_row_of_paths_compacted_since(self, tmp_path):
-        """A row from before references names its entries' files: compacted away, they are its session's entries of the block."""
+        """A row from before references names its entries' files: compacted away, they are its session's entries of the datablock."""
         import shutil
         b = dbx.exec("b = Built(datalake=root, spec={'x': 1}); b.build(); b", Built=Built, root=str(tmp_path))
         row = dbx.execjournal(iloc=0)
@@ -1075,8 +1075,67 @@ class TestSessionIndex:
         assert {e['session'] for e in entries} == {row['session']}
 
 
-class TestAnEntryRecordsTheBlockInItself:
-    """Since 2026-11-03 an entry records the block's spec, ops and renderings in itself, and its environment: no side files."""
+class Nesting(Datablock):
+    TOPICS = {'output': 'output.txt'}
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        up: Built = None
+        n: int = 2
+
+    def __build__(self):
+        with open(self.path('output', ensure_dirpath=True), 'w') as f:
+            f.write('nesting')
+
+
+class TestAnEntryRecordsItsDatablocksManifest:
+    """Since 2026-12-07 an entry records its datablock's manifest -- anchor, hash, VERSION, TOPICS, spec -- and its
+    spec records each nested datablock as that datablock's manifest: never its whole state."""
+
+    def test_the_manifest_and_the_spec_name_a_nested_datablock_by_its_manifest(self, tmp_path):
+        up = Built(datalake=str(tmp_path), spec={'x': 5}, tag='t', n_viz_workers=3)
+        up.build()
+        b = Nesting(datalake=str(tmp_path), spec={'up': up, 'n': 3})
+        b.build()
+        e = b.buildjournal(iloc=0)
+        child = {'anchor': up.anchor, 'hash': up.hash, 'VERSION': up.version, 'TOPICS': {'output': 'output.txt'},
+                 'spec': {'x': 5}}
+        assert e.read('spec') == {'n': 3, 'up': child}
+        assert e.pretty.manifest == {'anchor': b.anchor, 'hash': b.hash, 'VERSION': b.version,
+                                     'TOPICS': {'output': 'output.txt'}, 'spec': {'n': 3, 'up': child}}
+        assert list(e.pretty.manifest) == ['anchor', 'hash', 'VERSION', 'TOPICS', 'spec'], "in its own order"
+        assert e.pretty.manifest == dbx.journals.manifest(b)
+        for column in ('spec', 'manifest'):
+            assert not [w for w in ('!!python', 'n_viz_workers', 'storage_options', 'SPECIALIZATIONS') if w in e[column]]
+
+    def test_the_manifest_holds_what_the_identity_does_defaults_included(self, tmp_path):
+        up = Built(datalake=str(tmp_path), spec={})
+        b = Nesting(datalake=str(tmp_path), spec={'up': up})
+        m = dbx.journals.manifest(b)
+        assert m['spec'] == {'n': 2, 'up': {**dbx.journals.manifest(up), 'spec': {'x': 1}}}, "every VAR field, as the identity"
+        assert b.identity()['signature']['spec'] == {
+            'n': 2, 'up': {'spec': {'x': 1}, 'version': None, 'topics': ('topic:output=output.txt',)}}, \
+            "a nested datablock by its own identity"
+        assert m['VERSION'] == b.version and m['hash'] == b.hash
+
+    def test_a_stacks_manifest_names_its_datablock_class(self, tmp_path):
+        m = dbx.journals.manifest(Stack(datalake=str(tmp_path), spec={'n': 2}))
+        assert list(m) == ['anchor', 'hash', 'VERSION', 'TOPICS', 'DATABLOCK', 'spec'] and m['DATABLOCK'] == Built.fqcn
+
+    def test_an_entry_from_before_has_no_manifest(self, tmp_path):
+        b = block(tmp_path)
+        b.build()
+        e = b.buildjournal(iloc=0)
+        e['manifest'] = None
+        assert e.pretty.manifest is None
+
+    def test_a_spec_without_one_is_recorded_as_it_is(self):
+        assert dbx.journals.recorded_spec({'x': 1, 'ys': [1, (2, 3)], 'line': '$pkg.f()'}) == {'x': 1, 'ys': [1, (2, 3)],
+                                                                                            'line': '$pkg.f()'}
+
+
+class TestAnEntryRecordsTheDatablockInItself:
+    """Since 2026-11-03 an entry records the datablock's spec, ops and renderings in itself, and its environment: no side files."""
 
     def test_its_renderings_and_dicts_are_in_the_entry(self, tmp_path):
         b = block(tmp_path, n_viz_workers=3)
@@ -1084,11 +1143,11 @@ class TestAnEntryRecordsTheBlockInItself:
         b.build()
         e = b.buildjournal(iloc=0)
         assert (e['quote'], e['cite'], e['repr']) == (b.quote(), b.cite(), b.repr())
-        assert (e['signature'], e['type']) == (b.signaturestr(), b.typestr())
+        assert (e['signature'], e['identity']) == (b.signaturestr(), b.identitystr())
         assert e.read('spec') == b.spec and e.read('ops') == b.ops
         assert e.pretty.spec == b.spec and e.pretty.ops == b.ops and e.pretty.to_dict()['ops'] == b.ops
         assert e.pretty.quote(pretty=False) == b.quote() and e.pretty.signaturestr() == b.signaturestr()
-        sides = ('spec', 'ops', 'kwargs', 'quote', 'cite', 'repr', 'signature', 'type')
+        sides = ('spec', 'ops', 'kwargs', 'quote', 'cite', 'repr', 'signature', 'type', 'identity')
         assert not [d for d, _, _ in os.walk(tmp_path) if os.path.basename(os.path.dirname(d)) in sides]
 
     def test_its_environment_with_its_secrets_withheld(self, tmp_path, monkeypatch):
@@ -1147,7 +1206,7 @@ class TestAPrefixIsEnough:
         full = frame.index[0]
         assert dbx.buildjournal(Built, datalake=str(tmp_path), loc=full[:8])['id'] == full
 
-    def test_a_blocks_buildjournal_indexed_by_id(self, frame, tmp_path):
+    def test_a_datablocks_buildjournal_indexed_by_id(self, frame, tmp_path):
         full = frame.index[1]
         assert block(tmp_path, x=1).buildjournal(index='id', loc=full[:6])['id'] == full
 
@@ -1179,24 +1238,24 @@ class TestBuildJournalBuildersAreNamedForIt:
 
     def test_the_new_names(self):
         assert callable(Datablock.buildjournal) and callable(Datablock.BuildJournal)
-        assert callable(Datastack.block_buildjournal) and callable(Datastack.child_specialization_buildjournal)
+        assert callable(Datastack.datablock_buildjournal) and callable(Datastack.child_specialization_buildjournal)
         assert callable(dbx.Datatable.tablet_buildjournal)
 
-    @pytest.mark.parametrize('old', ['journal', 'Journal', 'Datajournal', 'block_journal',
+    @pytest.mark.parametrize('old', ['journal', 'Journal', 'Datajournal', 'datablock_journal',
                                      'child_specialization_journal',
-                                     'datajournal', 'DataJournal', 'block_datajournal',
+                                     'datajournal', 'DataJournal', 'datablock_datajournal',
                                      'child_specialization_datajournal'])
     def test_the_old_names_are_gone(self, old):
         assert not hasattr(Datastack, old)
 
     @pytest.mark.parametrize('old', ['DataJournal', 'DataJournalFrame', 'DataJournalEntry', 'datajournal',
-                                     'DEFAULT_DATAJOURNAL', 'BlocksJournal'])
+                                     'DEFAULT_DATAJOURNAL', 'DatablocksJournal'])
     def test_the_dbx_names_are_gone(self, old):
         assert not hasattr(dbx, old) and not hasattr(dbx.journals, old) and not hasattr(dbx.datablocks, old)
 
-    @pytest.mark.parametrize('old', ['journal', 'Journal', 'Datajournal', 'block_journal', 'tab_journal',
+    @pytest.mark.parametrize('old', ['journal', 'Journal', 'Datajournal', 'datablock_journal', 'tab_journal',
                                      'child_specialization_journal',
-                                     'datajournal', 'DataJournal', 'block_datajournal',
+                                     'datajournal', 'DataJournal', 'datablock_datajournal',
                                      'child_specialization_datajournal', 'tablet_datajournal'])
     def test_a_subclass_defining_an_old_name_is_refused(self, old):
         with pytest.raises(TypeError, match=f'{old} -> '):
@@ -1209,7 +1268,7 @@ def test_a_description_is_journaled_and_out_of_the_hash(tmp_path):
     described = block(tmp_path, description='one output, for the journal tests')
     assert plain.description is None and described.description == 'one output, for the journal tests'
     assert described.hash == plain.hash and described.anchorkeypath == plain.anchorkeypath
-    assert 'description=' not in plain.quote(), "a quote does not say None in every block"
+    assert 'description=' not in plain.quote(), "a quote does not say None in every datablock"
     assert dbx.databits.eval(described.quote()).description == described.description
     assert 'description' not in described.ops
     described.build()

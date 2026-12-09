@@ -51,7 +51,7 @@ def setup_env(monkeypatch):
 # Sample Datablock subclasses
 # ---------------------------------------------------------------------------
 
-class SingleTopicBlock(Datablock):
+class SingleTopicDatablock(Datablock):
     """Minimal single-topic Datablock that writes a marker file on build."""
     TOPICS = {'output': 'output.txt'}
 
@@ -65,7 +65,7 @@ class SingleTopicBlock(Datablock):
             f.write(f"built:{self.var.label}")
 
 
-class MultiTopicBlock(Datablock):
+class MultiTopicDatablock(Datablock):
     """Multi-topic Datablock that writes a file per topic on build."""
     TOPICS = {'alpha': 'alpha.txt', 'beta': 'beta.txt'}
 
@@ -80,7 +80,7 @@ class MultiTopicBlock(Datablock):
                 f.write(f"{topic}:{self.var.n}")
 
 
-class DirTopicBlock(Datablock):
+class DirTopicDatablock(Datablock):
     """Datablock where TOPICS[topic]=None — artifact is a whole directory.
 
     path(topic) returns None (validpath → True by convention), but the
@@ -109,7 +109,7 @@ class DirTopicBlock(Datablock):
         return all(self.validtopic(t) for t in self.TOPICS)
 
 
-class MixedTopicBlock(Datablock):
+class MixedTopicDatablock(Datablock):
     """TOPICS dict where some values are None (directory artifact) and some are
     filenames — mirrors the PoseGridReel pattern:
         {'gold_table': None, 'cell_catalog': 'cell_catalog.parquet', 'shards': None}
@@ -145,7 +145,7 @@ class MixedTopicBlock(Datablock):
         return all(self.validtopic(t) for t in self.TOPICS)
 
 
-class CountingBlock(Datablock):
+class CountingDatablock(Datablock):
     """Tracks how many times __build__ is called (to verify skip-if-valid)."""
     TOPICS = {'counter': 'counter.txt'}
     _build_count = 0
@@ -155,19 +155,19 @@ class CountingBlock(Datablock):
         pass
 
     def __build__(self):
-        CountingBlock._build_count += 1
+        CountingDatablock._build_count += 1
         path = self.path('counter', ensure_dirpath=True)
         with open(path, 'w') as f:
-            f.write(str(CountingBlock._build_count))
+            f.write(str(CountingDatablock._build_count))
 
 
-class NestedBlock(Datablock):
+class NestedDatablock(Datablock):
     """Datablock containing another Datablock to test valid_tree and valid_var."""
     TOPICS = {'nested': 'nested.txt'}
     
     @dataclass
     class VAR(Datablock.VAR):
-        child: SingleTopicBlock = None
+        child: SingleTopicDatablock = None
         
     def __build__(self):
         path = self.path('nested', ensure_dirpath=True)
@@ -179,7 +179,7 @@ class NestedBlock(Datablock):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_block(cls, tmp_path, **kwargs):
+def _make_datablock(cls, tmp_path, **kwargs):
     """Instantiate a Datablock subclass rooted in a pytest tmp_path."""
     return cls(datalake=str(tmp_path), **kwargs)
 
@@ -191,12 +191,12 @@ def _make_block(cls, tmp_path, **kwargs):
 class TestInitialState:
 
     def test_single_topic_starts_invalid(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        assert block.valid() is False
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        assert dblk.valid() is False
 
     def test_multi_topic_starts_invalid(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        assert block.valid() is False
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        assert dblk.valid() is False
 
 
 # ---------------------------------------------------------------------------
@@ -206,45 +206,45 @@ class TestInitialState:
 class TestBuild:
 
     def test_build_makes_single_topic_valid(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
 
     def test_build_makes_multi_topic_valid(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
 
     def test_build_creates_topic_file(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        block.build()
-        path = block.path('output')
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        path = dblk.path('output')
         assert os.path.isfile(path)
         with open(path) as f:
             assert "built:" in f.read()
 
     def test_build_creates_all_topic_files(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.build()
-        for topic in block.TOPICS:
-            path = block.path(topic)
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        for topic in dblk.TOPICS:
+            path = dblk.path(topic)
             assert os.path.isfile(path)
 
     def test_build_returns_self(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        result = block.build()
-        assert result is block
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        result = dblk.build()
+        assert result is dblk
 
     def test_build_is_noop_when_already_valid(self, tmp_path):
-        CountingBlock._build_count = 0
-        block = _make_block(CountingBlock, tmp_path)
-        block.build()
-        assert CountingBlock._build_count == 1
+        CountingDatablock._build_count = 0
+        dblk = _make_datablock(CountingDatablock, tmp_path)
+        dblk.build()
+        assert CountingDatablock._build_count == 1
         # Second build should skip __build__
-        block.build()
-        assert CountingBlock._build_count == 1
+        dblk.build()
+        assert CountingDatablock._build_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -257,102 +257,102 @@ class TestUNSAFEClear:
 
     def test_clear_after_build_makes_invalid(self, tmp_path):
         """The core lifecycle: invalid → build → valid → clear → invalid."""
-        block = _make_block(SingleTopicBlock, tmp_path)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert block.valid() is False
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert dblk.valid() is False
 
     def test_clear_after_build_multi_topic(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.build()
-        assert block.valid() is True
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert block.valid() is False
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        assert dblk.valid() is True
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert dblk.valid() is False
 
     def test_clear_returns_self(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        block.build()
-        result = block.UNSAFE_clear(OVERRIDE=True)
-        assert result is block
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.UNSAFE_clear(OVERRIDE=True)
+        assert result is dblk
 
     def test_rebuild_after_clear(self, tmp_path):
         """After clearing, build() should work again."""
-        block = _make_block(SingleTopicBlock, tmp_path)
-        block.build()
-        assert block.valid() is True
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        assert dblk.valid() is True
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
 
     # -- clear_dirpath=False (default): removes files, preserves dirs ----------
 
     def test_default_removes_single_topic_file(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        block.build()
-        path = block.path('output')
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        path = dblk.path('output')
         assert os.path.exists(path)
-        block.UNSAFE_clear(OVERRIDE=True)
+        dblk.UNSAFE_clear(OVERRIDE=True)
         assert not os.path.exists(path)
         # directory should still exist
-        assert os.path.isdir(block.dirpath('output'))
+        assert os.path.isdir(dblk.dirpath('output'))
 
     def test_default_removes_multi_topic_files_preserves_dirs(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.build()
-        for topic in block.TOPICS:
-            assert os.path.exists(block.path(topic))
-        block.UNSAFE_clear(OVERRIDE=True)
-        for topic in block.TOPICS:
-            assert not os.path.exists(block.path(topic))
-            assert os.path.isdir(block.dirpath(topic))
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        for topic in dblk.TOPICS:
+            assert os.path.exists(dblk.path(topic))
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        for topic in dblk.TOPICS:
+            assert not os.path.exists(dblk.path(topic))
+            assert os.path.isdir(dblk.dirpath(topic))
 
     def test_default_specific_topic_removes_file_preserves_dir(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.build()
-        block.UNSAFE_clear('alpha', OVERRIDE=True)
-        assert not os.path.exists(block.path('alpha'))
-        assert os.path.isdir(block.dirpath('alpha'))
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        dblk.UNSAFE_clear('alpha', OVERRIDE=True)
+        assert not os.path.exists(dblk.path('alpha'))
+        assert os.path.isdir(dblk.dirpath('alpha'))
         # beta untouched
-        assert os.path.exists(block.path('beta'))
+        assert os.path.exists(dblk.path('beta'))
 
     # -- clear_dirpath=True: removes entire directories ------------------------
 
     def test_clear_dirpath_removes_single_topic_dir(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        block.build()
-        topic_dir = block.dirpath('output')
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        topic_dir = dblk.dirpath('output')
         assert os.path.isdir(topic_dir)
-        block.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
+        dblk.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
         assert not os.path.exists(topic_dir)
 
     def test_clear_dirpath_removes_multi_topic_dirs(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.build()
-        block.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
-        for topic in block.TOPICS:
-            assert not os.path.exists(block.dirpath(topic))
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        dblk.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
+        for topic in dblk.TOPICS:
+            assert not os.path.exists(dblk.dirpath(topic))
 
     def test_clear_dirpath_specific_topic_removes_dir(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.build()
-        block.UNSAFE_clear('alpha', OVERRIDE=True, clear_dirpath=True)
-        assert not os.path.exists(block.dirpath('alpha'))
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        dblk.UNSAFE_clear('alpha', OVERRIDE=True, clear_dirpath=True)
+        assert not os.path.exists(dblk.dirpath('alpha'))
         # beta untouched
-        assert os.path.isdir(block.dirpath('beta'))
-        assert os.path.exists(block.path('beta'))
+        assert os.path.isdir(dblk.dirpath('beta'))
+        assert os.path.exists(dblk.path('beta'))
 
     def test_clear_dirpath_rebuild(self, tmp_path):
         """Full cycle with clear_dirpath=True."""
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.build()
-        assert block.valid() is True
-        block.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.build()
+        assert dblk.valid() is True
+        dblk.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
 
 
 # ---------------------------------------------------------------------------
@@ -362,44 +362,44 @@ class TestUNSAFEClear:
 class TestLeaveBreadcrumbs:
 
     def test_breadcrumbs_make_single_topic_valid(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        assert block.valid() is False
-        block.leave_breadcrumbs()
-        assert block.valid() is True
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        assert dblk.valid() is False
+        dblk.leave_breadcrumbs()
+        assert dblk.valid() is True
 
     def test_breadcrumbs_make_multi_topic_valid(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        assert block.valid() is False
-        block.leave_breadcrumbs()
-        assert block.valid() is True
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        assert dblk.valid() is False
+        dblk.leave_breadcrumbs()
+        assert dblk.valid() is True
 
     def test_breadcrumbs_create_empty_files(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        block.leave_breadcrumbs()
-        path = block.path('output')
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        dblk.leave_breadcrumbs()
+        path = dblk.path('output')
         assert os.path.isfile(path)
         assert os.path.getsize(path) == 0
 
     def test_breadcrumbs_create_all_topic_files(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        block.leave_breadcrumbs()
-        for topic in block.TOPICS:
-            path = block.path(topic)
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        dblk.leave_breadcrumbs()
+        for topic in dblk.TOPICS:
+            path = dblk.path(topic)
             assert os.path.isfile(path)
             assert os.path.getsize(path) == 0
 
     def test_breadcrumbs_returns_self(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
-        result = block.leave_breadcrumbs()
-        assert result is block
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        result = dblk.leave_breadcrumbs()
+        assert result is dblk
 
     def test_clear_after_breadcrumbs(self, tmp_path):
         """Breadcrumbs should be clearable just like built artifacts."""
-        block = _make_block(SingleTopicBlock, tmp_path)
-        block.leave_breadcrumbs()
-        assert block.valid() is True
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert block.valid() is False
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
+        dblk.leave_breadcrumbs()
+        assert dblk.valid() is True
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert dblk.valid() is False
 
 # ---------------------------------------------------------------------------
 # 5. Full lifecycle: invalid → build → valid → clear → invalid → rebuild
@@ -408,29 +408,29 @@ class TestLeaveBreadcrumbs:
 class TestFullLifecycle:
 
     def test_single_topic_full_cycle(self, tmp_path):
-        block = _make_block(SingleTopicBlock, tmp_path)
+        dblk = _make_datablock(SingleTopicDatablock, tmp_path)
         # Step 1: starts invalid
-        assert block.valid() is False
+        assert dblk.valid() is False
         # Step 2: build makes it valid
-        block.build()
-        assert block.valid() is True
-        assert os.path.isfile(block.path('output'))
+        dblk.build()
+        assert dblk.valid() is True
+        assert os.path.isfile(dblk.path('output'))
         # Step 3: clear makes it invalid
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert block.valid() is False
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert dblk.valid() is False
         # Step 4: rebuild
-        block.build()
-        assert block.valid() is True
+        dblk.build()
+        assert dblk.valid() is True
 
     def test_multi_topic_full_cycle(self, tmp_path):
-        block = _make_block(MultiTopicBlock, tmp_path)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert block.valid() is False
-        block.build()
-        assert block.valid() is True
+        dblk = _make_datablock(MultiTopicDatablock, tmp_path)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert dblk.valid() is False
+        dblk.build()
+        assert dblk.valid() is True
 
 
 # ---------------------------------------------------------------------------
@@ -444,11 +444,11 @@ class TestUNSAFECopyFrom:
     def test_copy_single_topic_file(self, tmp_path):
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(SingleTopicBlock, src_root)
+        src = _make_datablock(SingleTopicDatablock, src_root)
         src.build()
         assert src.valid() is True
 
-        dst = _make_block(SingleTopicBlock, dst_root)
+        dst = _make_datablock(SingleTopicDatablock, dst_root)
         assert dst.valid() is False
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
         assert dst.valid() is True
@@ -460,10 +460,10 @@ class TestUNSAFECopyFrom:
     def test_copy_multi_topic_files(self, tmp_path):
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(MultiTopicBlock, src_root)
+        src = _make_datablock(MultiTopicDatablock, src_root)
         src.build()
 
-        dst = _make_block(MultiTopicBlock, dst_root)
+        dst = _make_datablock(MultiTopicDatablock, dst_root)
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
         assert dst.valid() is True
         for topic in dst.TOPICS:
@@ -473,14 +473,14 @@ class TestUNSAFECopyFrom:
         """Default always_copy_whole_dirpath=False copies files, not extra dir contents."""
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(SingleTopicBlock, src_root)
+        src = _make_datablock(SingleTopicDatablock, src_root)
         src.build()
         # Add an extra file in the source topic dirpath that isn't the topic file
         extra = os.path.join(src.dirpath('output'), "extra.txt")
         with open(extra, "w") as f:
             f.write("extra")
 
-        dst = _make_block(SingleTopicBlock, dst_root)
+        dst = _make_datablock(SingleTopicDatablock, dst_root)
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
         assert dst.valid() is True
         # The extra file should NOT have been copied
@@ -489,16 +489,16 @@ class TestUNSAFECopyFrom:
     # -- a partial build: a topic missing at the source --------------------------------------
 
     @staticmethod
-    def _copy_events_(block):
-        j = block.buildjournal()
+    def _copy_events_(dblk):
+        j = dblk.buildjournal()
         rows = j[j['event'].str.startswith('UNSAFE_copy_from')].sort_values('datetime')
         return list(zip(rows['event'], rows['note']))
 
     def test_a_partial_copy_is_journaled_partial_naming_what_it_skipped(self, tmp_path):
-        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src = _make_datablock(MultiTopicDatablock, tmp_path / "src")
         src.build()
         os.remove(src.path('beta'))                                  # stopped before its last topic
-        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        dst = _make_datablock(MultiTopicDatablock, tmp_path / "dst")
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True, validate=False)
         assert os.path.isfile(dst.path('alpha')) and not dst.valid()
         events = self._copy_events_(dst)
@@ -509,30 +509,30 @@ class TestUNSAFECopyFrom:
         """A file topic absent at the source is skipped with nothing written in its place, even from a filesystem whose
         download opens the local file before it reads the remote one, as SFTP's (paramiko's `get`) does: an empty file
         left there would make the topic, and the partial copy, read as valid."""
-        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src = _make_datablock(MultiTopicDatablock, tmp_path / "src")
         src.build()
         os.remove(src.path('beta'))                                  # stopped before its last topic
         remote = fsspec.filesystem('emptyfirst')
         remote.put(src.anchorkeypath, f"/{tmp_path.name}/src", recursive=True)
-        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        dst = _make_datablock(MultiTopicDatablock, tmp_path / "dst")
         dst.UNSAFE_copy_from(f"emptyfirst:///{tmp_path.name}/src", OVERRIDE=True, validate=False)
         assert os.path.isfile(dst.path('alpha'))
         assert not os.path.exists(dst.path('beta')) and not dst.valid()
         assert [e for e, _ in self._copy_events_(dst)] == ['UNSAFE_copy_from:BEGIN', 'UNSAFE_copy_from:PARTIAL']
 
     def test_a_partial_copy_fails_when_validated(self, tmp_path):
-        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src = _make_datablock(MultiTopicDatablock, tmp_path / "src")
         src.build()
         os.remove(src.path('beta'))
-        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        dst = _make_datablock(MultiTopicDatablock, tmp_path / "dst")
         with pytest.raises(FileNotFoundError):
             dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
         assert [e for e, _ in self._copy_events_(dst)] == ['UNSAFE_copy_from:BEGIN', 'UNSAFE_copy_from:ERROR']
 
     def test_a_whole_copy_unvalidated_is_still_journaled_end(self, tmp_path):
-        src = _make_block(MultiTopicBlock, tmp_path / "src")
+        src = _make_datablock(MultiTopicDatablock, tmp_path / "src")
         src.build()
-        dst = _make_block(MultiTopicBlock, tmp_path / "dst")
+        dst = _make_datablock(MultiTopicDatablock, tmp_path / "dst")
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True, validate=False)
         assert dst.valid()
         assert self._copy_events_(dst)[-1] == ('UNSAFE_copy_from:END', src.anchorkeypath)
@@ -542,14 +542,14 @@ class TestUNSAFECopyFrom:
     def test_always_copy_whole_dirpath_single_topic(self, tmp_path):
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(SingleTopicBlock, src_root)
+        src = _make_datablock(SingleTopicDatablock, src_root)
         src.build()
         # Add an extra file in the source topic dirpath
         extra = os.path.join(src.dirpath('output'), "extra.txt")
         with open(extra, "w") as f:
             f.write("extra")
 
-        dst = _make_block(SingleTopicBlock, dst_root)
+        dst = _make_datablock(SingleTopicDatablock, dst_root)
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True, always_copy_whole_dirpath=True)
         assert dst.valid() is True
         # The extra file SHOULD have been copied with always_copy_whole_dirpath=True
@@ -558,7 +558,7 @@ class TestUNSAFECopyFrom:
     def test_always_copy_whole_dirpath_multi_topic(self, tmp_path):
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(MultiTopicBlock, src_root)
+        src = _make_datablock(MultiTopicDatablock, src_root)
         src.build()
         # Add extra files in each topic dirpath
         for topic in src.TOPICS:
@@ -566,7 +566,7 @@ class TestUNSAFECopyFrom:
             with open(extra, "w") as f:
                 f.write(f"bonus_{topic}")
 
-        dst = _make_block(MultiTopicBlock, dst_root)
+        dst = _make_datablock(MultiTopicDatablock, dst_root)
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True, always_copy_whole_dirpath=True)
         assert dst.valid() is True
         for topic in dst.TOPICS:
@@ -575,9 +575,9 @@ class TestUNSAFECopyFrom:
     def test_copy_returns_self(self, tmp_path):
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(SingleTopicBlock, src_root)
+        src = _make_datablock(SingleTopicDatablock, src_root)
         src.build()
-        dst = _make_block(SingleTopicBlock, dst_root)
+        dst = _make_datablock(SingleTopicDatablock, dst_root)
         result = dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
         assert result is dst
 
@@ -585,10 +585,10 @@ class TestUNSAFECopyFrom:
         """Full cycle: copy → valid → clear → invalid → copy again → valid."""
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(SingleTopicBlock, src_root)
+        src = _make_datablock(SingleTopicDatablock, src_root)
         src.build()
 
-        dst = _make_block(SingleTopicBlock, dst_root)
+        dst = _make_datablock(SingleTopicDatablock, dst_root)
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
         assert dst.valid() is True
         dst.UNSAFE_clear(OVERRIDE=True)
@@ -604,11 +604,11 @@ class TestUNSAFECopyFrom:
         """
         src_root = tmp_path / "src"
         dst_root = tmp_path / "dst"
-        src = _make_block(MixedTopicBlock, src_root)
+        src = _make_datablock(MixedTopicDatablock, src_root)
         src.build()
         assert src.valid() is True
 
-        dst = _make_block(MixedTopicBlock, dst_root)
+        dst = _make_datablock(MixedTopicDatablock, dst_root)
         assert dst.valid() is False
         dst.UNSAFE_copy_from(src.anchorkeypath, OVERRIDE=True)
         assert dst.valid() is True
@@ -632,36 +632,36 @@ class TestDirTopicClear:
     """
 
     def test_build_creates_topic_dirs(self, tmp_path):
-        block = _make_block(DirTopicBlock, tmp_path)
-        block.__build__()
-        for topic in block.TOPICS:
-            assert os.path.isdir(block.dirpath(topic))
-            assert os.listdir(block.dirpath(topic))
+        dblk = _make_datablock(DirTopicDatablock, tmp_path)
+        dblk.__build__()
+        for topic in dblk.TOPICS:
+            assert os.path.isdir(dblk.dirpath(topic))
+            assert os.listdir(dblk.dirpath(topic))
 
     def test_valid_after_build(self, tmp_path):
-        block = _make_block(DirTopicBlock, tmp_path)
-        assert not block.valid()
-        block.__build__()
-        assert block.valid()
+        dblk = _make_datablock(DirTopicDatablock, tmp_path)
+        assert not dblk.valid()
+        dblk.__build__()
+        assert dblk.valid()
 
     def test_clear_all_removes_topic_dirs_recursively(self, tmp_path):
         """UNSAFE_clear() with no topics should remove each dir-valued topic dir."""
-        block = _make_block(DirTopicBlock, tmp_path)
-        block.__build__()
-        assert block.valid()
-        block.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
-        for topic in block.TOPICS:
-            assert not os.path.exists(block.dirpath(topic))
+        dblk = _make_datablock(DirTopicDatablock, tmp_path)
+        dblk.__build__()
+        assert dblk.valid()
+        dblk.UNSAFE_clear(OVERRIDE=True, clear_dirpath=True)
+        for topic in dblk.TOPICS:
+            assert not os.path.exists(dblk.dirpath(topic))
 
     def test_clear_specific_topic_removes_only_that_dir(self, tmp_path):
         """UNSAFE_clear('images') should only remove images/, not masks/."""
-        block = _make_block(DirTopicBlock, tmp_path)
-        block.__build__()
-        assert block.valid()
-        block.UNSAFE_clear('images', OVERRIDE=True, clear_dirpath=True)
-        assert not os.path.exists(block.dirpath('images'))
-        assert os.path.isdir(block.dirpath('masks'))
-        assert os.listdir(block.dirpath('masks'))
+        dblk = _make_datablock(DirTopicDatablock, tmp_path)
+        dblk.__build__()
+        assert dblk.valid()
+        dblk.UNSAFE_clear('images', OVERRIDE=True, clear_dirpath=True)
+        assert not os.path.exists(dblk.dirpath('images'))
+        assert os.path.isdir(dblk.dirpath('masks'))
+        assert os.listdir(dblk.dirpath('masks'))
 
 
 # ---------------------------------------------------------------------------
@@ -672,8 +672,8 @@ class TestValidTree:
     
     def test_valid_tree_invalid_initial(self, tmp_path):
         from dbx.databits import quote
-        child = SingleTopicBlock(datalake=str(tmp_path / "child"))
-        parent = NestedBlock(
+        child = SingleTopicDatablock(datalake=str(tmp_path / "child"))
+        parent = NestedDatablock(
             datalake=str(tmp_path / "parent"),
             spec={'child': quote(child)},
         )
@@ -694,8 +694,8 @@ class TestValidTree:
         
     def test_valid_tree_mixed_validity(self, tmp_path):
         from dbx.databits import quote
-        child = SingleTopicBlock(datalake=str(tmp_path / "child"))
-        parent = NestedBlock(
+        child = SingleTopicDatablock(datalake=str(tmp_path / "child"))
+        parent = NestedDatablock(
             datalake=str(tmp_path / "parent"),
             spec={'child': quote(child)},
         )

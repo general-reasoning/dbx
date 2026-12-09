@@ -1,14 +1,14 @@
 """
-A stack reads its blocks' journal ONCE per build, not once per block.
+A stack reads its datablocks' journal ONCE per build, not once per datablock.
 
-A block whose TABLET declares SPECIALIZATIONS resolves them as it is formed, and
-resolving reads the journal. Each block-forming callable used to read it for
-itself -- `__block__` formed the block without the table's shared journal, and
+A datablock whose TABLET declares SPECIALIZATIONS resolves them as it is formed, and
+resolving reads the journal. Each datablock-forming callable used to read it for
+itself -- `__datablock__` formed the datablock without the table's shared journal, and
 `_adopt_`'s `.set()` formed it again without it -- which on a real lake was a
 3700-file read per tablet, repeated for every one of hundreds of tablets.
 
 The parent reads it once, hands it to the executor as a ctx kwarg -- one copy
-per worker, not per callable -- and each callable forms its block with it.
+per worker, not per callable -- and each callable forms its datablock with it.
 """
 from dataclasses import dataclass
 
@@ -238,7 +238,7 @@ def test_already_built_table_shortcircuits_build_and_build_tree(tmp_path, monkey
 
 
 def test_build_tree_deep_asks_every_tablet(tmp_path, monkeypatch):
-    """deep=True takes no short cut -- neither the table's validity nor its manifest's: every tablet is asked.
+    """deep=True takes no short cut -- neither the table's validity nor its roll's: every tablet is asked.
 
     And reads no journal for it: every tablet being valid, none has a specialization to resolve.
     """
@@ -249,7 +249,7 @@ def test_build_tree_deep_asks_every_tablet(tmp_path, monkeypatch):
     monkeypatch.setattr(Tablet, 'valid', lambda self: asked.append(self.var.tablet_idx) or original(self))
 
     Table(datalake=str(tmp_path), spec={'n': 4}).build_tree()
-    assert asked == [], "the manifest vouches for the tablets of a built table"
+    assert asked == [], "the roll vouches for the tablets of a built table"
 
     Table(datalake=str(tmp_path), spec={'n': 4}).build_tree(deep=True)
     assert sorted(set(asked)) == [0, 1, 2, 3], "build_tree(deep=True) must ask every tablet"
@@ -257,11 +257,11 @@ def test_build_tree_deep_asks_every_tablet(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# One block, on its own: it reads its narrower block's entries, not the anchor's.
+# One datablock, on its own: it reads its narrower datablock's entries, not the anchor's.
 # ---------------------------------------------------------------------------
 
 class Grown(Datablock):
-    """A block that grew a topic; its narrower self is reachable by specialization."""
+    """A datablock that grew a topic; its narrower self is reachable by specialization."""
     TOPICS = {'rows': 'rows.txt', 'extra': 'extra.txt'}
     SPECIALIZATIONS = [Datablock.Specialization(spec={}, topics={'rows': 'rows.txt'}, note='extra is new')]
 
@@ -292,32 +292,35 @@ def _built_narrow(tmp_path, tag, n, keyby='default'):
 
 
 @pytest.mark.parametrize('narrow_keyby', ['default', 'tag_version_shorthash'])
-def test_a_block_on_its_own_reads_only_its_narrower_blocks_entries(tmp_path, monkeypatch, narrow_keyby):
-    """Found by directory whether the narrower block is filed beside the untagged or, as
-    every block was before 'version_shorthash', under its tag."""
-    for n in range(5):                          # other blocks' entries, under the same anchor
+def test_a_datablock_on_its_own_reads_only_its_narrower_datablocks_entries(tmp_path, monkeypatch, narrow_keyby):
+    """Found by directory whether the narrower datablock is filed beside the untagged or, as
+    every datablock was before 'version_shorthash', under its tag."""
+    for n in range(5):                          # other datablocks' entries, under the same anchor
         _built_narrow(tmp_path, f't{n}', n, keyby=narrow_keyby)
     reads = _count_full_reads(monkeypatch)
-    block = Grown(datalake=str(tmp_path), anchor='Grown', tag='t3', spec={'n': 3})
-    row = block.find_specialization()
+    dblk = Grown(datalake=str(tmp_path), anchor='Grown', tag='t3', spec={'n': 3})
+    row = dblk.find_specialization()
     assert row is not None and sorted(row.paths) == ['rows']
     assert reads == [], "found by its directory: the anchor's whole journal is never read"
-    block.build()                               # adopts `rows`, builds `extra`
-    assert block.valid() and block.redirected_topics() == ['rows']
+    dblk.build()                               # adopts `rows`, builds `extra`
+    assert dblk.valid() and dblk.redirected_topics() == ['rows']
     assert reads == []
 
 
 def test_one_filed_under_another_tag_is_still_found(tmp_path, monkeypatch):
-    """A specialization resolves to any build of the narrower hash, whatever its tag: then the whole journal is read."""
+    """A specialization resolves to any build of the narrower hash, whatever its tag -- in the exhaustive search
+    (`old_identities=True`), which reads the whole journal for it; by default, filed nowhere its hash says, it is not
+    looked for."""
     _built_narrow(tmp_path, 'elsewhere', 7, keyby='tag_version_shorthash')
     reads = _count_full_reads(monkeypatch)
-    block = Grown(datalake=str(tmp_path), anchor='Grown', tag='here', spec={'n': 7})
-    assert block.find_specialization() is not None
+    dblk = Grown(datalake=str(tmp_path), anchor='Grown', tag='here', spec={'n': 7})
+    assert dblk.find_specialization() is None and reads == []
+    assert dblk.find_specialization(old_identities=True) is not None
     assert reads == ['Grown']
 
 
 # ---------------------------------------------------------------------------
-# By hash (the default): no block's past is looked for in the whole journal
+# By hash (the default): no datablock's past is looked for in the whole journal
 # ---------------------------------------------------------------------------
 
 def test_a_table_build_of_new_tablets_reads_no_whole_journal(tmp_path, monkeypatch):

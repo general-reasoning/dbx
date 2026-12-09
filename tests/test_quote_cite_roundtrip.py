@@ -2,12 +2,12 @@
 
 The two methods have opposite contracts, and neither was covered:
 
-* `quote()` is the **evaluable** form. `dbx.eval(block.quote())` must give
-  back an equivalent block -- same identity *and* same operational kwargs,
+* `quote()` is the **evaluable** form. `dbx.eval(datablock.quote())` must give
+  back an equivalent datablock -- same identity *and* same operational kwargs,
   because `local` decides where artifacts are staged.
 * `cite()` is laid out to be read: it recurses over the object graph, which
   keeps it readable at depth. It is faithful to identity all the same --
-  `dbx.eval(block.cite())` has the block's hash -- and that is tested, as
+  `dbx.eval(datablock.cite())` has the datablock's hash -- and that is tested, as
   what keeps the presentation correct.
 * A specline naming no datablock -- given, or a `VAR` default -- stays the
   line in the hash, the quote and the cite: a default hashes as the same line
@@ -16,7 +16,7 @@ The two methods have opposite contracts, and neither was covered:
 Every test here corresponds to a failure that actually happened:
 
 * `quote()` losing its `$` prefix -- `is_specline()` went False and
-  `dbx.eval` silently returned the *string* instead of a block. No exception.
+  `dbx.eval` silently returned the *string* instead of a datablock. No exception.
 * `quote(pretty=True)` running `pprint.pformat` over the already-joined
   kwarg string, so its repr became a single positional argument
   ("__init__() takes 1 positional argument but 2 were given").
@@ -155,7 +155,7 @@ class TestQuoteRoundTrip:
         assert back.hash == nested.hash
         assert back.key == nested.key            # tag is kept
         # The SUPPLIED local is what a dropped kwarg loses. Not the resolved
-        # one: these blocks have a local url, and a local url IS its own local.
+        # one: these datablocks have a local url, and a local url IS its own local.
         assert back._local_ != nested._local_    # operational kwargs are not
 
     def test_quote_defaults_to_faithful(self, nested):
@@ -194,7 +194,7 @@ class TestCiteRendering:
         a child-inside-a-child used to arrive double-escaped."""
         assert '\\' not in nested.cite()
 
-    def test_cite_renders_children_as_blocks_not_strings(self, nested):
+    def test_cite_renders_children_as_datablocks_not_strings(self, nested):
         """A child must appear as an unquoted nested call, not a quoted
         specline -- that is what keeps deep levels readable."""
         c = nested.cite()
@@ -245,8 +245,8 @@ class TestCiteRendering:
         """Nested, tagged, and a specline naming no datablock both given and defaulted."""
         monkeypatch.setenv('CITE_TEST_ROOT', '/resolved/here')
         located = Located(datalake=str(tmp_path), spec=dict(other="$dbx.getenv('CITE_TEST_ROOT')")).set(tag='loc')
-        for block in (nested, located, Located(datalake=str(tmp_path), spec={})):
-            assert dbx_eval(getattr(block, render)()).hash == block.hash
+        for dblk in (nested, located, Located(datalake=str(tmp_path), spec={})):
+            assert dbx_eval(getattr(dblk, render)()).hash == dblk.hash
 
     def test_a_default_specline_hashes_as_the_same_line_given_and_relocates(self, tmp_path, monkeypatch):
         monkeypatch.setenv('CITE_TEST_ROOT', '/here')
@@ -355,7 +355,7 @@ class TestCiteInJournal:
 
 
 class TestPrettyQuote:
-    """A recorded quote reads as a cite: nested blocks indented, nothing escaped; `pretty=False` the evaluable text."""
+    """A recorded quote reads as a cite: nested datablocks indented, nothing escaped; `pretty=False` the evaluable text."""
 
     def test_a_recorded_quote_lays_out_as_a_cite(self, nested):
         nested.write_journal_entry(event='note')
@@ -382,7 +382,7 @@ class TestPrettyQuote:
 
 class TestTagBeforeSpec:
     """A set tag is rendered before the spec, in quote and cite alike: it names
-    the block, where the spec -- often dozens of entries -- says how it was
+    the datablock, where the spec -- often dozens of entries -- says how it was
     made. An unset tag stays where it was, after the spec."""
 
     def test_quote_renders_a_set_tag_before_spec(self):
@@ -398,7 +398,7 @@ class TestTagBeforeSpec:
         q = Leaf(spec={'size': 5}).quote()
         assert q.index('spec=') < q.index('tag=None')
 
-    def test_a_quote_with_tag_first_still_evaluates_to_the_block(self):
+    def test_a_quote_with_tag_first_still_evaluates_to_the_datablock(self):
         b = Leaf(spec={'size': 5}, tag='pkg.pipelines.leaf_tag')
         again = dbx_eval(b.quote())
         assert (again.hash, again.tag) == (b.hash, b.tag)

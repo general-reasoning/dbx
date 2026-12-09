@@ -1,9 +1,9 @@
-"""A topic renamed since a block was built is read under its new name from where the old one recorded it.
+"""A topic renamed since a datablock was built is read under its new name from where the old one recorded it.
 
 `redirect_topics` as a mapping, `{current_name: historical_name}`, is to a
-topic what `redirect_vars` is to a VAR field: the narrower block's identity
+topic what `redirect_vars` is to a VAR field: the narrower datablock's identity
 names the topic as it was (`topics=`), and its build recorded the path under
-that name; this block reads it under the name it has now.
+that name; this datablock reads it under the name it has now.
 """
 import pytest
 from dataclasses import dataclass

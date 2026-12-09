@@ -45,8 +45,8 @@ def _clear_memory_fs():
 # Helpers
 # ---------------------------------------------------------------------------
 
-class SingleFileBlock(Datablock):
-    """Block with a single TOPICS."""
+class SingleFileDatablock(Datablock):
+    """Datablock with a single TOPICS."""
     TOPICS = {'output': 'output.txt'}
 
     def __build__(self):
@@ -55,8 +55,8 @@ class SingleFileBlock(Datablock):
             f.write('hello from single file')
 
 
-class MultiTopicBlock(Datablock):
-    """Block with TOPICS (dict of topic -> filename)."""
+class MultiTopicDatablock(Datablock):
+    """Datablock with TOPICS (dict of topic -> filename)."""
     TOPICS = {
         'alpha': 'alpha.txt',
         'beta': 'beta.txt',
@@ -69,8 +69,8 @@ class MultiTopicBlock(Datablock):
                 f.write(f'data for {topic}')
 
 
-class TopicsDirBlock(Datablock):
-    """Block with TOPICS (each topic is a directory)."""
+class TopicsDirDatablock(Datablock):
+    """Datablock with TOPICS (each topic is a directory)."""
     TOPICS = ['part_a', 'part_b']
 
     def __build__(self):
@@ -80,8 +80,8 @@ class TopicsDirBlock(Datablock):
                 f.write(f'contents of {topic}')
 
 
-class MemSingleFileBlock(Datablock):
-    """Like SingleFileBlock, but writes via self.fs (works on any fsspec backend)."""
+class MemSingleFileDatablock(Datablock):
+    """Like SingleFileDatablock, but writes via self.fs (works on any fsspec backend)."""
     TOPICS = {'output': 'output.txt'}
 
     def __build__(self):
@@ -97,12 +97,12 @@ class MemSingleFileBlock(Datablock):
 class TestPullPush:
 
     def test_pull_file(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        src = block.path('output')
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        src = dblk.path('output')
         dest = str(tmp_path / 'download' / 'output.txt')
-        result = block.pull(src, dest)
-        assert result is block
+        result = dblk.pull(src, dest)
+        assert result is dblk
         assert os.path.isfile(dest)
         with open(dest) as f:
             assert f.read() == 'hello from single file'
@@ -111,94 +111,94 @@ class TestPullPush:
         """fsspec's fs.get(dir, dest, recursive=True) nests dir's basename
         under dest (no trailing slash on src), so contents land at
         dest/<basename(src)>/... rather than directly under dest."""
-        block = TopicsDirBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        src = block.dirpath('part_a')
+        dblk = TopicsDirDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        src = dblk.dirpath('part_a')
         dest = str(tmp_path / 'download')
-        block.pull(src, dest)
+        dblk.pull(src, dest)
         assert os.path.isfile(os.path.join(dest, 'part_a', 'data.txt'))
 
     def test_pull_noop_when_src_equals_dest(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        src = block.path('output')
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        src = dblk.path('output')
         # Same path: must not error and must not need a destination fs op.
-        block.pull(src, src)
+        dblk.pull(src, src)
         assert os.path.isfile(src)
 
     def test_push_file(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
         src = str(tmp_path / 'local' / 'output.txt')
         os.makedirs(os.path.dirname(src))
         with open(src, 'w') as f:
             f.write('uploaded content')
-        dest = block.path('output')
-        result = block.push(src, dest)
-        assert result is block
+        dest = dblk.path('output')
+        result = dblk.push(src, dest)
+        assert result is dblk
         assert os.path.isfile(dest)
         with open(dest) as f:
             assert f.read() == 'uploaded content'
 
     def test_push_noop_when_src_equals_dest(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        dest = block.path('output')
-        block.push(dest, dest)
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        dest = dblk.path('output')
+        dblk.push(dest, dest)
         assert os.path.isfile(dest)
 
     def test_pull_missing_source_warns_and_noops(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        result = block.pull(os.path.join(str(tmp_path), 'store', 'nope'), str(tmp_path / 'dest'))
-        assert result is block
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        result = dblk.pull(os.path.join(str(tmp_path), 'store', 'nope'), str(tmp_path / 'dest'))
+        assert result is dblk
         assert not os.path.exists(str(tmp_path / 'dest'))
 
     def test_push_free_src_removes_source_on_success(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
         src = str(tmp_path / 'local' / 'output.txt')
         os.makedirs(os.path.dirname(src))
         with open(src, 'w') as f:
             f.write('uploaded content')
-        dest = block.path('output')
-        block.push(src, dest, free_src=True)
+        dest = dblk.path('output')
+        dblk.push(src, dest, free_src=True)
         assert os.path.isfile(dest)
         assert not os.path.exists(src)
 
     def test_push_free_src_false_keeps_source(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
         src = str(tmp_path / 'local' / 'output.txt')
         os.makedirs(os.path.dirname(src))
         with open(src, 'w') as f:
             f.write('uploaded content')
-        dest = block.path('output')
-        block.push(src, dest, free_src=False)
+        dest = dblk.path('output')
+        dblk.push(src, dest, free_src=False)
         assert os.path.isfile(dest)
         assert os.path.isfile(src)
 
     def test_push_free_src_skipped_when_noop(self, tmp_path):
         """No source to free when src/dest coincide (nothing was copied)."""
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        dest = block.path('output')
-        block.push(dest, dest, free_src=True)
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        dest = dblk.path('output')
+        dblk.push(dest, dest, free_src=True)
         assert os.path.isfile(dest)
 
     def test_pull_show_progress(self, tmp_path):
         """show_progress=True must not change the outcome, just report it."""
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        src = block.path('output')
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        src = dblk.path('output')
         dest = str(tmp_path / 'download' / 'output.txt')
-        block.pull(src, dest, show_progress=True)
+        dblk.pull(src, dest, show_progress=True)
         assert os.path.isfile(dest)
 
     def test_push_show_progress(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
         src = str(tmp_path / 'local' / 'output.txt')
         os.makedirs(os.path.dirname(src))
         with open(src, 'w') as f:
             f.write('uploaded content')
-        dest = block.path('output')
-        block.push(src, dest, show_progress=True)
+        dest = dblk.path('output')
+        dblk.push(src, dest, show_progress=True)
         assert os.path.isfile(dest)
 
 
@@ -210,19 +210,19 @@ class TestPullTopicDefaultLocal:
 
     def test_local_url_is_a_noop(self, tmp_path):
         """When url is itself local, local staging aliases the canonical path."""
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        result = block.pulltopic('output')
-        assert result is block
-        assert os.path.isfile(block.path('output'))
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        result = dblk.pulltopic('output')
+        assert result is dblk
+        assert os.path.isfile(dblk.path('output'))
 
     def test_nonlocal_url_stages_to_dbx_local(self, tmp_path, monkeypatch, mem_url):
         staging = tmp_path / 'staging'
         monkeypatch.setenv('DBX_LOCAL', str(staging))
-        block = MemSingleFileBlock(datalake=mem_url)
-        block.build()
-        block.pulltopic('output')
-        local_path = block.path('output', local=True)
+        dblk = MemSingleFileDatablock(datalake=mem_url)
+        dblk.build()
+        dblk.pulltopic('output')
+        local_path = dblk.path('output', local=True)
         assert local_path.startswith(str(staging))
         assert os.path.isfile(local_path)
         with open(local_path) as f:
@@ -236,37 +236,37 @@ class TestPullTopicDefaultLocal:
 class TestPullTopicExplicitPath:
 
     def test_downloads_to_root_join_path(self, tmp_path):
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
         dest = str(tmp_path / 'download' / 'output.txt')
-        block.pulltopic('output', path=dest)
+        dblk.pulltopic('output', path=dest)
         assert os.path.isfile(dest)
         with open(dest) as f:
             assert f.read() == 'hello from single file'
 
     def test_root_and_path_are_joined(self, tmp_path):
         """path is joined with root, not overridden by it."""
-        block = SingleFileBlock(datalake=str(tmp_path / 'store'))
-        block.build()
+        dblk = SingleFileDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
         local_root = str(tmp_path / 'local')
-        block.pulltopic('output', path='nested/output.txt', root=local_root)
+        dblk.pulltopic('output', path='nested/output.txt', root=local_root)
         expected = os.path.join(local_root, 'nested', 'output.txt')
         assert os.path.isfile(expected)
 
     def test_downloads_specific_topic(self, tmp_path):
-        block = MultiTopicBlock(datalake=str(tmp_path / 'store'))
-        block.build()
+        dblk = MultiTopicDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
         dest = str(tmp_path / 'download' / 'alpha.txt')
-        block.pulltopic('alpha', path=dest)
+        dblk.pulltopic('alpha', path=dest)
         assert os.path.isfile(dest)
         with open(dest) as f:
             assert f.read() == 'data for alpha'
 
     def test_downloads_topic_directory(self, tmp_path):
-        block = TopicsDirBlock(datalake=str(tmp_path / 'store'))
-        block.build()
+        dblk = TopicsDirDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
         dest = str(tmp_path / 'download')
-        block.pulltopic('part_a', path=dest)
+        dblk.pulltopic('part_a', path=dest)
         # fsspec nests the source dir's basename under dest (see test_pull_directory)
         assert os.path.isfile(os.path.join(dest, 'part_a', 'data.txt'))
 
@@ -278,22 +278,22 @@ class TestPullTopicExplicitPath:
 class TestPullTopics:
 
     def test_default_pulls_every_topic_to_local_staging(self, tmp_path):
-        block = MultiTopicBlock(datalake=str(tmp_path / 'store'))
-        block.build()
-        result = block.pulltopics()
-        assert result is block
-        assert os.path.isfile(block.path('alpha'))
-        assert os.path.isfile(block.path('beta'))
+        dblk = MultiTopicDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
+        result = dblk.pulltopics()
+        assert result is dblk
+        assert os.path.isfile(dblk.path('alpha'))
+        assert os.path.isfile(dblk.path('beta'))
 
     def test_explicit_path_disambiguates_per_topic(self, tmp_path):
         """Every topic would otherwise collide on the same explicit path;
         pulltopics() nests each topic under its own name. For file topics
         that name becomes the exact destination filename (the topic name
         itself, not the remote basename)."""
-        block = MultiTopicBlock(datalake=str(tmp_path / 'store'))
-        block.build()
+        dblk = MultiTopicDatablock(datalake=str(tmp_path / 'store'))
+        dblk.build()
         dest = str(tmp_path / 'download')
-        block.pulltopics(path=dest)
+        dblk.pulltopics(path=dest)
         assert os.path.isfile(os.path.join(dest, 'alpha'))
         assert os.path.isfile(os.path.join(dest, 'beta'))
         with open(os.path.join(dest, 'alpha')) as f:
@@ -308,26 +308,26 @@ class TestPushTopic:
 
     def test_pushes_from_explicit_path(self, tmp_path, monkeypatch, mem_url):
         monkeypatch.setenv('DBX_LOCAL', str(tmp_path / 'staging'))
-        block = SingleFileBlock(datalake=mem_url)
+        dblk = SingleFileDatablock(datalake=mem_url)
         src = str(tmp_path / 'local' / 'output.txt')
         os.makedirs(os.path.dirname(src))
         with open(src, 'w') as f:
             f.write('local content')
-        result = block.pushtopic('output', path=src, root='.')
-        assert result is block
-        with block.fs.open(block.path('output')) as f:
+        result = dblk.pushtopic('output', path=src, root='.')
+        assert result is dblk
+        with dblk.fs.open(dblk.path('output')) as f:
             assert f.read().decode() == 'local content'
 
     def test_pushes_from_local_staging_by_default(self, tmp_path, monkeypatch, mem_url):
         staging = tmp_path / 'staging'
         monkeypatch.setenv('DBX_LOCAL', str(staging))
-        block = SingleFileBlock(datalake=mem_url)
-        local_path = block.path('output', local=True)
+        dblk = SingleFileDatablock(datalake=mem_url)
+        local_path = dblk.path('output', local=True)
         os.makedirs(os.path.dirname(local_path))
         with open(local_path, 'w') as f:
             f.write('staged content')
-        block.pushtopic('output')
-        with block.fs.open(block.path('output')) as f:
+        dblk.pushtopic('output')
+        with dblk.fs.open(dblk.path('output')) as f:
             assert f.read().decode() == 'staged content'
 
 
@@ -336,17 +336,17 @@ class TestPushTopics:
     def test_explicit_path_disambiguates_per_topic(self, tmp_path):
         """Mirror of the pulltopics() disambiguation: for file topics, the
         source at root/path/<topic> is the exact file to upload."""
-        block = MultiTopicBlock(datalake=str(tmp_path / 'store2'))
+        dblk = MultiTopicDatablock(datalake=str(tmp_path / 'store2'))
         src_root = str(tmp_path / 'upload')
         os.makedirs(src_root)
         for topic in ('alpha', 'beta'):
             with open(os.path.join(src_root, topic), 'w') as f:
                 f.write(f'uploaded {topic}')
-        result = block.pushtopics(path=src_root)
-        assert result is block
-        with open(block.path('alpha')) as f:
+        result = dblk.pushtopics(path=src_root)
+        assert result is dblk
+        with open(dblk.path('alpha')) as f:
             assert f.read() == 'uploaded alpha'
-        with open(block.path('beta')) as f:
+        with open(dblk.path('beta')) as f:
             assert f.read() == 'uploaded beta'
 
 
@@ -361,15 +361,15 @@ class TestPullTopicOverride:
         root = str(tmp_path / 'store')
         captured = {}
 
-        class CustomPullBlock(SingleFileBlock):
+        class CustomPullDatablock(SingleFileDatablock):
             def pulltopic(self, topic, *, path=None, root='.'):
                 captured['topic'] = topic
                 captured['path'] = path
                 return self
 
-        block = CustomPullBlock(datalake=root)
-        block.build()
+        dblk = CustomPullDatablock(datalake=root)
+        dblk.build()
         dest = str(tmp_path / 'download')
-        block.pulltopic('mytopic', path=dest)
+        dblk.pulltopic('mytopic', path=dest)
         assert captured['topic'] == 'mytopic'
         assert captured['path'] == dest

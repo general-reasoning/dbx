@@ -180,13 +180,13 @@ class TestDatablockLog:
             with open(self.path('out'), 'w') as f:
                 f.write('x')
 
-    def test_block_level_over_scope(self, tmp_path):
+    def test_datablock_level_over_scope(self, tmp_path):
         b = self.Leaf(datalake=str(tmp_path), verbose=False)
         with Datalog(verbose=True):
             assert not b.log.ist('verbose')
             assert self.Leaf(datalake=str(tmp_path)).log.ist('verbose')
 
-    def test_block_log_named_for_block(self, tmp_path):
+    def test_datablock_log_named_for_datablock(self, tmp_path):
         b = self.Leaf(datalake=str(tmp_path))
         assert b.log.name == b._log_name_()
         assert 'log' not in b.__dict__

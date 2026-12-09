@@ -4,8 +4,38 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A datablock an older entry recorded as its `__repr__` is read as its spec.** `Datablock.__repr__` writes the whole
+  state -- every operational keyword -- and each spec value as the repr of the value, and entries before 2026-12-07
+  recorded a nested datablock that way. Read back as a signature, such a text was split at its first `=`, which lands
+  inside `spec=`: `diff` grew a leaf keyed by half a class name, and every other hash read `N/A` against it. One, or a
+  tuple of them, is now structured as its spec alone, each value read back (`_signature_datablock_spec_`), so it lines
+  up with the same field recorded as a spec.
+- **hyp: a `cite` and a `quote` are laid out from the spec the entry records**, as the `spec` section is (`cite_text`,
+  `specline_text`), rather than parsed back out of their own text -- which held each nested datablock as one long
+  `__repr__` and, past a certain depth, was shown raw. A quote keeps its operational keywords, each a line after the
+  spec: it is the line that runs the build again. Both are still embedded in a point as recorded, so no point moves.
+- **hyp: text longer than its window has a scrollbar down the right**, dragged, with a click on the track jumping to it.
+  It is wrapped to one width a frame: wrapping it twice -- full, then a strip narrower for the bar -- dropped the
+  selection at every redraw, so no text in a window taller than itself could be dragged over, selected with Cmd+A, or
+  clicked as a link, which is what the "cut short" line is.
+
 ### Added
 
+- **A class is warned when an older VERSION's specialization grants a topic a newer one does not**
+  (`SpecializationGrantWarning`, when the class is defined, naming the topic and both VERSIONs). Each specialization
+  is checked against the current VERSION, and a datablock is filled from every past that resolves, newest first: a
+  topic left out of the newest specialization only, after a bump re-made it, was supplied by an older one -- the
+  very files the bump meant to replace -- and the datablock came out valid. A VERSION's topics are the union of its
+  specializations', so a second one for partial copies hides nothing. versioning-datablocks says to drop such a
+  topic from every specialization.
+- **A Kube Job is named after the preset it runs.** A pipeline's run is `<user>-<fn>-<preset>-<5 hex>`, from its
+  tag (`module.fn:preset`), the preset losing its beginning to fit 63 characters -- its end tells presets apart --
+  and the class and method following only if they fit; the full tag annotates the Job (`dbx/tag`), with its
+  expression (`dbx/expression`), and is in the run's record. `Runs`' printout, `Runs.dash()` and
+  `KubeCluster.jobs()` / `dbx.kubejobs` show it, read from an older run's expression. Untagged runs are named as
+  before; existing runs, and their resubmissions, keep their names.
 - **A still's checkpoints by step.** `StillBase.find_ckpt(step=None, *, pull=False)` is the checkpoint at that step,
   through the topic's redirection -- with `pull=True` a local copy, intact-checked, raising when it is not -- and
   the latest for None (`CheckpointBuilder.find_ckpt` too); `ckpt_steps` lists the steps. A subclass's VAR declaring
@@ -18,6 +48,21 @@ All notable changes to this project will be documented in this file.
   first was, on the pipeline of the hash it had then, whatever today's code makes it, with `resubmit_of` in its
   record. So a pinned run stopped by its deadline resumes at its revision. `BuildJournal.write_as` (and
   `PipeJournal`'s, which files under `.pipelines`) takes `note=`, `cluster=` and `run=`.
+- **A diff lists every field when asked**: `BuildJournalFrame.diff(hashes, mode=..., differing=False)`, and
+  `BuildJournal.diff`, keep a row per leaf whether or not the hashes agree on it, so what they share reads beside what
+  they do not. hyp's diff window has it as a toggle, in every layout.
+- **hyp: a diff lays its fields out as a foldable tree.** A third layout, `tree` (`diff_tree`): the table transposed --
+  a row per field, a column per hash -- with each field nested under what holds it, `spec.up.spec.n` four rows deep,
+  so one nested spec or topic folds away together. The field column stays in view as the tree scrolls across.
+- **hyp: a hash in a diff opens its datablock.** Wherever a layout names one -- a table row's first column, the tree's
+  heading, the list's legend and values -- it is a link to that datablock's own window (`diff_links`). Part of a line
+  is a link where `TextViewer.link_spans` says so, drawn and clicked in its own columns, as a whole line is by `link`.
+- **hyp: view a DATADIR's pictures and videos.** The **view** menu offers each DATADIR that declares a picture or a
+  video file -- `DATAFILE('{case}.jpg')`, `DATAFILE('{case}.mp4')` -- and picking one lists what is at its recorded
+  path, to pick a file from; the file opens in a window of its own (`mediaview.MediaViewer`): a picture scaled to the
+  window, a video played at its own rate, with Space to pause, Left/Right a frame at a time, Home for its start and
+  the bar under it dragged to scrub. Videos are decoded by ffmpeg, which joins the `hyp` extra as
+  `imageio-ffmpeg`; a window says so where it is not installed. There is no sound.
 - **hyp: view a datablock's DATADICTs.** A **view** menu in a datablock's window lays out each `DATADICT` -- a topic,
   or a file in a `DATADIR` -- read from its recorded path: scalars and small dicts as a key/value table, a list of
   dicts as a table, a large dict as its yaml; 1-D arrays plotted against their `<prefix>_step`, 2-D ones as a line per
@@ -115,8 +160,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- **A nested datablock is in its container's identity by its type, not its spec alone.** In the signature, in its
-  place, it renders as `{'spec': {...}, [its type entries,] 'version': ..., 'topics': (...)}` (`_typed_type_`), its
+- **A nested datablock is in its container's identity by its identity, not its spec alone.** In the signature, in its
+  place, it renders as `{'spec': {...}, [its identity entries,] 'version': ..., 'topics': (...)}` (`_typed_identity_`), its
   own nested datablocks so in turn; its tag and ops still are not in it. The signature is a dict of literals, read
   back with `ast.literal_eval`; a dotted name in a pin or rename follows into a nested datablock's fields, and a
   signature diff shows what moved under a container (`spec.model.version`). So a child's
@@ -133,7 +178,10 @@ All notable changes to this project will be documented in this file.
   by when that build's was: its first build, and each adoption followed to the build it redirects to, an adoption
   recorded later counting by when what it adopted was computed -- a rename's adoption, the day after the builds that
   read it (`_nested_held_`). A build over a child bumped since, with no
-  specialization saying its old builds hold, is stale, and is built again.
+  specialization saying its old builds hold, is stale, and is built again. A partial copy
+  (`UNSAFE_copy_from:PARTIAL`) found under a datablock's old identity as it is -- its VERSION, TOPICS, every topic --
+  is adopted for the topics it copied, the rest built in place: that identity is the datablock's own code, so they
+  are what the copy would have held. A declared specialization still adopts from one only when it names no others.
 
 - **Datablocks in a VAR list, tuple or dict are nested, each by its path.** Recursively -- a dict's values by key --
   each enters its container's hash by its spec alone, as a field holding one datablock does, not as its repr, which
@@ -144,6 +192,63 @@ All notable changes to this project will be documented in this file.
   moves the hash of every datablock with such a field.** `Specialization(spec={}, topics=SAME, legacy=['containers'])`
   reconstructs the identity from before -- their repr as they are constructed now -- which reaches an old build
   whose datablocks still construct as they did.
+- **A diff goes inside a tuple of specs.** `BuildJournalFrame.diff` (and hyp's diff windows) entered dicts only, so
+  one change inside a field holding a tuple of specs -- a comparison's `evals` -- showed the whole tuple for every hash.
+  A list or tuple holding a dict is now entered item by item, `spec.evals[1].adapter.lr`, and only the leaves that
+  differ are rows. A sequence of plain values, `('q_proj', 'k_proj')`, is still one value.
+- **A stack's datablocks are its datablocks, never its blocks.** Every name meaning a Datablock says so
+  (2026-12-08): `Datastack.datablock(i)`, `datablocks()`, `n_datablocks`, `__datablock__`, `valid_datablock(s)`,
+  `build_datablocks`, `find_datablocks`, `validate_datablock(s)`, `specialize_datablocks`,
+  `get_datablock_redirections`, `find_datablock_specializations`, `UNSAFE_clear_datablock(s)`,
+  `UNSAFE_copy_datablocks_from`, `UNSAFE_redirect_datablocks`, `DATABLOCK`, `DATABLOCK_SPECIALIZATIONS`,
+  `CROSS_CHECK_DATABLOCKS`, `use_datablock_specializations=`, `cross_check_datablocks=`, `InvalidDatablocksError`,
+  `Datastack.Specialization(DATABLOCK=)`, `with_datablock=`, and the private helpers and locals (`dblk`). The old
+  public names still answer, calling the new ones by name (`Datastack._RENAMED_`); a subclass declaring an old one
+  (`BLOCK`, `__block__`, `n_blocks`, `BLOCK_SPECIALIZATIONS`, ...) is warned and declares the new; the old keywords and
+  `Specialization(BLOCK=)` are taken. New entries write the new event names (`build_datablocks:end`,
+  `UNSAFE_redirect_datablocks:end`, ...). "Block" stays where it is not a Datablock: transformer blocks, API content
+  blocks, markdown blocks, bytes, an SSH `Host` block, `ray start --block`; a run of sample indices is a chunk.
+- **A stack's identity names its `DATABLOCK=`, not its `BLOCK=`.** This moves the hash of every Datastack that is not
+  a Datatable (a table's is `TAB=`, unchanged), and of nothing else: a nested stack enters its parents by its spec.
+  `Datastack.Specialization(spec={}, topics=<its TOPICS>, legacy=['BLOCK'])` renders the old name and reaches what was
+  built before; a stack declares one to adopt its builds. dbx declares no plain stack; sctx's need one each.
+- **A stack's roll**, the record of its datablocks last found valid that `validation='cross_check'` vouches by, is
+  `.datablocks/roll` (header `n_datablocks=`), was `.blocks/manifest`: read still where there is no other, and
+  removed when the roll is recorded again or forgotten.
+- **`identity` -> `identitystr` -> `hash`, one way.** `Datablock.identity()` is the datablock's spec (its
+  `signature()`), `version`, `topics` and, for a stack or table, its `DATABLOCK` or `TAB`: exactly the parts of the
+  text the hash is the sha256 of, and nothing else. `identitystr()` renders that dict (`_render_identity_`), and the
+  signature's text renders `signature()`'s dict; they no longer compute their parts separately. A redirection's
+  `paths`, never in the hash, are gone from `identity()` and from the recorded `manifest`; `entry.pretty.identity()`
+  has them only where an identity recorded long ago does. Under LEGACY_NORM, `signature()` now has the root kwargs its
+  text always had. `tp`, `tpstr`, `CallableTp` and `CallableType`, aliases nothing called, are dropped. No hash moves:
+  the whole suite was run checking every identity text against the old code's.
+- **`type` is `identity`.** `Datablock.identity()` and `identitystr()` -- the text `hash` is the sha256 of -- are
+  `type()` and `typestr()` renamed, with `get_identity`, `get_identitystr`, `specialization_identities` and
+  `specialization_identitystrs`; the old names still answer. An entry records it as `identity`, was `type`; its
+  `manifest` (`dbx.journals.manifest`, `entry.pretty.manifest`) is recorded as before. Entries written on 2026-12-08,
+  under the names of a day (`manifest` for the identity, `passport` for the manifest), read as these: a recorded
+  `manifest` is whichever it reads as. hyp shows the identity where the type was. No hash moves.
+- **hyp: tree datablocks laid out as their tree.** The **tree datablocks** menu shows each datablock under the one
+  whose spec nests it, indented: by the hash a manifest names a child by, or, for an entry from before manifests, by
+  the child's anchor and spec. A datablock nested in two is shown under both.
+
+- **An entry records its datablock's `manifest`.** What the datablock is and what it is made of: anchor, hash,
+  VERSION, TOPICS -- and a stack's BLOCK, a table's TABLET, its own paths -- and its spec, every VAR field as `type`
+  has it, each nested datablock as its own manifest (`dbx.journals.manifest`, `entry.pretty.manifest`). Everything
+  `type` holds, and the anchor and hash of the datablock and each nested one. An entry's `spec` records a nested
+  datablock as its manifest too, not as yaml's dump of the object -- its every kwarg, `SPECIALIZATIONS` and
+  `storage_options`. hyp shows the manifest after the cite, in place of the spec; a spec recorded before, each nested
+  datablock as its anchor and spec alone, embedded as recorded so no point moves. hyp: a **tree datablocks** menu in
+  a datablock's window, beside **session datablocks**.
+- **hyp: tooltips wrap; an entry's spec follows its cite.** A point's tooltip wraps each line at 560 pixels (less in a
+  narrow window), so a long description runs down rather than off the screen. An entry window shows **cite**, then
+  **spec**, then **ops** and **quote**; a pipeline's `cluster`, `run` and `log` are listed at the bottom, just above
+  `python`. A recorded text cut short at 16,000 characters ends at a line that is a link: a click opens all of it in
+  a scrollable window of its own, as does its item in **read**, which a pipeline's window now has as well. So does
+  the line saying what a captured **output** (its last 1 MB) or a topic's **read** (its first 200,000 characters)
+  left out. Text
+  windows take clickable lines generally (`TextViewer.link`).
 
 - **hyp `--journal` shows the pipelines with a constructed entry datablock by default**, as
   `--pipelines-with-constructed-entrypoints-only` did: built, redirected, copied in. **`--pipelines-all`** shows every
@@ -256,6 +361,12 @@ All notable changes to this project will be documented in this file.
   `subsignature` or `norm` column.
 
 ### Fixed
+
+- **Two runs unpacking one shipped topic no longer kill one of them.** `UNSAFE_ship(pack=True)`'s archive is unpacked by
+  the first check that finds it, under a lock on `<archive>.lock`; the lock's file was removed afterwards, so a run
+  waiting on it held a file that was gone -- `OSError: [Errno 116] Stale file handle` on Lambda's NFS. The file now
+  stays, unpack directories are named uniquely across hosts, and an `ESTALE` or `ENOENT` while locking or unpacking
+  is taken for another process at it: the archive gone, it has unpacked it; else tried again (`UNPACK_RETRIES`).
 
 - hyp: **diff entry datablocks** could not compare them -- `time data "2026-12-07 10:19:36.087322" doesn't match
   format` -- given the window's rows, every value a string: it is given them as read.

@@ -30,7 +30,7 @@ def url(tmp_path):
 # Build-tracking infrastructure
 # ---------------------------------------------------------------------------
 
-# Module-level dict so we can count how many times each block was built.
+# Module-level dict so we can count how many times each datablock was built.
 _build_counts = {}
 
 
@@ -189,7 +189,7 @@ class TestBuildTreeDeep:
         # Children were valid, so they should NOT have been re-entered
         assert _build_counts.get("'L'", 0) == 0, "Leaf should be skipped (valid)"
         assert _build_counts.get("'M'", 0) == 0, "Mid should be skipped (valid)"
-        # Root itself is also valid, and build() skips valid blocks
+        # Root itself is also valid, and build() skips valid datablocks
         assert _build_counts.get("'R'", 0) == 0, "Root should be skipped (valid)"
 
     def test_deep_rebuilds_valid_subtree(self, url):
@@ -201,7 +201,7 @@ class TestBuildTreeDeep:
         assert root.valid()
 
         # Rebuild with deep=True — it should descend into every node.
-        # However build() itself also skips valid blocks, so __build__
+        # However build() itself also skips valid datablocks, so __build__
         # won't fire again. The key test is that build_tree *enters*
         # the subtree (doesn't skip it).  We verify by checking that
         # the recursive call was made, even if build() is a no-op.

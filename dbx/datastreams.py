@@ -612,8 +612,8 @@ class ZipBase:
         A key present in one source is compared against nothing, so the loop
         above passes it every time and the alignment it was named to check goes
         unchecked -- and reads as checked, which is worse than not asking. It is
-        the failure mode of naming the shared columns once, on the block, rather
-        than at each call: the block cannot know which slices a caller will read
+        the failure mode of naming the shared columns once, on the datablock, rather
+        than at each call: the datablock cannot know which slices a caller will read
         together, so it has to be told here that its answer did not apply.
 
         Once per zip, on the first row: which columns a row carries is fixed by
@@ -989,7 +989,7 @@ class ResumableDataLoader(DataLoader):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Block-granular splitting and loader sizing
+#  Chunk-granular splitting and loader sizing
 # ═══════════════════════════════════════════════════════════════════════
 #
 # The split counterpart of dbx.datastreams.ChunkShuffleSampler, and here for

@@ -7,8 +7,8 @@ kept the labels its rows had in the full journal -- while `loc=` and
 `BuildJournalFrame.get` still index by label.
 
 The result: `lastbuilt()` (`journal(event='build:end').get(0)`) raised
-`KeyError: 0` for any block whose newest journal entry was some *other* event.
-That is the normal state for a block whose artifact was copied in rather than
+`KeyError: 0` for any datablock whose newest journal entry was some *other* event.
+That is the normal state for a datablock whose artifact was copied in rather than
 built -- its newest entry is an `UNSAFE_copy_from:END`.
 
 The failure was always loud (label 0 is label 0, so no wrong row was ever
@@ -44,11 +44,11 @@ def newest_is_another_event(tmp_path):
     One journal file per instance, so the second entry has to come from a second
     instance -- writing again from the first would overwrite its build:end.
     """
-    block = Built(datalake=str(tmp_path), spec={'x': 1})
-    block.build()
+    dblk = Built(datalake=str(tmp_path), spec={'x': 1})
+    dblk.build()
     Built(datalake=str(tmp_path), spec={'x': 1}).write_journal_entry(
         event='UNSAFE_copy_from:END')
-    return block
+    return dblk
 
 
 class TestFilteredIndexIsRenumbered:
@@ -113,9 +113,9 @@ class TestLocSelectorWithFilters:
         assert entry.get('event') == 'build:end'
 
     def test_loc_and_iloc_agree_on_a_filtered_journal(self, newest_is_another_event):
-        block = newest_is_another_event
-        by_loc = block.buildjournal(event='build:end', loc=0)
-        by_iloc = block.buildjournal(event='build:end', iloc=0)
+        dblk = newest_is_another_event
+        by_loc = dblk.buildjournal(event='build:end', loc=0)
+        by_iloc = dblk.buildjournal(event='build:end', iloc=0)
         assert by_loc.get('datetime') == by_iloc.get('datetime')
 
 
@@ -145,9 +145,9 @@ class TestUserSlicingKeepsPandasSemantics:
 
 
 class TestRunning:
-    """`running()` is this block's own newest build, still without its `build:end`."""
+    """`running()` is this datablock's own newest build, still without its `build:end`."""
 
-    def test_another_blocks_build_is_not_this_ones(self, tmp_path):
+    def test_another_datablocks_build_is_not_this_ones(self, tmp_path):
         Built(datalake=str(tmp_path), spec={'x': 2}).write_journal_entry(event='build:start')
         assert Built(datalake=str(tmp_path), spec={'x': 1}).running() is None
 
@@ -157,7 +157,7 @@ class TestRunning:
         entry = dblk.running()
         assert entry.get('event') == 'build:start' and entry.get('hash') == dblk.hash
 
-    def test_a_rebuild_is_running_though_the_block_was_built_before(self, tmp_path):
+    def test_a_rebuild_is_running_though_the_datablock_was_built_before(self, tmp_path):
         Built(datalake=str(tmp_path), spec={'x': 1}).build()
         dblk = Built(datalake=str(tmp_path), spec={'x': 1})
         dblk.write_journal_entry(event='build:start')

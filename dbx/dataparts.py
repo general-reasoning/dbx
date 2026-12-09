@@ -170,7 +170,7 @@ class TabletPartitionScanCallable:
         return out
 
 
-# Where `DatatablePartition` and its blocks were stored before they moved here, on 2026-10-09.
+# Where `DatatablePartition` and its datablocks were stored before they moved here, on 2026-10-09.
 _DATATABLES_ = 'dbx.datatables'
 
 COALESCE_MODES = (None, 'whole', 'pack')
@@ -376,7 +376,7 @@ class DatatablePartition(Datablock):
         and the value of each role its rows hold, as read. A packed tablet's is
         `{"fold": k, "pack": j, "segments": [[entry, offset, length], ...]}`:
         rows *offset* to *offset + length* of each entry's, in order. Ints only,
-        as ever, when no tablet was cut. `tablet` turns any of them into the block it
+        as ever, when no tablet was cut. `tablet` turns any of them into the datablock it
         names.
         """
         data = json.loads(self.fs.cat(self.path('tablets')))
@@ -756,10 +756,10 @@ class DatatablePartition(Datablock):
                 **coalesced, 'folds': folds, 'skipped': skipped}
 
 
-def _named_(block) -> str:
-    """*block* as a log line names it: its class and hash, and its tag, as `shown_tag` shows it, when it has one."""
-    named = f"{type(block).__name__}/{block.hash[:8]}"
-    return f"{named} [{shown_tag(block.tag)}]" if getattr(block, 'tag', None) else named
+def _named_(dblk) -> str:
+    """*datablock* as a log line names it: its class and hash, and its tag, as `shown_tag` shows it, when it has one."""
+    named = f"{type(dblk).__name__}/{dblk.hash[:8]}"
+    return f"{named} [{shown_tag(dblk.tag)}]" if getattr(dblk, 'tag', None) else named
 
 
 class PartitionDatamapTablet(Datatablet):
@@ -866,7 +866,7 @@ class PartitionDatamapTable(Datatable):
         before 2026-10-16 there were none -- a part was a DatatablePart, its VAR
         `{partition, fold}`. So a past of a map that changes nothing but how its partition
         renders, never built, is real when the partition's past is: and the partition offers only
-        those it recorded (`Datablock._nested_pasts_`). Without this, no block built on a
+        those it recorded (`Datablock._nested_pasts_`). Without this, no datablock built on a
         part before 2026-10-16 composes its partition's past.
         """
         if super()._past_recorded_(specialization):
@@ -1144,7 +1144,7 @@ class MappedDatatable(Datatable):
     `MappedDatatablet`, this table's to build, copying the rows. Its build() builds
     those, in parallel, as any table builds its tablets, skipping the ones built.
 
-    Its BLOCK and TOPICS are the table's it pulls back: it is a view of its
+    Its DATABLOCK and TOPICS are the table's it pulls back: it is a view of its
     tablets. Its VAR is its map, the table -- None, the map's own, or one laid out
     as the map's is -- and a collator naming what a copy copies, every slice by
     default. A table that reads upstream -- a `Featuretable` -- is pulled back
@@ -1190,7 +1190,7 @@ class MappedDatatable(Datatable):
     def __tablet__(self, idx: int, *, tag=None, **spec) -> Datatablet:
         return self.tablet(idx)
 
-    def __block__(self, idx: int) -> Datatablet:
+    def __datablock__(self, idx: int) -> Datatablet:
         return self.tablet(idx)
 
     @takes_old_identities
@@ -1213,7 +1213,7 @@ class MappedDatatable(Datatable):
         # The layer below first: each layer's copies are built in a stack build of their own. A
         # layered pullback's is in its VAR, and so built even when every tablet is taken whole:
         # then that build is a check of the tablets below, and a done marker.
-        upstream = self._upstream_block_() if isinstance(self, Layered) else self._copies_upstream_()
+        upstream = self._upstream_datablock_() if isinstance(self, Layered) else self._copies_upstream_()
         if upstream is not None and not upstream.valid():
             upstream.build(*args, **kwargs)
         self._log_pullback_()
@@ -1251,9 +1251,9 @@ class MappedDatatable(Datatable):
             f"PULLBACK {_named_(self.datatable)} along part {datamap.var.part} of "
             f"{_named_(partition)}: {copies} copies of {list(self.slices())}{whole}")
 
-    def _block_specializations_(self):
-        """None for a table of copies: its block class's specializations are its source tablets', and no copy is one."""
-        return [] if self._is_copies_only_() else super()._block_specializations_()
+    def _datablock_specializations_(self):
+        """None for a table of copies: its datablock class's specializations are its source tablets', and no copy is one."""
+        return [] if self._is_copies_only_() else super()._datablock_specializations_()
 
     # 2. Declared API ------------------------------------------------------
 
@@ -1299,9 +1299,9 @@ class MappedDatatable(Datatable):
         )
 
     def valid_tablet(self, idx: int, validation: str | None = None) -> bool:
-        """Whether tablet *idx* is valid: this table's manifest, or the mapped table's tablet, or the copy -- see `Datastack.valid_blocks`."""
+        """Whether tablet *idx* is valid: this table's roll, or the mapped table's tablet, or the copy -- see `Datastack.valid_datablocks`."""
         validation = self._validation_(validation)
-        if validation == 'cross_check' and self._blocks_cross_checked_():
+        if validation == 'cross_check' and self._datablocks_cross_checked_():
             return True
         whole = self.datamap.whole(idx)
         if whole is None:
@@ -1310,21 +1310,21 @@ class MappedDatatable(Datatable):
         full = 'validate' if validation == 'validate' else 'valid'
         return self.datatable.valid_tablet(whole, validation=full)
 
-    valid_block = valid_tablet
+    valid_datablock = valid_tablet
 
     def redirected_tablet(self, idx: int) -> bool:
         whole = self.datamap.whole(idx)
         return self.tablet(idx).redirected() if whole is None else self.datatable.redirected_tablet(whole)
 
-    redirected_block = redirected_tablet
+    redirected_datablock = redirected_tablet
 
     def validate_tablet(self, idx: int, **kwargs) -> bool:
         whole = self.datamap.whole(idx)
         if whole is None:
-            return Datastack.validate_block(self, idx, **kwargs)
+            return Datastack.validate_datablock(self, idx, **kwargs)
         return self.datatable.validate_tablet(whole, **kwargs)
 
-    validate_block = validate_tablet
+    validate_datablock = validate_tablet
 
     def source_index(self) -> np.ndarray:
         """`(tablet, row)` of the table it pulls back for each of its rows, tablet by tablet -- an `(N, 2)` array.
@@ -1388,7 +1388,7 @@ class MappedDatatable(Datatable):
         A `MappedFeaturetable` holds it, as its VAR's `upstream`; a part derives it, its
         VAR being `{partition, fold}`. The same pullback either way: see `_mapped_table_`.
         """
-        return self.datamap.pullback(self.datatable._upstream_block_(), self.copy_collator,
+        return self.datamap.pullback(self.datatable._upstream_datablock_(), self.copy_collator,
                                      datalake=self.datamap._datalake_, storage_options=self.storage_options)
 
     def _copies_upstream_(self) -> MappedDatatable | None:
@@ -1396,7 +1396,7 @@ class MappedDatatable(Datatable):
         if self._is_whole_only_():
             return None                 # nothing copied: a whole tablet keeps its own upstream
         if isinstance(self, Layered):
-            return self._upstream_block_()
+            return self._upstream_datablock_()
         return self._pulled_back_upstream_ if isinstance(self.datatable, Layered) else None
 
     def _is_whole_only_(self) -> bool:
@@ -1456,29 +1456,29 @@ class MappedDatatable(Datatable):
             datapoints.extend(self.tablet(idx)._read_slice_(slice, **kwargs))
         return datapoints
 
-    def _blocks_datalake_(self):
+    def _datablocks_datalake_(self):
         """A mapped table's whole tablets are its mapped table's, and are stored where they are."""
-        return self.datatable._blocks_datalake_()
+        return self.datatable._datablocks_datalake_()
 
-    def _form_block_(self, idx: int, *, use_specializations='stack'):
-        """As `Datastack._form_block_`, and a copying tablet passes for the TABLET of the tablets it copies.
+    def _form_datablock_(self, idx: int, *, use_specializations='stack'):
+        """As `Datastack._form_datablock_`, and a copying tablet passes for the TABLET of the tablets it copies.
 
-        A mapped table's BLOCK is its mapped table's TABLET, and is in its hash, so it
+        A mapped table's DATABLOCK is its mapped table's TABLET, and is in its hash, so it
         stays that for a mapped table holding copies; a copy copies the mapped table's
         own tablets, which are of that class by that table's own check.
         """
         if self.datamap.whole(idx) is not None:
-            return super()._form_block_(idx, use_specializations=use_specializations)
-        with self._block_specializations_in_force_(use_specializations):
-            return self._adopt_(self.__block__(idx), keyby=True)
+            return super()._form_datablock_(idx, use_specializations=use_specializations)
+        with self._datablock_specializations_in_force_(use_specializations):
+            return self._adopt_(self.__datablock__(idx), keyby=True)
 
-    def _block_class_(self):
-        """A mapped table's tablets are its mapped table's, and so is its BLOCK."""
+    def _datablock_class_(self):
+        """A mapped table's tablets are its mapped table's, and so is its DATABLOCK."""
         try:
             table = self.datatable
         except Exception:
             return None
-        return table._block_class_() if table is not None else None
+        return table._datablock_class_() if table is not None else None
 
 
 class MappedFeaturetable(Layered, MappedDatatable):
@@ -1523,14 +1523,14 @@ def _mapped_table_(datamap: PartitionDatamapTable,
     taken by the pullback below it -- so the result may be a `MappedDatatable` alone.
     """
     if datatable is not None and datatable.hash == datamap.datatable.hash:
-        datatable = None            # the map's own table: one block, however it is reached
+        datatable = None            # the map's own table: one datablock, however it is reached
     table = datatable if datatable is not None else datamap.datatable
     # A tag is for reading logs and journals -- in no identity: the one given is the top layer's; a
     # layer below is named for what it is, its table along its map.
     kwargs['tag'] = kwargs.get('tag') or (f"{table.tag} along {datamap.tag}" if table.tag and datamap.tag else None)
     if not isinstance(table, Layered):
         return MappedDatatable(spec=dict(datamap=datamap, datatable=datatable, collator=collator), **kwargs)
-    below = _mapped_table_(datamap, collator, table._upstream_block_(), **{**kwargs, 'tag': None})
+    below = _mapped_table_(datamap, collator, table._upstream_datablock_(), **{**kwargs, 'tag': None})
     if collator is not None:
         named = {pair[0] for role in collator.roles for pair in collator.pairs(role)}
         if not set(Layered.slices(table, recursive=False)) & named:

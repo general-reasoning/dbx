@@ -1,4 +1,4 @@
-"""datapoints — Datatablet / Datatable blocks over MDS slices."""
+"""datapoints — Datatablet / Datatable datablocks over MDS slices."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ from .datastreams import (
     reader_from_json,
 )
 
-# Topic marker indicating an MDS slice stream directory inside a block.
+# Topic marker indicating an MDS slice stream directory inside a datablock.
 SLICETOPIC = 'SLICETOPIC'
 
 
@@ -79,7 +79,7 @@ def sample_rows(n: int, fraction: float, seed: int = 0) -> np.ndarray:
 
     `round(n * fraction)` of them, at least one of a non-empty *n*, drawn
     without replacement. What `_Database_.data` reads with `sample_fraction`:
-    every slice of one block has its *n* rows, so one draw picks the same rows
+    every slice of one datablock has its *n* rows, so one draw picks the same rows
     of each, and a row's slices stay together.
     """
     if not 0 < fraction <= 1:
@@ -136,9 +136,9 @@ class DATASLICE(DATADIR, metaclass=_DataSliceMeta_):
     which is the point of it.  The sentinel named a slice and said nothing about
     its shape, so the columns lived in whatever dict `__build__` happened to
     hand the writers, reached no hash, and could change under artifacts that
-    went on claiming to be the same block.  The marker renders as
+    went on claiming to be the same datablock.  The marker renders as
     `topic:frames=DATASLICE(idx='int', image='jpeg')`, so adding, dropping,
-    retyping or REORDERING a column re-keys the block.  Order counts because MDS
+    retyping or REORDERING a column re-keys the datablock.  Order counts because MDS
     rows are read back in the order they were written, and a projection that
     permuted an axis rather than failing is the bug this forecloses.
 
@@ -191,9 +191,9 @@ class DATASLICE(DATADIR, metaclass=_DataSliceMeta_):
 
 
 class _Database_(Datablock):
-    """Base class for sliced datapoint blocks (Datatablet and Datatable).
+    """Base class for sliced datapoint datablocks (Datatablet and Datatable).
 
-    A **slice** is one independently-readable MDS stream directory inside a block.
+    A **slice** is one independently-readable MDS stream directory inside a datablock.
     Slices are declared via topics marked with `SLICETOPIC`.
 
     A subclass declaring TOPICS constructs its TOPICS dictionary explicitly if extending
@@ -220,7 +220,7 @@ class _Database_(Datablock):
 
     def __post_init__(self):
         super().__post_init__()
-        # Read back off self, so a block reconstructed through __setstate__ is
+        # Read back off self, so a datablock reconstructed through __setstate__ is
         # normalised too -- and normalised at once, because a bare str is
         # iterable: left as one, 'pool' would be read as ('p','o','o','l') and
         # four columns nothing has would be compared.
@@ -253,10 +253,10 @@ class _Database_(Datablock):
         return result
 
     def slices(self, recursive: bool = False):
-        """The names of this block's slice topics, in declaration order.
+        """The names of this datablock's slice topics, in declaration order.
 
-        *recursive* adds the slices of the blocks upstream of this one, for a
-        block that has them (`Layered`); a block reading only its
+        *recursive* adds the slices of the datablocks upstream of this one, for a
+        datablock that has them (`Layered`); a datablock reading only its
         own has nothing to add.
 
         A method rather than a property, mirroring `topics`, which it is
@@ -274,7 +274,7 @@ class _Database_(Datablock):
 
         None when nothing was declared -- the `SLICETOPIC` sentinel, or a
         bare `DATASLICE` -- so the columns are still the writer's to supply.
-        A declaration, unlike what a writer is handed, is in the block's hash.
+        A declaration, unlike what a writer is handed, is in the datablock's hash.
         A column declared by its dict structure is its MDS type here, `'json'`;
         `slice_schema` has the structure.
         """
@@ -336,7 +336,7 @@ class _Database_(Datablock):
             Only that fraction of the rows, in their order: the rows
             `sample_rows` picks with *sample_seed* -- the same rows of every
             slice, so a row's slices stay together, and the same rows of
-            another block of as many, as an upstream block's are. A slice is
+            another datablock of as many, as an upstream datablock's are. A slice is
             still read whole; what comes back is the sample.
         **kwargs
             Passed to `_read_slice_()`.
@@ -426,14 +426,14 @@ class _Database_(Datablock):
         columns : legacy keyword parameter for backwards compatibility.
         shared : sequence, optional
             Columns two or more of the slices read here are expected to hold
-            the same value of, row for row. Defaults to this block's
+            the same value of, row for row. Defaults to this datablock's
             `shared_slice_columns`, which is where it belongs: which columns
             the slices share is a fact about how they were WRITTEN, and the
             caller is the wrong party to know it. A key that only one of the
             sources read carries is refused rather than passed vacuously.
         validate_shared : bool, optional
             Whether to compare them. None -- the default -- means yes when
-            *shared* came from the block's own declaration, and no when a caller
+            *shared* came from the datablock's own declaration, and no when a caller
             passed *shared* itself, which is how it behaved before.
 
             Redundant under `mode='map'`, where the zip pairs physical index
@@ -594,8 +594,8 @@ class _Database_(Datablock):
     def cacheroot(self) -> str:
         """Local scratch root for everything streaming: read caches, staged writes.
 
-        The block's `cache=`; else `$DBX_CACHE`; else `cache/` under
-        `localroot` -- which is `DBX_LOCAL` (or `local=`) for a block
+        The datablock's `cache=`; else `$DBX_CACHE`; else `cache/` under
+        `localroot` -- which is `DBX_LOCAL` (or `local=`) for a datablock
         on remote storage, and the storage root itself for one already local.
         Resolved on every access, never stored, so no machine's path reaches a
         handle or a journal.
@@ -714,7 +714,7 @@ class _Database_(Datablock):
                     node = node[k]
 
     def readable_slices(self) -> dict:
-        """`{slice: {column: type or structure} | None}`: every slice this block reads, its own and upstream, as its owner declares it.
+        """`{slice: {column: type or structure} | None}`: every slice this datablock reads, its own and upstream, as its owner declares it.
 
         What a journal entry records as `slices`. A table's slices are its
         tablets' topics, not its own -- not in its TOPICS, nor its hash, nor its
@@ -744,8 +744,8 @@ class _Database_(Datablock):
         return {c: d for c, d in declared.items() if isinstance(d, dict)}
 
     def slice_declaration(self, slice) -> dict:
-        """*slice*'s columns as its owner declares them -- this block's own, or the upstream one it reads it from -- else `{}`."""
-        # A block reading nothing upstream owns every slice it has; one that does says whose each is.
+        """*slice*'s columns as its owner declares them -- this datablock's own, or the upstream one it reads it from -- else `{}`."""
+        # A datablock reading nothing upstream owns every slice it has; one that does says whose each is.
         route = getattr(self, '_route_', None)
         owner = route([slice])[0][0] if route is not None else self
         return dict(owner._slice_declaration_(slice) or {})
@@ -820,7 +820,7 @@ class _Database_(Datablock):
         return tuple(str(c) for c in shared)
 
     def _shared_defaults_(self, shared, validate_shared):
-        """`(shared, validate_shared)` with this block's declaration applied.
+        """`(shared, validate_shared)` with this datablock's declaration applied.
 
         The declaration only fills in for a caller that said nothing. A caller
         who passes `shared=` gets what it asked for, and gets it unvalidated
@@ -886,8 +886,8 @@ class _Database_(Datablock):
     def _find_slice_topics_(topics_dict, prefix=()):
         """Every topic path in `topics_dict` marked with `SLICETOPIC`, as a tuple.
 
-        A tuple because a block's slices are settled once its class is: nothing
-        may append to them behind the block's back, and the hash they feed
+        A tuple because a datablock's slices are settled once its class is: nothing
+        may append to them behind the datablock's back, and the hash they feed
         would be a lie if anything did.
         """
         slice_topics = []
@@ -905,17 +905,17 @@ class _Database_(Datablock):
 class Datatablet(_Database_):
     """One tablet of a `Datatable`: a Datablock writing MDS slices."""
 
-    # Filed by its hash, as a block is: no tag in its path. Until 2026-10-17 a tablet was
+    # Filed by its hash, as a datablock is: no tag in its path. Until 2026-10-17 a tablet was
     # filed under its tag, and one built so is read where it was filed -- see `_redirected_paths_`.
     KEYBY = 'version_shorthash'
 
     @property
     def _redirected_paths_(self):
-        """Its redirection, as a block's -- else, built where tablets were filed until 2026-10-17, there.
+        """Its redirection, as a datablock's -- else, built where tablets were filed until 2026-10-17, there.
 
         A tablet was filed under its tag, `<anchor>/<tag>/[version=<v>/]<hash>`, until then, and
         hundreds of thousands were built so, in tables valid as they stand and never built again --
-        which is when a block adopts what it finds. So a tablet not built where it is filed now, nor
+        which is when a datablock adopts what it finds. So a tablet not built where it is filed now, nor
         redirected, reads the same tablet -- the same hash -- where its tag filed it: that
         tablet's own redirection, if it has one, else its topics there -- when every one is there:
         a build cut short there is not adopted, and is built where it is filed now. Looked for once per instance.
@@ -1042,7 +1042,7 @@ class Datatablet(_Database_):
             `{slice_name: {column: mds_type}}`, or sequence of slice names to write.
             Omit it when every slice declares its own columns -- `DATASLICE(idx='int')`
             -- and the declaration is written. Passing columns that disagree with
-            a declaration is refused: the declared ones are in this block's hash.
+            a declaration is refused: the declared ones are in this datablock's hash.
         only : sequence of str, optional
             If provided, restrict the writers to only the named slices. Existing
             directories for undeclared or unselected slices are preserved.
@@ -1148,7 +1148,7 @@ class Datatablet(_Database_):
                     f"{self.__class__.__name__}.slice_writers: slice {name!r} is "
                     f"declared {self._topicnode_(*name.split('/'))} but would be "
                     f"written {dict(slices[name])!r}; the declared columns are in "
-                    f"this block's hash, so the two may not differ"
+                    f"this datablock's hash, so the two may not differ"
                 )
         return slices
 
@@ -1213,7 +1213,7 @@ class Datatable(_Database_, Datastack):
 
     The TABLET is part of the table's identity: its type names it, `TABLET=<fqcn>`,
     after the spec -- so `TABLET =` another class is another table. See
-    `Datastack._type_entries_`; `with_block=False` gives the type under the
+    `Datastack._identity_entries_`; `with_datablock=False` gives the type under the
     rules from before, as a `Datatable.Specialization`'s `TABLET=None` does.
 
     KNOWN GAP -- THE TABLET IS NAMED BY ITS FQCN, NOT ITS CONTENTS
@@ -1223,7 +1223,7 @@ class Datatable(_Database_, Datastack):
     not:
 
     * the table's old `done` marker still answers, so `valid()` is True;
-    * `build()` therefore skips the table -- after adopting, block by block,
+    * `build()` therefore skips the table -- after adopting, datablock by datablock,
       whatever the TABLET's SPECIALIZATIONS resolve to (see `Datastack.build`) --
       and builds none of the topics the re-keyed tablets still owe;
     * a tablet without a specialization back to its old identity reads as
@@ -1233,7 +1233,7 @@ class Datatable(_Database_, Datastack):
     After such an edit, rebuild the table's tablets explicitly -- build each tablet
     (`table.tablet(i).build()`), or clear the table's `done` and build it.
     The ways out, not yet chosen: `valid()` requiring valid tablets (a check per
-    tablet), or a stack's build running whenever a block owes topics.
+    tablet), or a stack's build running whenever a datablock owes topics.
     """
 
     TABLET = None
@@ -1254,7 +1254,7 @@ class Datatable(_Database_, Datastack):
     class Specialization(Datablock.Specialization):
         """A Datablock's Specialization, and the TABLET the narrower table's type names.
 
-        A table's BLOCK is its TABLET, so this is `Datastack.Specialization` with
+        A table's DATABLOCK is its TABLET, so this is `Datastack.Specialization` with
         the field named for what it is. *TABLET*: SAME for this table's own; a
         string for another fqcn; None for a table built before a table's type
         named its TABLET at all.
@@ -1269,7 +1269,7 @@ class Datatable(_Database_, Datastack):
                 raise TypeError(f"Specialization TABLET= is SAME, None or a TABLET fqcn, got {self.TABLET!r}")
 
         @property
-        def _block_(self):
+        def _datablock_(self):
             return self.TABLET
 
     # None: a table's own topics are markers over its tablets, cheaply written
@@ -1284,13 +1284,13 @@ class Datatable(_Database_, Datastack):
     class VAR(Datastack.VAR):
         datapoints_per_row: int = 1
 
-    validate_tablet = Datastack.validate_block
-    validate_block = Datastack.validate_block
+    validate_tablet = Datastack.validate_datablock
+    validate_datablock = Datastack.validate_datablock
 
-    UNSAFE_clear_tablet = Datastack.UNSAFE_clear_block
-    UNSAFE_clear_tablets = Datastack.UNSAFE_clear_blocks
+    UNSAFE_clear_tablet = Datastack.UNSAFE_clear_datablock
+    UNSAFE_clear_tablets = Datastack.UNSAFE_clear_datablocks
 
-    class TabletMaker(Datastack.BlockMaker):
+    class TabletMaker(Datastack.DatablockMaker):
         """Lightweight callable that forms and optionally builds a tablet."""
 
         def __init__(self, table=None, tablet_idx: int | None = None, **kwargs):
@@ -1304,12 +1304,12 @@ class Datatable(_Database_, Datastack):
 
         def __call__(self, table=None, *, build=True, journal=None):
             tbl = table if table is not None else self.table
-            # Formed -- by __block__, then again by _adopt_'s .set() -- against the
+            # Formed -- by __datablock__, then again by _adopt_'s .set() -- against the
             # journal the table read once and the executor handed this worker.
-            with forming_with_journal(journal), tbl._block_specializations_in_force_():
+            with forming_with_journal(journal), tbl._datablock_specializations_in_force_():
                 if tbl is not None and tbl.valid_tablet(self.idx):
                     return {'tablet_idx': self.idx, 'skipped': True}
-                tablet = tbl.__block__(self.idx, **self.kwargs)
+                tablet = tbl.__datablock__(self.idx, **self.kwargs)
                 tablet = tbl._adopt_(tablet, keyby=True)
             skipped = tablet.valid()
             if build and not skipped:
@@ -1328,9 +1328,9 @@ class Datatable(_Database_, Datastack):
     # 1. Protocol and hooks ------------------------------------------------
 
     def __init_subclass__(cls, **kwargs):
-        """A table's TABLET is its BLOCK: declaring one declares the other.
+        """A table's TABLET is its DATABLOCK: declaring one declares the other.
 
-        A table may still name a BLOCK of its own, and then its TABLET must be one.
+        A table may still name a DATABLOCK of its own, and then its TABLET must be one.
         """
         super().__init_subclass__(**kwargs)
         retired = sorted(set(cls.__dict__) & set(_RETIRED_TAB_NAMES_))
@@ -1344,23 +1344,23 @@ class Datatable(_Database_, Datastack):
         if tablet is None:
             return
         if isinstance(tablet, forward_property):
-            # Declared forward, its TABLET is each instance's -- and so is its BLOCK.
-            if 'BLOCK' not in cls.__dict__:
-                cls.BLOCK = tablet.named('BLOCK')
+            # Declared forward, its TABLET is each instance's -- and so is its DATABLOCK.
+            if 'DATABLOCK' not in cls.__dict__:
+                cls.DATABLOCK = tablet.named('DATABLOCK')
             return
-        if 'BLOCK' in cls.__dict__ and cls.BLOCK is not None:
-            if not (isinstance(tablet, type) and issubclass(tablet, cls.BLOCK)):
+        if 'DATABLOCK' in cls.__dict__ and cls.DATABLOCK is not None:
+            if not (isinstance(tablet, type) and issubclass(tablet, cls.DATABLOCK)):
                 raise TypeError(
                     f"{cls.__qualname__}.TABLET = {getattr(tablet, '__name__', tablet)!r} is not a "
-                    f"{cls.BLOCK.__name__}, the BLOCK it declares"
+                    f"{cls.DATABLOCK.__name__}, the DATABLOCK it declares"
                 )
         else:
-            cls.BLOCK = tablet
+            cls.DATABLOCK = tablet
 
-    def _type_entries_(self, specialization=None, *, with_block: bool = True) -> dict:
-        """A stack's entries, its BLOCK named for what a table's is: `TABLET=<fqcn>`."""
-        entries = super()._type_entries_(specialization, with_block=with_block)
-        return {('TAB' if k == 'BLOCK' else k): v for k, v in entries.items()}
+    def _identity_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
+        """A stack's entries, its DATABLOCK named for what a table's is: `TABLET=<fqcn>`."""
+        entries = super()._identity_entries_(specialization, with_datablock=with_datablock)
+        return {('TAB' if k in ('DATABLOCK', 'BLOCK') else k): v for k, v in entries.items()}
 
     def __init__(self,
                  *args,
@@ -1369,16 +1369,17 @@ class Datatable(_Database_, Datastack):
                  filter_built_tablets: bool = False,
                  use_tablet_specializations: 'bool | str | None' = None,
                  **kwargs):
-        # A table's blocks are its tablets, so use_tablet_specializations IS
-        # use_block_specializations -- either may be given, both if they agree.
-        block = kwargs.get('use_block_specializations')
+        # A table's datablocks are its tablets, so use_tablet_specializations IS
+        # use_datablock_specializations -- either may be given, both if they agree.
+        kwargs.update(Datastack._renamed_kwargs_(kwargs))
+        given = kwargs.get('use_datablock_specializations')
         if use_tablet_specializations is not None:
-            if block is not None and block != use_tablet_specializations:
+            if given is not None and given != use_tablet_specializations:
                 raise ValueError(
                     f"{type(self).__name__}: use_tablet_specializations={use_tablet_specializations!r} "
-                    f"and use_block_specializations={block!r} disagree; they are one setting"
+                    f"and use_datablock_specializations={given!r} disagree; they are one setting"
                 )
-            kwargs['use_block_specializations'] = use_tablet_specializations
+            kwargs['use_datablock_specializations'] = use_tablet_specializations
         super().__init__(*args, cache=cache, cache_limit=cache_limit, filter_built_tablets=filter_built_tablets, **kwargs)
 
     def __tablet__(self, idx: int, *, tag=None, **spec) -> Datatablet:
@@ -1389,7 +1390,7 @@ class Datatable(_Database_, Datastack):
         # No journal handed down: forming a tablet resolves nothing -- a tablet's
         # specializations are installed by its build(), and a table's build
         # hands its tablet-building callables the one journal it read.
-        tablet_specs = getattr(self, 'TABLET_SPECIALIZATIONS', None) or getattr(self, 'TABLET_SPECIALIZATION', None) or getattr(self, 'BLOCK_SPECIALIZATIONS', None) or getattr(self, 'BLOCK_SPECIALIZATION', None)
+        tablet_specs = getattr(self, 'TABLET_SPECIALIZATIONS', None) or getattr(self, 'TABLET_SPECIALIZATION', None) or getattr(self, 'DATABLOCK_SPECIALIZATIONS', None) or getattr(self, 'DATABLOCK_SPECIALIZATION', None)
         return self.TABLET(
             # The table's own url, RAW -- the specline it was given, not what
             # that resolved to -- so a relocatable table stays relocatable tablet
@@ -1406,16 +1407,16 @@ class Datatable(_Database_, Datastack):
             tag=tag if tag is not None else f"tab_{idx:06d}",
         )
 
-    def __block__(self, idx: int) -> Datatablet:
+    def __datablock__(self, idx: int) -> Datatablet:
         return self.__tablet__(idx)
 
     def __split__(self, *args, **kwargs):
         # A table that declares `tab_paths` in its own TOPICS -- the table
-        # topic from before the manifest -- gets the directory, empty: a topic declared and never
+        # topic from before the identity -- gets the directory, empty: a topic declared and never
         # there would read, to anything resolving a specialization of this
         # table later, as a build that has been cleared. Only when it is THIS
         # table's: under a redirection covering it, `path(ensure_dirpath=True)`
-        # refuses to create a directory inside another block's data.
+        # refuses to create a directory inside another datablock's data.
         if 'tab_paths' in self.topics() and 'tab_paths' in self.ownedtopics():
             self.path('tab_paths', ensure_dirpath=True)
         n = self.n_tablets
@@ -1425,21 +1426,21 @@ class Datatable(_Database_, Datastack):
         devices = getattr(self, '_devices', None) or getattr(self, 'devices', None)
         device_mapping = kwargs.get('device_mapping', None)
         if device_mapping is not None and isinstance(device_mapping, dict):
-            block_device = device_mapping.get('block_device', None)
+            datablock_device = device_mapping.get('datablock_device', None)
             makers = [
-                self.TabletMaker(self, idx, device=block_device[idx])
+                self.TabletMaker(self, idx, device=datablock_device[idx])
                 for idx in range(n)
             ]
         elif devices:
             n_workers = len(devices)
             chunk_boundaries = np.array_split(range(n), n_workers)
-            block_device = {}
+            datablock_device = {}
             for worker_idx, chunk in enumerate(chunk_boundaries):
                 dev = devices[worker_idx % len(devices)]
                 for idx in chunk:
-                    block_device[idx] = dev
+                    datablock_device[idx] = dev
             makers = [
-                self.TabletMaker(self, idx, device=block_device[idx])
+                self.TabletMaker(self, idx, device=datablock_device[idx])
                 for idx in range(n)
             ]
         else:
@@ -1564,24 +1565,24 @@ class Datatable(_Database_, Datastack):
         return super().read(*topicpath)
 
     def valid_tablet(self, i: int, validation: str | None = None) -> bool:
-        """Whether tablet *i* is valid: `Datastack.valid_block`, by tablet."""
-        return Datastack.valid_block(self, i, validation=validation)
+        """Whether tablet *i* is valid: `Datastack.valid_datablock`, by tablet."""
+        return Datastack.valid_datablock(self, i, validation=validation)
 
-    valid_block = valid_tablet
+    valid_datablock = valid_tablet
 
     def redirected_tablet(self, i: int) -> bool:
         """Return whether the tablet at index *i* is redirected."""
         return self.tablet(i).redirected()
 
-    redirected_block = redirected_tablet
+    redirected_datablock = redirected_tablet
 
     def valid_tablets(self, parallelization: str | None = None, n_workers: int | None = None, false_only: bool = False, true_only: bool = False, validation: str | None = None, **kwargs) -> pd.Series:
-        """Return a pandas Series of booleans, one per tablet, indicating validity (parallelized): `Datastack.valid_blocks`, by tablet."""
-        return self.valid_blocks(parallelization=parallelization, n_workers=n_workers, false_only=false_only, true_only=true_only, validation=validation, **kwargs)
+        """Return a pandas Series of booleans, one per tablet, indicating validity (parallelized): `Datastack.valid_datablocks`, by tablet."""
+        return self.valid_datablocks(parallelization=parallelization, n_workers=n_workers, false_only=false_only, true_only=true_only, validation=validation, **kwargs)
 
     def tablets_redirected(self, parallelization: str | None = None, n_workers: int | None = None, false_only: bool = False, true_only: bool = False, **kwargs) -> pd.Series:
-        """Whether each tablet is redirected: `Datastack.blocks_redirected`, by tablet."""
-        return self.blocks_redirected(parallelization=parallelization, n_workers=n_workers, false_only=false_only, true_only=true_only, **kwargs)
+        """Whether each tablet is redirected: `Datastack.datablocks_redirected`, by tablet."""
+        return self.datablocks_redirected(parallelization=parallelization, n_workers=n_workers, false_only=false_only, true_only=true_only, **kwargs)
 
     # The name `tablets_redirected` had first.
     redirected_tablets = tablets_redirected
@@ -1592,8 +1593,8 @@ class Datatable(_Database_, Datastack):
                                 journal=None,
                                 redirected_only: bool = False,
                                 **kwargs) -> pd.Series:
-        """Each tablet's `Redirection`, or None: `Datastack.get_block_redirections`, by tablet."""
-        return self.get_block_redirections(parallelization=parallelization, n_workers=n_workers,
+        """Each tablet's `Redirection`, or None: `Datastack.get_datablock_redirections`, by tablet."""
+        return self.get_datablock_redirections(parallelization=parallelization, n_workers=n_workers,
                                            journal=journal, redirected_only=redirected_only, **kwargs)
 
     def find_tablet_specializations(self,
@@ -1602,8 +1603,8 @@ class Datatable(_Database_, Datastack):
                                     journal=None,
                                     found_only: bool = False,
                                     **kwargs) -> pd.Series:
-        """`Datastack.find_block_specializations`, by tablet."""
-        return self.find_block_specializations(parallelization=parallelization, n_workers=n_workers,
+        """`Datastack.find_datablock_specializations`, by tablet."""
+        return self.find_datablock_specializations(parallelization=parallelization, n_workers=n_workers,
                                                journal=journal, found_only=found_only, **kwargs)
 
     def specialize_tablets(self,
@@ -1611,8 +1612,8 @@ class Datatable(_Database_, Datastack):
                            n_workers: int | None = None,
                            journal=None,
                            **kwargs) -> pd.Series | None:
-        """`Datastack.specialize_blocks`, by tablet."""
-        return self.specialize_blocks(parallelization=parallelization, n_workers=n_workers,
+        """`Datastack.specialize_datablocks`, by tablet."""
+        return self.specialize_datablocks(parallelization=parallelization, n_workers=n_workers,
                                       journal=journal, **kwargs)
 
     def UNSAFE_clear_tablet_redirections(self,
@@ -1621,8 +1622,8 @@ class Datatable(_Database_, Datastack):
                                          parallelization: str | None = None,
                                          n_workers: int | None = None,
                                          **kwargs) -> pd.Series:
-        """`Datastack.UNSAFE_clear_block_redirections`, by tablet."""
-        return self.UNSAFE_clear_block_redirections(OVERRIDE=OVERRIDE, parallelization=parallelization,
+        """`Datastack.UNSAFE_clear_datablock_redirections`, by tablet."""
+        return self.UNSAFE_clear_datablock_redirections(OVERRIDE=OVERRIDE, parallelization=parallelization,
                                                     n_workers=n_workers, **kwargs)
 
     def validate_tablets(self,
@@ -1633,7 +1634,7 @@ class Datatable(_Database_, Datastack):
                          true_only: bool = False,
                          **kwargs) -> pd.Series:
         """Return a pandas Series of booleans, one per tablet, indicating validation result (parallelized)."""
-        return self.validate_blocks(
+        return self.validate_datablocks(
             parallelization=parallelization,
             n_workers=n_workers,
             work_stealing=work_stealing,
@@ -1644,11 +1645,11 @@ class Datatable(_Database_, Datastack):
 
     def find_tablets(self, signature=None, *patterns, tag=None, path=None, parallelization: str | None = None, n_workers: int | None = None, work_stealing: bool | None = None, **kwargs) -> list[int]:
         """Return a list of indices of all tablets matching the given signature, tag, and/or path pattern(s) (parallelized)."""
-        return self.find_blocks(signature, *patterns, tag=tag, path=path, parallelization=parallelization, n_workers=n_workers, work_stealing=work_stealing, **kwargs)
+        return self.find_datablocks(signature, *patterns, tag=tag, path=path, parallelization=parallelization, n_workers=n_workers, work_stealing=work_stealing, **kwargs)
 
     def tablet_buildjournal(self, **kwargs) -> BuildJournalFrame | None:
         """Return the BuildJournalFrame for child tablets, or None if no tablets exist or journal fails to load."""
-        return self.block_buildjournal(**kwargs)
+        return self.datablock_buildjournal(**kwargs)
 
     def valid_slice(self, slice) -> bool:
         return all(
@@ -1656,10 +1657,10 @@ class Datatable(_Database_, Datastack):
         )
 
     def tablet(self, idx: int) -> Datatablet:
-        return self.block(idx)
+        return self.datablock(idx)
 
     def tablets(self) -> list:
-        return self.blocks()
+        return self.datablocks()
 
     def datastream(self, slice, **kwargs) -> StreamingDataset:
         self.slice_names((slice,))
@@ -1691,13 +1692,13 @@ class Datatable(_Database_, Datastack):
 
     @property
     def tablet_redirections(self) -> pd.Series:
-        """`Datastack.block_redirections`, by tablet."""
-        return self.block_redirections
+        """`Datastack.datablock_redirections`, by tablet."""
+        return self.datablock_redirections
 
     @property
     def use_tablet_specializations(self):
-        """`use_block_specializations`, by its table name."""
-        return getattr(self, 'use_block_specializations', None)
+        """`use_datablock_specializations`, by its table name."""
+        return getattr(self, 'use_datablock_specializations', None)
 
     @property
     def n_tablets(self) -> int:
@@ -1706,7 +1707,7 @@ class Datatable(_Database_, Datastack):
         )
 
     @property
-    def n_blocks(self) -> int:
+    def n_datablocks(self) -> int:
         return self.n_tablets
 
     # 4. Helpers -----------------------------------------------------------
@@ -1716,7 +1717,7 @@ class Datatable(_Database_, Datastack):
         """Own TOPICS segments -- plus, in a sentinel declaration, the TABLET's slices.
 
         A table's slices are the TABLET's declaration and not the table's, and a
-        block has no business carrying another's topics in its own identity: the
+        datablock has no business carrying another's topics in its own identity: the
         TABLET is already part of this table, so a differently-sliced TABLET is already
         a different table. A table that declares its own topics with the markers
         carries only its own.
@@ -1749,8 +1750,8 @@ class Datatable(_Database_, Datastack):
             slice_segments = ()
         return own + slice_segments
 
-    def _block_class_(self):
-        return getattr(self, 'BLOCK', None) or getattr(self, 'TABLET', None)
+    def _datablock_class_(self):
+        return getattr(self, 'DATABLOCK', None) or getattr(self, 'TABLET', None)
 
     def _read_slice_(self, slice, *, tablets=None, **kwargs):
         indices = range(self.n_tablets) if tablets is None else tablets
@@ -1787,7 +1788,7 @@ class Datacollator(Datablock):
     `recursive` says whether the slices may be the table's UPSTREAM ones --
     a `Featuretablet`'s samples, say, rather than its `features`. Off unless
     turned on: `slices(table)` refuses a slice the table only borrows, so
-    reading across blocks is something a collator declares, not something it
+    reading across datablocks is something a collator declares, not something it
     drifts into.
     """
 
@@ -2065,10 +2066,10 @@ class Layered:
     `features` and borrows the sample slices of the `Datatablet` it was built
     from; `Featuretable` does the same over a `Datatable`. Both answer
     `dataset()` and `data()` for either, so both need the same three things:
-    work out which block owns a requested slice, keep the caller's order, and
-    refuse a name that two blocks both claim.
+    work out which datablock owns a requested slice, keep the caller's order, and
+    refuse a name that two datablocks both claim.
 
-    The upstream is `upstream`: a block of the same kind -- a tablet's a
+    The upstream is `upstream`: a datablock of the same kind -- a tablet's a
     tablet, a table's a table -- that this one was built from. It is the VAR
     field `upstream`, or, for a mapped table or a part, whose identity its
     map and source already fix, its source's upstream pulled back along the
@@ -2099,15 +2100,15 @@ class Layered:
                 skip_none=True,
                 zip_validator=None,
                 **kwargs):
-        """The requested slices -- this block's and the upstream block's -- zipped.
+        """The requested slices -- this datablock's and the upstream datablock's -- zipped.
 
         Keyed exactly as `_Database_.dataset()`, so a row is
         `{'features': {layer: value}, sample_slice: {column: value}, ...}`.
 
-        *shared* defaults to this block's `shared_upstream_column`, and
+        *shared* defaults to this datablock's `shared_upstream_column`, and
         *validate_shared* to True when it does -- so whether the features are
         still paired with the samples they were computed from is settled by
-        whoever built the block, once, rather than by every consumer of it. A
+        whoever built the datablock, once, rather than by every consumer of it. A
         column only one of the sources read carries is refused: it would be
         compared against nothing and read as checked.
         """
@@ -2164,12 +2165,12 @@ class Layered:
     def _shared_defaults_(self, shared, validate_shared):
         """As `_Database_._shared_defaults_`, from `shared_upstream_column` first.
 
-        This block's alignment question spans two blocks -- is feature row *i*
+        This datablock's alignment question spans two datablocks -- is feature row *i*
         the features OF sample row *i*? -- so the column that answers it is one
-        the upstream slice holds and this block carried through when it was
-        built. That is a different declaration from the columns this block's own
+        the upstream slice holds and this datablock carried through when it was
+        built. That is a different declaration from the columns this datablock's own
         slices share, and it takes precedence over it, since a zip that reaches
-        across the two blocks is the one where drift is possible.
+        across the two datablocks is the one where drift is possible.
         """
         declared = getattr(self, 'shared_upstream_column', None)
         if shared is None and declared is not None:
@@ -2178,29 +2179,29 @@ class Layered:
                 validate_shared = True
         return super()._shared_defaults_(shared, validate_shared)
 
-    def _upstream_block_(self):
+    def _upstream_datablock_(self):
         return self.var.upstream
 
     @property
     def upstream(self):
-        """The block it reads upstream of: its VAR's `upstream`, or, for a mapped table or a part, its source's upstream pulled back along the same map."""
-        return self._upstream_block_()
+        """The datablock it reads upstream of: its VAR's `upstream`, or, for a mapped table or a part, its source's upstream pulled back along the same map."""
+        return self._upstream_datablock_()
 
     def slices(self, recursive: bool = False):
-        """This block's own slices; *recursive*, those of its upstream chain after them."""
+        """This datablock's own slices; *recursive*, those of its upstream chain after them."""
         own = super().slices()
         return own if not recursive else tuple(own) + tuple(self._upstream_slices_())
 
     def _upstream_slices_(self) -> dict:
-        """Map of slice_name -> owner_block for all available slices across the upstream chain."""
+        """Map of slice_name -> owner_datablock for all available slices across the upstream chain."""
         owners = {}
-        curr = self._upstream_block_()
+        curr = self._upstream_datablock_()
         while curr is not None:
             for s in curr.slices():
                 if s not in owners:
                     owners[s] = curr
-            if hasattr(curr, '_upstream_block_'):
-                curr = curr._upstream_block_()
+            if hasattr(curr, '_upstream_datablock_'):
+                curr = curr._upstream_datablock_()
             else:
                 break
         return owners
@@ -2217,10 +2218,10 @@ class Layered:
         return [slice_spec(item) for item in items]
 
     def _route_(self, slice_columns, upstream=None):
-        """Resolve a request into an ordered `[(block, slice, columns)]` list.
+        """Resolve a request into an ordered `[(datablock, slice, columns)]` list.
 
-        Raises when an upstream block declares a slice this block also owns.
-        Rows are keyed by slice name, so two blocks claiming one name have no
+        Raises when an upstream datablock declares a slice this datablock also owns.
+        Rows are keyed by slice name, so two datablocks claiming one name have no
         way to both appear in a row -- and silently preferring either one is
         how a caller ends up reading features while believing it asked for
         samples.
@@ -2234,7 +2235,7 @@ class Layered:
         if clash:
             raise KeyError(
                 f"{what}: upstream declares slice(s) "
-                f"{clash}, which this block also owns ({list(own)}). A row is "
+                f"{clash}, which this datablock also owns ({list(own)}). A row is "
                 f"keyed by slice name and cannot hold both -- rename the "
                 f"upstream slice."
             )

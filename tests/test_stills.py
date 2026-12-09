@@ -207,7 +207,7 @@ class TestIdentity:
         Every trained still is addressed by these hashes; a change that moves
         them strands every checkpoint written under the old ones. The values
         were computed before the split, from the same specs. Since dbx
-        2026-12-08 a nested block's type is in its container's identity: each
+        2026-12-08 a nested datablock's identity is in its container's identity: each
         is the still as hashed before (`legacy=['children']`), which it tries
         of itself.
         """
@@ -1356,7 +1356,7 @@ class TestACheckRunDoesNotContinueAnything:
         """It loads weights at step 0 -- initialisation, not continuation --
         so a check still exercises the weight load, which is most of its job."""
         still = _toy(tmp_path, check_run=True)
-        monkeypatch.setattr(type(still), '_warm_start_block_', lambda self: None)
+        monkeypatch.setattr(type(still), '_warm_start_datablock_', lambda self: None)
         monkeypatch.setattr(type(still).VAR, 'ckpt_builder', '/warm.ckpt', raising=False)
         object.__setattr__(still.var, 'ckpt_builder', '/warm.ckpt')
         ckpt, own, warm = still._resolve_resume_ckpt_()

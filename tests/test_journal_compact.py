@@ -80,7 +80,7 @@ def _dirs(root):
 
 
 def test_compact_removes_the_directories_it_empties(lake):
-    """Each block's journal directories go with its entries; its data, and the directories holding it, stay."""
+    """Each datablock's journal directories go with its entries; its data, and the directories holding it, stay."""
     for n in range(3):
         Leaf(spec={'n': n}).build()
     anchordir = os.path.join(lake, Leaf().anchor)
@@ -91,7 +91,7 @@ def test_compact_removes_the_directories_it_empties(lake):
     assert all(not os.path.isdir(d) for d in entry_dirs if d != os.path.dirname(compacted))
     assert not [d for d, sub, fs in os.walk(anchordir) if not sub and not fs], "no directory left empty"
     for n in range(3):
-        assert open(Leaf(spec={'n': n}).path('x')).read() == str(n), "the blocks' data is not touched"
+        assert open(Leaf(spec={'n': n}).path('x')).read() == str(n), "the datablocks' data is not touched"
     assert os.path.isfile(compacted)
 
 
@@ -142,7 +142,7 @@ def test_the_anchors_default_to_every_anchor(lake):
 
 
 def test_a_redirection_is_compacted_and_still_found(lake):
-    """An entry recording a redirection is compacted like any other: a block finds its own by hash."""
+    """An entry recording a redirection is compacted like any other: a datablock finds its own by hash."""
     src, dst = Leaf(spec={'n': 1}), Leaf(spec={'n': 2})
     src.build()
     dst.UNSAFE_redirect(paths=src.paths(), OVERRIDE=True)
@@ -155,7 +155,7 @@ def test_a_redirection_is_compacted_and_still_found(lake):
 
 
 def test_read_hash_reads_a_compacted_journal(lake):
-    """Its entries moved into the compacted file, a block is still found by its hash -- and only its rows are read."""
+    """Its entries moved into the compacted file, a datablock is still found by its hash -- and only its rows are read."""
     for n in range(3):
         Leaf(spec={'n': n}).build()
     leaf = Leaf(spec={'n': 1})
@@ -256,7 +256,7 @@ class Holder(Datablock):
 
 
 def test_a_nested_past_composes_through_a_compacted_journal(lake):
-    """A block finds its build through a nested block's past whose own journal was compacted."""
+    """A datablock finds its build through a nested datablock's past whose own journal was compacted."""
     built = Holder(spec={'leaf': Leaf(spec={'n': 3}).build()}).build()
     now = Holder(spec={'leaf': Grown(spec={'n': 3})})
     assert now.hash != built.hash

@@ -153,7 +153,7 @@ rather than constructing them directly.  (Requiring them rather than defaulting
 them is also what leaves a subclass free to default *its* fields — a dataclass
 forbids a non-default field after a defaulted one.)
 
-`__tablet__` is `Datastack.__block__` for tables — the same hook, at the same
+`__tablet__` is `Datastack.__datablock__` for tables — the same hook, at the same
 point, running inside the worker for the same reason.  Nothing about a tablet is
 special; what `super().__tablet__` adds is only the placement a tablet cannot be
 correct without: the url under `tablets`, `table`/`tablet_idx` in the spec, and the
@@ -288,8 +288,8 @@ every access across the whole table and almost every batch needs a shard that
 is not in the local cache — the cache can only help if consecutive accesses
 land in the same few shards.
 
-`table.sampler()` returns a `BlockShuffleSampler`: it shuffles contiguous
-*blocks* of the index space, and within each block, so the working set stays a
+`table.sampler()` returns a `ChunkShuffleSampler`: it shuffles contiguous
+*chunks* of the index space, and within each chunk, so the working set stays a
 handful of shards while both orders are still randomised every epoch.
 
 ```python
@@ -302,18 +302,18 @@ val = DataLoader(table.dataset(),
                  batch_size=32)
 ```
 
-The block size defaults to the table's **own shard capacity**
+The chunk size defaults to the table's **own shard capacity**
 (`table.samples_per_shard()`, read off the merged index without downloading
 anything).  That is the reason this lives on the table: a caller passing a
 constant is guessing at a number the storage already determines — guess high
 and reads scatter across shards, guess low and the shuffle shrinks for no
-gain.  Pass `block_size=` to override.
+gain.  Pass `chunk_size=` to override.
 
 `fixed_epoch=True` for validation: otherwise `set_epoch` reshuffles which
 samples a capped validation run scores against, and val loss at one step stops
 being comparable to val loss at another.
 
-For mid-epoch resume, `BlockShuffleSampler` has `state_dict()`/
+For mid-epoch resume, `ChunkShuffleSampler` has `state_dict()`/
 `load_state_dict()`, and `ResumableDataLoader` surfaces them on the loader —
 which is where trainers look. Resume is approximate: with `num_workers > 0`
 the sampler runs ahead of what was consumed by up to
@@ -399,7 +399,7 @@ resamples per shard and must stay unset.
 
 Everything a subclass is meant to touch, and nothing else.  The `__dunder__`
 methods are the override points, matching the `Datablock`/`Datastack`
-convention (`__build__`, `__read__`, `__block__`); a leading underscore means
+convention (`__build__`, `__read__`, `__datablock__`); a leading underscore means
 internal, and a plain name means it is for calling, not overriding.
 
 ### `Datatablet`

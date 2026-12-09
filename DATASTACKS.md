@@ -29,7 +29,7 @@ The datablock knows nothing about parallelism — it just builds one piece of wo
 
 ```python
 class MyStack(Datastack):
-    BLOCK = MyDatablock                                     # REQUIRED (a warning, for now)
+    DATABLOCK = MyDatablock                                     # REQUIRED (a warning, for now)
 
     @dataclass
     class VAR(Datablock.VAR):
@@ -38,10 +38,10 @@ class MyStack(Datastack):
         shard_size: int = 100
 
     @property
-    def n_blocks(self) -> int:                          # REQUIRED
+    def n_datablocks(self) -> int:                          # REQUIRED
         return math.ceil(self.var.n_items / self.var.shard_size)
 
-    def __block__(self, idx: int) -> Datablock:         # REQUIRED
+    def __datablock__(self, idx: int) -> Datablock:         # REQUIRED
         """Return datablock `idx`.  This runs INSIDE the worker."""
         return MyDatablock(
             url=self.url,
@@ -57,13 +57,13 @@ class MyStack(Datastack):
     # def __stack__(self):  ...   # post-build (e.g. concatenate datablock outputs)
 ```
 
-`BLOCK` declares what the stack holds: every `block(i)` is checked to be one
+`DATABLOCK` declares what the stack holds: every `datablock(i)` is checked to be one
 as it is formed. It does not locate anything -- a datablock's journal is under
-that datablock's own url and anchor. A `Datatable`'s `TABLET` is its `BLOCK`, so a
-table declares nothing more. A stack with no `BLOCK` warns (`FutureWarning`);
+that datablock's own url and anchor. A `Datatable`'s `TABLET` is its `DATABLOCK`, so a
+table declares nothing more. A stack with no `DATABLOCK` warns (`FutureWarning`);
 it will be required.
 
-**Required:** `n_blocks` (property) and `__block__(idx)` (method).
+**Required:** `n_datablocks` (property) and `__datablock__(idx)` (method).
 **Optional:** `__split__()` and `__stack__()`.
 
 ## VAR vs Runtime Parameters
@@ -84,11 +84,11 @@ workers (threads/processes/actors) where those args may not be serializable.
 Shared state reaches datablocks through three mechanisms:
 
 1. **Through `spec`** (all backends) — Pass shared config fields from the
-   stack's spec into each datablock's spec during `__block__()`.  This is the
+   stack's spec into each datablock's spec during `__datablock__()`.  This is the
    primary mechanism and always works because spec values are simple data.
 
    ```python
-   def __block__(self, idx):
+   def __datablock__(self, idx):
        return MyDatablock(url=self.url, spec=dict(
            idx=idx,
            source_path=self.var.source_path,  # forwarded from stack config
@@ -97,13 +97,13 @@ Shared state reaches datablocks through three mechanisms:
 
 2. **Through `__split__()` + ad hoc attributes** (multithreading only) —
    Compute expensive shared state once and store it on `self`.  Since
-   `__block__` receives `self`, it can read these attributes:
+   `__datablock__` receives `self`, it can read these attributes:
 
    ```python
    def __split__(self):
        self._index = build_expensive_index(self.var.source_path)
 
-   def __block__(self, idx):
+   def __datablock__(self, idx):
        chunk = self._index[idx]
        return MyDatablock(url=self.url, spec=dict(idx=idx, keys=chunk))
    ```
@@ -122,7 +122,7 @@ Shared state reaches datablocks through three mechanisms:
        index = build_expensive_index(self.var.source_path)
        write_frame(index, os.path.join(self._url_, '_split_index.parquet'))
 
-   def __block__(self, idx):
+   def __datablock__(self, idx):
        return MyDatablock(url=self.url, spec=dict(
            idx=idx,
            index_path=os.path.join(self._url_, '_split_index.parquet'),
@@ -146,8 +146,8 @@ def __split__(self):
     # Precompute each datablock's boundaries and write a manifest to disk
     # so workers (including multiprocessing) can read it back.
     manifest = []
-    for idx in range(self.n_blocks):
-        bag = source_clip.block(idx)
+    for idx in range(self.n_datablocks):
+        bag = source_clip.datablock(idx)
         manifest.append({
             'idx': idx,
             'tag': bag.tag,
@@ -156,17 +156,17 @@ def __split__(self):
         })
     write_frame(
         pd.DataFrame(manifest),
-        os.path.join(self._url_, '_block_manifest.parquet'),
+        os.path.join(self._url_, '_datablock_manifest.parquet'),
     )
 ```
 
 The resulting manifest survives serialization (it's on disk) and gives each
 datablock a lightweight handle to its input without re-evaluating the full
-source collection.  `__block__` reads back just its row:
+source collection.  `__datablock__` reads back just its row:
 
 ```python
-def __block__(self, idx):
-    manifest = read_frame(os.path.join(self._url_, '_block_manifest.parquet'))
+def __datablock__(self, idx):
+    manifest = read_frame(os.path.join(self._url_, '_datablock_manifest.parquet'))
     row = manifest.iloc[idx]
     return MyBag(url=self.url, spec=dict(
         idx=idx,
@@ -179,9 +179,9 @@ def __block__(self, idx):
 Between `__split__()` and `__stack__()`, `Datastack.__build__` fans out datablock
 construction to an **executor** — a pool of workers (threads, processes, or
 Ray actors, controlled by the `parallelization=` kwarg).  Each worker receives
-a chunk of `BlockMaker` callables and a copy of the `stack` object.  In
+a chunk of `DatablockMaker` callables and a copy of the `stack` object.  In
 multiprocessing, `stack` is pickled once per worker and deserialized into a
-single instance that is **reused for every BlockMaker call in that worker's
+single instance that is **reused for every DatablockMaker call in that worker's
 chunk** (see "Context Distribution" below).
 
 This creates a natural place to cache expensive resources: if a datablock needs a
@@ -189,7 +189,7 @@ GPU model, you want to load it **once** and reuse it across all datablocks in th
 same worker.  The strategy differs by execution mode:
 
 **Inline mode** — `__split__` creates the resource in the main process and
-stores it on `self`.  Since there's no serialization, `BlockMaker.__call__`
+stores it on `self`.  Since there's no serialization, `DatablockMaker.__call__`
 reads it directly:
 
 ```python
@@ -202,18 +202,18 @@ def __split__(self):
 ```
 
 **Multiprocessing mode** — `self._shared_evaluator` is dropped by pickling,
-so `BlockMaker.__call__` lazily creates the evaluator **once per worker** and
+so `DatablockMaker.__call__` lazily creates the evaluator **once per worker** and
 caches it on the `stack` context object (which is shared across all
-BlockMaker calls within a worker — see "BlockMaker device pinning" below):
+DatablockMaker calls within a worker — see "DatablockMaker device pinning" below):
 
 ```python
-class BlockMaker(Datastack.BlockMaker):
+class DatablockMaker(Datastack.DatablockMaker):
     def __init__(self, idx, *, device="cuda"):
         super().__init__(idx)
         self.device = device
 
     def __call__(self, stack, *, build=True):
-        dblk = stack.__block__(self.idx, device=self.device)
+        dblk = stack.__datablock__(self.idx, device=self.device)
         if build:
             # Reuse evaluator: inline gets it from __split__,
             # multiprocessing gets it from worker-local cache.
@@ -244,7 +244,7 @@ class MyBag(Datablock):
 | Execution mode  | Where evaluator is created    | How many loads             |
 |-----------------|-------------------------------|---------------------------|
 | Inline          | `__split__()` in main process | 1 total                   |
-| Multiprocessing | `BlockMaker.__call__` lazily  | 1 per worker (not per datablock) |
+| Multiprocessing | `DatablockMaker.__call__` lazily  | 1 per worker (not per datablock) |
 
 ### `__stack__()` — Building a Unified Index
 
@@ -256,10 +256,10 @@ access over the full collection without materializing every datablock:
 def __stack__(self):
     # Collect per-datablock metadata into a unified index.
     index = []
-    for i in range(self.n_blocks):
-        bag = self.block(i)
+    for i in range(self.n_datablocks):
+        bag = self.datablock(i)
         index.append({
-            'block_idx': i,
+            'datablock_idx': i,
             'tag': bag.tag,
             'n_samples': len(bag),
             'path': bag._url_,
@@ -278,7 +278,7 @@ that `len(clip)` works without loading every bag:
 ```python
 # databits.py — Clip.__stack__
 def __stack__(self):
-    bag_lens = [len(self.block(i)) for i in range(self.n_blocks)]
+    bag_lens = [len(self.datablock(i)) for i in range(self.n_datablocks)]
     dbx.write_npz(self.path('bag_lens', ensure_dirpath=True), bag_lens=bag_lens)
 ```
 
@@ -305,14 +305,14 @@ stack.build()
 flowchart LR
     subgraph "stack.build() → __build__"
         A["__split__()"] --> B
-        B["BlockMaker(0..N-1)"] --> C
+        B["DatablockMaker(0..N-1)"] --> C
         C["executor.exec_callables(\n  makers, stack, build=True)"] --> D
         D["__stack__()"]
     end
 
     subgraph "each worker"
         E["maker(stack, build=True)"] --> F
-        F["stack.__block__(idx)"] --> G
+        F["stack.__datablock__(idx)"] --> G
         G["dblk.build()"] --> H
         H["del dblk; gc.collect()"]
     end
@@ -323,8 +323,8 @@ flowchart LR
     style G fill:#2f855a,stroke:#68d391,color:#e2e8f0
 ```
 
-`BlockMaker` is a lightweight callable holding just an index.  It defers both
-datablock construction (`__block__`) and building into the worker — the main process
+`DatablockMaker` is a lightweight callable holding just an index.  It defers both
+datablock construction (`__datablock__`) and building into the worker — the main process
 never instantiates N full Datablocks.
 
 ## Context Distribution
@@ -353,11 +353,11 @@ For threads, `stack` is shared memory.  For processes, it is pickled once per wo
 
 Most Datastacks don't need multi-GPU — `parallelization='multiprocessing'`
 with CPU workers is often sufficient.  When you do need GPU parallelism, pin
-devices on the `BlockMaker`.
+devices on the `DatablockMaker`.
 
-### BlockMaker device pinning
+### DatablockMaker device pinning
 
-Override `BlockMaker` to carry a device assignment and lazily cache expensive
+Override `DatablockMaker` to carry a device assignment and lazily cache expensive
 resources per worker.  The executor splits makers into **contiguous chunks**
 via `np.array_split` — one chunk per worker.  Assign the device per worker
 chunk, not per datablock index, to avoid GPU thrashing.
@@ -365,14 +365,14 @@ chunk, not per datablock index, to avoid GPU thrashing.
 > [!NOTE]
 > **Why worker-local caching works:** Within a worker, `_run_items_` passes
 > the **same** `ctx_args` (containing `stack`) to every callable in the
-> chunk.  So any attribute set on `stack` by the first BlockMaker persists
+> chunk.  So any attribute set on `stack` by the first DatablockMaker persists
 > for all subsequent ones — enabling lazy init with `hasattr` guards.
 
 ```python
 class MyClip(Datastack):
-    BLOCK = MyClipBlock
+    DATABLOCK = MyClipDatablock
 
-    class BlockMaker(Datastack.BlockMaker):
+    class DatablockMaker(Datastack.DatablockMaker):
         def __init__(self, idx, *, device="cuda"):
             super().__init__(idx)
             self.device = device          # survives pickling
@@ -384,9 +384,9 @@ class MyClip(Datastack):
             else:
                 if not hasattr(stack, '_worker_source_clip'):
                     stack._worker_source_clip = stack.var.source_clip  # eval ONCE
-                source = stack._worker_source_clip.block(self.idx)     # lazy
+                source = stack._worker_source_clip.datablock(self.idx)     # lazy
 
-            dblk = stack.__block__(self.idx, device=self.device)
+            dblk = stack.__datablock__(self.idx, device=self.device)
             if stack._keyby_given_():       # a stack at its KEYBY leaves each datablock its own
                 dblk.keyby = stack.keyby
             if build:
@@ -413,18 +413,18 @@ class MyClip(Datastack):
         if inline:
             self._shared_evaluator = self.var.factory.evaluator(device=devices[0])
             self._precomputed_sources = [
-                self.var.source_clip.block(i) for i in range(self.n_blocks)
+                self.var.source_clip.datablock(i) for i in range(self.n_datablocks)
             ]
 
         # Mirror the executor's chunking to assign device per worker.
-        chunks = np.array_split(range(self.n_blocks), n_workers)
-        block_device = {}
+        chunks = np.array_split(range(self.n_datablocks), n_workers)
+        datablock_device = {}
         for w, chunk in enumerate(chunks):
             for idx in chunk:
-                block_device[idx] = devices[w]
+                datablock_device[idx] = devices[w]
 
-        makers = [self.BlockMaker(idx, device=block_device[idx])
-                  for idx in range(self.n_blocks)]
+        makers = [self.DatablockMaker(idx, device=datablock_device[idx])
+                  for idx in range(self.n_datablocks)]
         executor = self.executor_cls(
             n_workers=n_workers,
             tag=f"BUILDING {len(makers)} datablocks [{self.__class__.__name__}]",
@@ -448,7 +448,7 @@ class MyClip(Datastack):
 This eliminates two common performance traps:
 - **O(N²) source formation** — without caching, each datablock re-evaluates its
   quoted spec, re-forming the entire source collection.  With worker-local
-  caching, the source clip is evaluated once per worker, then `.block(idx)`
+  caching, the source clip is evaluated once per worker, then `.datablock(idx)`
   lazily resolves individual items.
 - **Per-datablock model reload** — without caching, each datablock instantiates its own
   evaluator (loading model weights from disk).  With worker-local caching, one
@@ -476,7 +476,7 @@ class MyBag(Datablock):
 A datablock's **children** are what it is built on: its VAR subtrees -- the
 datablocks its VAR holds, and theirs, down to the leaves -- and, for a stack, its
 datablocks. Both have identities of their own, and either can move to a new hash
-while the datablock above it keeps its own. Change a stack's `BLOCK`'s `TOPICS`
+while the datablock above it keeps its own. Change a stack's `DATABLOCK`'s `TOPICS`
 or `VERSION` and every datablock of the stack moves; the stack, and whatever is
 built on it, do not. They are still valid, and the datablocks are not built.
 
@@ -502,9 +502,10 @@ this tablet is not valid: it was never built, but a specialization resolves for 
 and was never adopted
 ```
 
-A stack checks its datablocks against its datablocks' manifest, a sample of them by
+A stack checks its datablocks against its roll, `.datablocks/roll` (`.blocks/manifest` until
+2026-12-08), a sample of them by
 default (`validation='cross_check'`). A datablock whose path no longer matches the
-manifest invalidates the cross-check, and every datablock is then asked. Where
+roll invalidates the cross-check, and every datablock is then asked. Where
 nothing moved, this costs forming a sample of the datablocks. Children that are not
 valid and whose specializations do not resolve stay unbuilt: their data is
 computed only by `deep=True`, or a build of the datablock itself.
@@ -513,10 +514,10 @@ computed only by `deep=True`, or a build of the datablock itself.
 
 | Issue | Cause | Fix |
 |-------|-------|-----|
-| `AttributeError` on `self._foo` in worker | Ad-hoc attrs dropped by `__getstate__` | Store on `BlockMaker`, use `spec`, or write to disk |
+| `AttributeError` on `self._foo` in worker | Ad-hoc attrs dropped by `__getstate__` | Store on `DatablockMaker`, use `spec`, or write to disk |
 | Hash changes when `device` added to VAR | Runtime params in VAR affect identity | Keep them as `__init__` kwargs only |
 | Per-datablock model reload in multiprocessing | No evaluator caching across datablocks in a worker | Worker-local caching via `hasattr` on `stack` |
-| O(N²) source formation | Each datablock re-evaluates quoted spec for source clip | Cache source clip on `stack`, use `.block(idx)` |
+| O(N²) source formation | Each datablock re-evaluates quoted spec for source clip | Cache source clip on `stack`, use `.datablock(idx)` |
 | OOM with multi-GPU | Round-robin `idx % n_devices` → workers switch GPUs | Use worker-chunk alignment |
 | CUDA context errors in multiprocessing | Shared evaluator across process boundaries | Each worker loads its own evaluator |
 | `spawn` vs `fork` deadlocks | `fork` + CUDA = deadlocks | Default is `spawn`; use `multiprocessing_start_method` |

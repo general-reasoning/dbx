@@ -1,9 +1,9 @@
 """
-Constructing a block writes nothing; only build() alters the datalake.
+Constructing a datablock writes nothing; only build() alters the datalake.
 
 A specialization used to be installed -- redirected, and recorded in a
-`.redirection` marker and a journal entry -- as a block was CONSTRUCTED. So
-merely forming a block, or asking whether it was valid, wrote to the lake, and
+`.redirection` marker and a journal entry -- as a datablock was CONSTRUCTED. So
+merely forming a datablock, or asking whether it was valid, wrote to the lake, and
 paid a journal read for it. Construction is declarative now: resolving and
 installing are build()'s, which the caller sanctions by calling it.
 """
@@ -36,12 +36,12 @@ def _lake(root):
 def test_constructing_and_asking_writes_nothing(tmp_path):
     v1(tmp_path).build()                                  # an older, narrower build
     before = _lake(tmp_path)
-    block = v2(tmp_path)                                  # which it could adopt
-    block.valid()
-    block.redirected_topics()
-    block.specializations()
-    block.find_specialization()
-    assert block.redirected_topics() == []
+    dblk = v2(tmp_path)                                  # which it could adopt
+    dblk.valid()
+    dblk.redirected_topics()
+    dblk.specializations()
+    dblk.find_specialization()
+    assert dblk.redirected_topics() == []
     assert _lake(tmp_path) == before
 
 
@@ -59,8 +59,8 @@ def test_a_table_and_its_tablets_are_formed_and_queried_without_writing(tmp_path
 
 def test_building_is_what_adopts(tmp_path):
     v1(tmp_path).build()
-    block = v2(tmp_path)
-    assert block.redirected_topics() == []
-    block.build()
-    assert block.redirected_topics() == ['spectra']
+    dblk = v2(tmp_path)
+    assert dblk.redirected_topics() == []
+    dblk.build()
+    assert dblk.redirected_topics() == ['spectra']
     assert v2(tmp_path).redirected_topics() == ['spectra']     # recorded, for every later one

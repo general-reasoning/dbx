@@ -110,7 +110,7 @@ class Run:
     """A launched run: its `status`, `wait`, `logs`, `cancel`. `id` is None when nothing was launched (dry run, or `skipped`).
 
     *on* is what its submission is journaled on: the pipeline that launched it (in the `PipeJournal`),
-    or the datablock a bare command was given (`dbx.kube.KubeCluster.submit(..., block=)`); None for neither.
+    or the datablock a bare command was given (`dbx.kube.KubeCluster.submit(..., datablock=)`); None for neither.
 
     A kind implements `_status_` -- 'pending', 'running', 'complete', 'failed' -- `_logs_` and `_cancel_`.
     """
@@ -308,7 +308,7 @@ class Runs(list):
     a run found over is closed by `dash` or `wait`, not by being printed. Its columns are
     `COLUMNS`; `dash()` has them all, and what the run journaled where it ran.
     """
-    COLUMNS = ['run', 'cluster', 'method', 'status', 'reason', 'submitted', 'elapsed']
+    COLUMNS = ['run', 'tag', 'cluster', 'method', 'status', 'reason', 'submitted', 'elapsed']
 
     def __getitem__(self, i):
         out = super().__getitem__(i)
@@ -318,7 +318,7 @@ class Runs(list):
         if not self:
             return 'Runs([])'
         df = self.dash(pod=False, close=False)[self.COLUMNS]
-        return df.assign(submitted=df['submitted'].dt.strftime('%Y-%m-%d %H:%M'),
+        return df.assign(tag=df['tag'].fillna(''), submitted=df['submitted'].dt.strftime('%Y-%m-%d %H:%M'),
                          elapsed=df['elapsed'].map(_hms_)).to_string()
 
     def resubmit(self, **overrides) -> 'Runs':
@@ -340,8 +340,10 @@ class Runs(list):
     def dash(self, *, live: bool = True, pod: bool = True, close: bool = True) -> pd.DataFrame:
         """These runs as a table, row `i` being `self[i]` -- what the submitter saw, and with *pod* what the run itself journaled.
 
-        One row per run: `run, cluster, entry, method, status, reason, submitted, started, ended, observed,
-        elapsed, outcome, event`; `entry` is the key of the pipeline's entry it built; `reason`, why a pending one
+        One row per run: `run, tag, cluster, entry, method, status, reason, submitted, started, ended, observed,
+        elapsed, outcome, event`; `tag` is the pipeline's -- `module.fn:preset`, which preset ran -- from the
+        record, or for a record from before it was kept there, from the quote its expression evaluates;
+        `entry` is the key of the pipeline's entry it built; `reason`, why a pending one
         is not running, where its kind says (`reason`: a Kubernetes run's Kueue message, or its pods').
         - From the submitter's journal: `submitted` (`job:submit`), and for a closed run `event`
           (`job:complete`, `job:fail`, `job:cancel`) and when it was `observed`. `status` is that
@@ -373,14 +375,14 @@ class Runs(list):
                 elapsed = until - submitted if until is not None else None
             m = re.search(r"\.entry\.(\w+)\(|dbx\.cluster\.(verify)\(", run.record.get('expression') or '')
             method = run.record.get('method') or ((m.group(1) or m.group(2)) if m else None)
-            rows.append(dict(run=run.id, cluster=run.cluster.name,
+            rows.append(dict(run=run.id, tag=_tag_of_(run.record), cluster=run.cluster.name,
                              entry=os.path.basename(str(getattr(run, 'entrypath', None)).rstrip('/')),
                              method=method, status=status,
                              reason=_live_reason_(run) if status == 'pending' else None,
                              submitted=submitted, started=started, ended=ended,
                              observed=observed, elapsed=_round_(elapsed) if elapsed is not None else None,
                              outcome=outcome, event=run.closing[0] if run.closing else None))
-        cols = ['run', 'cluster', 'entry', 'method', 'status', 'reason', 'submitted', 'started', 'ended', 'observed',
+        cols = ['run', 'tag', 'cluster', 'entry', 'method', 'status', 'reason', 'submitted', 'started', 'ended', 'observed',
                 'elapsed', 'outcome', 'event']
         return pd.DataFrame(rows, columns=cols)
 
@@ -472,6 +474,7 @@ class Runner:
         call = ''.join([f", {a!r}" for a in args] + [f", {k}={v!r}" for k, v in kwargs.items()])
         expression = f"dbx.clusters.run(dbx.eval({shipped!r}), {method!r}{call})"
         options.setdefault('n_gpus', getattr(self._pipeline_, 'n_gpus', None) or 0)
+        options.setdefault('tag', self._pipeline_.tag)
         options.setdefault('name', f"{type(self._pipeline_).__name__.removesuffix('Pipeline')}-{method}")
         if check:  # The call is recorded, not made: the run evaluates the quote and verifies the entry.
             options.pop('dry_run')
@@ -557,6 +560,7 @@ class Runner:
         record = dict(executor=self._cluster_.MODE, cluster=self._cluster_.name, cluster_spec=_spec_(self._cluster_),
                       command=command, expression=expression, method=method, session=_session_(),
                       pipeline_anchor=getattr(on, 'anchor', None) if _is_pipeline_(on) else None,
+                      tag=options.get('tag'),
                       submitted=datetime.datetime.now().isoformat())
         record.update(self._prepare_(command, **options))
         if dry_run:
@@ -764,15 +768,15 @@ def run(pipeline, method: str, *args, **kwargs):
     return result
 
 
-def verify(block, hash: str) -> dict:
-    """What a `dry_run='cluster'` run reports: *block*, evaluated there, has *hash*; where it is, and whether it is valid there.
+def verify(dblk, hash: str) -> dict:
+    """What a `dry_run='cluster'` run reports: *datablock*, evaluated there, has *hash*; where it is, and whether it is valid there.
 
     Raises ValueError when the hash differs -- code or configuration there that is not here.
     """
-    if block.hash != hash:
-        raise ValueError(f"{type(block).__name__} evaluates to hash {block.hash} here, not {hash} as where it "
+    if dblk.hash != hash:
+        raise ValueError(f"{type(dblk).__name__} evaluates to hash {dblk.hash} here, not {hash} as where it "
                          f"was submitted from: the code or its configuration differs")
-    return dict(hash=block.hash, anchorkeypath=block.anchorkeypath, valid=block.valid(), dbx=os.path.dirname(os.path.abspath(__file__)))
+    return dict(hash=dblk.hash, anchorkeypath=dblk.anchorkeypath, valid=dblk.valid(), dbx=os.path.dirname(os.path.abspath(__file__)))
 
 
 # Helpers ------------------------------------------------------------------------------------------- #
@@ -935,6 +939,15 @@ def _lake_of_(run: Run) -> tuple:
     if lake and getattr(c, 'storage', None):
         return c.url(lake), c.fsspec_options()
     return lake, None
+
+
+def _tag_of_(record: dict) -> str | None:
+    """The tag of the pipeline a run's record launched: `tag`, or in a record from before 2026-12-08 the one its
+    expression's pipeline quote passes."""
+    if record.get('tag'):
+        return record['tag']
+    m = re.search(r"""tag=(?:\\?['"])([^'"\\]+)""", record.get('expression') or '')
+    return m.group(1) if m else None
 
 
 def _cluster_name_(record: dict) -> str | None:

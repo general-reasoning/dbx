@@ -1,15 +1,16 @@
 """
-A nested datablock is in its container's identity by its type: in the signature, in its place, its spec, its VERSION
+A nested datablock is in its container's identity by its own: in the signature, in its place, its spec, its VERSION
 and its TOPICS, its own nested datablocks so in turn -- never its tag or ops.
 
 So a child's VERSION bump moves every hash above it, as a change to its spec does: a container is never read as valid
 over what an earlier version of its child computed. Before dbx 2026-12-08 a child entered by its spec alone; every
-block with nested blocks tries that identity of itself too (`legacy=['children']`), and adopts a build of it only when
+datablock with nested datablocks tries that identity of itself too (`legacy=['children']`), and adopts a build of it only when
 each child it read then is this one -- recorded, as it is or as a past it declares, by the time of that build.
 
     Eval(model=Model)
 """
 import ast
+import os
 from dataclasses import dataclass
 
 import pytest
@@ -62,17 +63,17 @@ def report(url):
 
 @pytest.fixture
 def before():
-    """Hashing as before dbx 2026-12-08, while it is entered: nested blocks by their spec alone."""
+    """Hashing as before dbx 2026-12-08, while it is entered: nested datablocks by their spec alone."""
     class Before:
         def __enter__(self):
-            self.saved = Datablock.__dict__['_typed_type_']
-            Datablock._typed_type_ = lambda self, specialization=None, legacy=None: (
+            self.saved = Datablock.__dict__['_typed_identity_']
+            Datablock._typed_identity_ = lambda self, specialization=None, legacy=None: (
                 self._typed_specdict_(legacy=legacy) if specialization is None else
                 self._typed_specdict_(legacy=legacy, omit=specialization.omitted,
                                       redirect_vars=specialization.redirect_vars, nested=specialization.nested))
 
         def __exit__(self, *exc):
-            Datablock._typed_type_ = self.saved
+            Datablock._typed_identity_ = self.saved
     return Before()
 
 
@@ -248,3 +249,37 @@ def test_an_adoption_recorded_later_dates_by_when_what_it_adopted_was_computed(t
     model.UNSAFE_specialize(OVERRIDE=True)
     assert model._recordings_of_(None)['when'].iloc[0] > built
     assert model._records_by_(None, built) == [built]
+
+
+class Viewed(Eval):
+    """An evaluation with a second topic, which a cluster run may leave out."""
+    TOPICS = {'out': DATAFILE('out.txt'), 'viz': DATAFILE('viz.txt')}
+
+    def __build__(self):
+        for topic in self.ownedtopics():
+            with open(self.path(topic, ensure_dirpath=True), 'w') as f:
+                f.write(f"{topic} built at {self.datalake}")
+
+
+def test_a_partial_copy_from_before_is_adopted_for_what_it_copied_and_the_rest_built(tmp_path, before):
+    """Copied in without its viz -- `UNSAFE_copy_from:PARTIAL` -- under its old identity: no specialization names
+    the copied topics alone, and none need to: the old identity is this datablock's own code, so it adopts what was
+    copied and builds the rest here, as the copy would have had it."""
+    there, here = str(tmp_path / 'there'), str(tmp_path / 'here')
+    viewed = lambda url: Viewed(datalake=url, anchor='Viewed', spec={'model': Model(datalake=url, anchor='Model',
+                                                                                     spec={'n': 1})})
+    with before:
+        built = viewed(there).build_tree()
+        os.remove(built.path('viz'))
+        copy = viewed(here)
+        copy.var.model.UNSAFE_copy_from(built.var.model.anchorkeypath, OVERRIDE=True)
+        copy.UNSAFE_copy_from(built.anchorkeypath, OVERRIDE=True, validate=False)
+        assert not copy.valid()
+    new = viewed(here)
+    assert new.hash != copy.hash
+    row = new.find_specialization(old_identities=True)
+    assert row is not None and row.hash == copy.hash and row['topics'] == ['out'] and row['builds'] == ['viz']
+    new.build_tree(old_identities=True)
+    assert new.valid() and new.path('out') == copy.path('out')
+    with open(new.path('viz')) as f:
+        assert f.read() == f"viz built at {here}", "the topic it did not copy is built here"

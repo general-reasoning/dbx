@@ -1711,21 +1711,29 @@ class Hyp:
         (self.bring_to_front if how == "front" else self.send_to_back)(layer)
 
     def open_popup(self, items, on_select, pos, empty="none", **kw):
-        """Open a menu of *items* on the disk at *pos* -- as a Dropdown takes them, *kw* too -- calling *on_select* with the one picked."""
+        """Open a menu of *items* on the disk at *pos* -- as a Dropdown takes them, *kw* too -- calling *on_select* with the one picked.
+
+        It opens over the windows open now and under any opened after it, so
+        that a pinned list stands over the window it was asked from and under
+        what is picked from it.
+        """
         self.popup = Dropdown("", items, on_select, empty=empty, **kw)
         self.popup.button = pygame.Rect(pos[0], pos[1], 0, 0)
         self.popup.open = True
+        self.popup_level = len(self.viewers)
 
-    def _popup_under_(self):
-        """Whether the menu open on the disk is drawn under the windows: a pinned one is, so that what is opened from it is read over it."""
-        return self.popup is not None and getattr(self.popup, "pinned", False) and bool(self.viewers)
+    def _over_popup_(self):
+        """The windows opened after the menu on the disk, which are drawn over it; empty where there is no menu."""
+        return [] if self.popup is None else self.viewers[self.popup_level :]
 
     def _under_window_(self, ev):
-        """Whether *ev* is a click where a window covers the menu open on the disk: the window's, since it is the one in view there."""
+        """Whether *ev* is a click where a window drawn over the menu covers it: the window's, since it is the one in view there."""
+        if not self._over_popup_():
+            return False
         pos = getattr(ev, "pos", None)
         if pos is None and ev.type != pygame.KEYDOWN:
             pos = pygame.mouse.get_pos()  # a wheel carries none: where the mouse is, is where it turns
-        return bool(self._popup_under_() and pos is not None and self.viewers[-1].rect.collidepoint(pos))
+        return bool(pos is not None and self.viewers[-1].rect.collidepoint(pos))
 
     def push_viewer(self, viewer):
         """Open *viewer* over the ones open: inset so that they show around it, and below the header of the top one."""
@@ -1792,6 +1800,7 @@ class Hyp:
                                     on_context=lambda i, pos: self.__context_point__(i, pos))
         self._points_ = (None, None, [])  # (snapshot, settings, items): what the points menu last listed
         self.popup = None  # a menu opened on the disk, at the mouse: see open_popup
+        self.popup_level = 0  # how many windows were open under it: those opened since are drawn over it
         self.reload_button = Button("reload", self.reload)
         self.reembed_button = Button("re-embed", self.reembed)
         # A specialization's own controls in the top bar, right to left from the points menu: see draw_chrome.
@@ -2340,9 +2349,10 @@ class Hyp:
         if len(self.layers) > 1:
             self.layers_menu.draw_button(surf, self.small, x, 10, STATUS)
         key, fn = self.__text_rendering__()
-        if self._popup_under_():
-            self.popup.draw_list(surf, self.small)  # pinned: it stays open under the windows, which cover it
+        over = self._over_popup_()
         for viewer in self.viewers:
+            if viewer is not None and over and viewer is over[0]:
+                self.popup.draw_list(surf, self.small)  # the menu those opened from it are drawn over
             if isinstance(viewer, TextViewer):  # a DiskViewer draws points, not text
                 viewer.render(key, fn)
             viewer.draw(surf, self.font, self.mono, numbers=self.settings.get("line numbers"))
@@ -2353,7 +2363,7 @@ class Hyp:
             for control in self.controls:
                 if control.visible():
                     control.draw_list(surf, self.small)
-        if self.popup is not None and not self._popup_under_():
+        if self.popup is not None and not self._over_popup_():
             self.popup.draw_list(surf, self.small)
         if self.loading():
             self.draw_loading(now)

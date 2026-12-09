@@ -1097,19 +1097,21 @@ def test_a_pinned_list_stays_open_through_a_click_off_it_until_its_x(app):
     assert not menu.open, "its x closes it"
 
 
-def test_a_pinned_popup_is_drawn_under_the_windows_and_a_click_on_one_is_the_windows(app):
-    """So that what is opened from the list is read over it, and the list is there again when that window closes."""
+def test_a_popup_stands_over_the_window_it_was_asked_from_and_under_what_is_opened_from_it(app):
+    """So that a pinned list is in view over its window, what is picked from it is read over the list, and the list is there again when that closes."""
     import pygame
 
     from hyp.app import TextViewer
 
     picked = []
-    app.open_popup([("one", 1)], picked.append, (400, 300), pinned=True)   # where a window will cover it
-    assert not app._popup_under_(), "with no window open it is drawn over the disk, as any menu is"
+    asked = TextViewer("asked from", "a line")
+    app.push_viewer(asked)
+    app.open_popup([("one", 1)], picked.append, (400, 300), pinned=True)   # where the next window will cover it
+    assert not app._over_popup_(), "nothing opened from it yet: it is drawn over every window"
     v = TextViewer("t", "a line")
     app.push_viewer(v)
     app.draw(0)
-    assert app._popup_under_(), "under the window, which covers it"
+    assert app._over_popup_() == [v], "the window opened from it is drawn over it"
 
     inside = app.popup.list.center
     assert v.rect.collidepoint(inside), "the window covers the list here"

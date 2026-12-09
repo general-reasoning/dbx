@@ -1361,12 +1361,29 @@ def diff_frame(journal, hashes, mode, differing=True):
     return rows.diff(list(hashes), mode=mode, differing=differing)
 
 
+def diff_agree(diff, key):
+    """Whether every hash of the diff has the same value for the field *key*."""
+    return len({repr(diff.at[key, h]) for h in diff.columns}) <= 1
+
+
+def diff_nothing(diff, mode):
+    """What a layout says where the hashes agree on every field, headers and all: that, and what to look at instead.
+
+    They are hashes of different datablocks, so something sets them apart; it
+    is not in *mode*, and the other modes are where to look for it.
+    """
+    return (f"no difference in {mode} among these {len(diff.columns)}, "
+            f"their tag, VERSION and TOPICS included -- "
+            f"yet their hashes differ, so try the other modes")
+
+
 def diff_text(diff, legend, mode):
     """`diff_frame`'s frame -- a column per hash, `DIFF_HEADERS` then a row per difference -- as text: the hashes, then a datablock per row.
 
     *legend* is `{hash: its label}`. A value is its repr where a string, so
     `'1'` reads apart from `1`, as the diff tells them apart; a hash lacking a
-    row's key reads `N/A`. With no row past the headers, it says so last.
+    row's key reads `N/A`. Where the hashes agree on every row, the headers
+    among them, it says so last (`diff_nothing`).
     """
     lines = [legend.get(h, h) for h in diff.columns] + [""]
     for key in diff.index:
@@ -1374,8 +1391,8 @@ def diff_text(diff, legend, mode):
         for h in diff.columns:
             lines.append(f"    {str(h)[:8]}   {diff_value(diff.at[key, h], key, mode)}")
         lines.append("")
-    if all(key in DIFF_HEADERS for key in diff.index):
-        lines.append(f"no difference in {mode} among these {len(diff.columns)}")
+    if all(diff_agree(diff, key) for key in diff.index):
+        lines.append(diff_nothing(diff, mode))
     return "\n".join(lines)
 
 
@@ -1395,14 +1412,18 @@ def diff_table(diff, stamps, mode, differing=True):
 
     *stamps* is `{hash: its row's name}`, the first column -- short hash, when.
     `tag`, `VERSION` and `TOPICS`, which a diff always has, are columns only
-    where they differ, unless *differing* is False, which keeps every one. A value longer than `DIFF_CELL` is cut short with `…`:
-    the list layout has it whole. Returns `(text, width of the first column)`:
-    the column to keep in view as the table scrolls across.
+    where they differ, unless *differing* is False, which keeps every one:
+    two hashes alike in their signature but not in their VERSION or TOPICS
+    are different datablocks, and the table says where. Only where nothing at
+    all differs does it say so instead (`diff_nothing`). A value longer than
+    `DIFF_CELL` is cut short with `…`: the list layout has it whole. Returns
+    `(text, width of the first column)`: the column to keep in view as the
+    table scrolls across.
     """
     keys = [k for k in diff.index
-            if not differing or k not in DIFF_HEADERS or len({repr(diff.at[k, h]) for h in diff.columns}) > 1]
-    if not [k for k in keys if k not in DIFF_HEADERS]:
-        return f"no difference in {mode} among these {len(diff.columns)}", 0
+            if not differing or k not in DIFF_HEADERS or not diff_agree(diff, k)]
+    if not keys:
+        return diff_nothing(diff, mode), 0
 
     def cut(text):
         return text if len(text) <= DIFF_CELL else text[: DIFF_CELL - 1] + "…"
@@ -1457,9 +1478,9 @@ def diff_tree(diff, stamps, mode, differing=True):
     in view as the tree scrolls across.
     """
     keys = [k for k in diff.index
-            if not differing or k not in DIFF_HEADERS or len({repr(diff.at[k, h]) for h in diff.columns}) > 1]
-    if not [k for k in keys if k not in DIFF_HEADERS]:
-        return f"no difference in {mode} among these {len(diff.columns)}", 0
+            if not differing or k not in DIFF_HEADERS or not diff_agree(diff, k)]
+    if not keys:
+        return diff_nothing(diff, mode), 0
 
     def cut(text):
         return text if len(text) <= DIFF_CELL else text[: DIFF_CELL - 1] + "…"
@@ -2684,7 +2705,11 @@ class HypDbxJournal(Hyp):
         return dicts + [(f"{name}/ …   pictures and videos", (MEDIA, name)) for name, _ in dirs]
 
     def _view_(self, row, picked):
-        """A `view` item picked: its DATADICTs laid out, or a DATADIR's files listed to pick one from, at the mouse."""
+        """A `view` item picked: its DATADICTs laid out, or a DATADIR's files listed to pick one from, at the mouse.
+
+        The list of files stays up until its x is clicked -- pinned -- so that
+        one file after another can be looked at without opening it again.
+        """
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
@@ -2692,10 +2717,17 @@ class HypDbxJournal(Hyp):
         self.status = f"listing the pictures and videos of {name} …"
         self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
                        lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,
-                                                     empty=f"{name} holds no picture or video"))
+                                                     empty=f"{name} holds no picture or video", pinned=True))
 
     def _open_media_(self, row, path):
-        """Open the picture or video at *path* -- a file of *row*'s datablock -- in a window over the one it was asked from."""
+        """Open the picture or video at *path* -- a file of *row*'s datablock -- in a window over the one it was asked from.
+
+        One picked while another is open takes its place, rather than piling
+        up: the list it was picked from stays open, to look at one after
+        another.
+        """
+        if self.viewers and isinstance(self.viewers[-1], mediaview.MediaViewer):
+            self.viewers.pop().close()  # its decoder and the file it read from go with it
         window = mediaview.MediaViewer(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                                        sub=f"reading {posixpath.basename(path)} …")
         self.push_viewer(window)

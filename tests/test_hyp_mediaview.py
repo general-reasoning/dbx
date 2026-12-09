@@ -212,6 +212,12 @@ def test_the_view_menu_offers_each_datadir_and_a_pick_opens_the_file_in_a_window
     assert isinstance(shown, mediaview.MediaViewer) and shown.picture.get_size() == (8, 6)
     assert shown.title.startswith("first.png")
 
+    # The list stays up, to look at one file after another; the next takes the open window's place.
+    assert app.popup.pinned and app.popup.open
+    app.popup.select(app.popup.current()[1][1])
+    assert app.viewers[-1] is not shown and app.viewers[-1].title.startswith("second.png")
+    assert len([v for v in app.viewers if isinstance(v, mediaview.MediaViewer)]) == 1, "one window, not a pile"
+
 
 def _mp4_(path, frames=30, size=(64, 48), fps=10):
     """A video of *frames* frames, the *i*th redder than the one before: ffmpeg's own writer."""
@@ -260,3 +266,93 @@ def test_a_real_video_plays_in_a_window(tmp_path, monkeypatch):
     assert window.video.at == 10
     assert window.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)) == "close"
     assert not os.path.exists(str(tmp_path / "t.mp4")), "the window deletes the file it was given, its own copy"
+
+
+def _video_window_(monkeypatch, now):
+    """A window over a stubbed decoder of 50 frames at 10 fps, drawn once so that its controls are placed."""
+
+    class Fake:
+        def __init__(self, path):
+            self.path, self.fps, self.n, self.closed = path, 10.0, 50, False
+            self.asked = []
+
+        def frame(self, i):
+            self.asked.append(i)
+            return pygame.Surface((16, 9))
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(mediaview, "Video", Fake)
+    monkeypatch.setattr(mediaview.time, "monotonic", lambda: now[0])
+    window = mediaview.MediaViewer("first.mp4")
+    window.set_video("/tmp/none.mp4")
+    surf, font = pygame.Surface((900, 700)), pygame.font.Font(None, 16)
+    window.draw(surf, font, font)
+    return window, (lambda: window.draw(surf, font, font))
+
+
+def test_a_video_has_a_button_per_control_under_it(monkeypatch):
+    now = [100.0]
+    window, redraw = _video_window_(monkeypatch, now)
+    assert [name for name, _ in window.buttons] == list(mediaview.CONTROLS)
+    boxes = [box for _, box in window.buttons]
+    assert all(box.width == mediaview.BUTTON for box in boxes), "a square each"
+    assert [b.x for b in boxes] == sorted(b.x for b in boxes), "left to right, in CONTROLS' order"
+    assert window.bar.x > boxes[-1].right, "the scrub bar runs on from them"
+    assert window.bar.right <= window.rect.right
+
+
+def test_clicking_the_play_button_pauses_it_and_clicking_it_again_plays_it(monkeypatch):
+    now = [100.0]
+    window, redraw = _video_window_(monkeypatch, now)
+    play = dict(window.buttons)["play"]
+    assert window.playing
+
+    window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=play.center))
+    assert not window.playing and not window.animating()
+    now[0] += 2
+    redraw()
+    assert window.video.asked[-1] == 0, "paused where it was"
+
+    window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=play.center))
+    assert window.playing
+    now[0] += 1
+    redraw()
+    assert window.video.asked[-1] == 10, "a second on at ten frames a second"
+
+
+def test_the_step_and_start_buttons_pause_it_where_they_land(monkeypatch):
+    now = [100.0]
+    window, redraw = _video_window_(monkeypatch, now)
+    boxes = dict(window.buttons)
+
+    window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=boxes["on"].center))
+    redraw()
+    assert not window.playing and window.video.asked[-1] == 1
+    window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=boxes["on"].center))
+    window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=boxes["back"].center))
+    redraw()
+    assert window.video.asked[-1] == 1
+    window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=boxes["start"].center))
+    redraw()
+    assert window.video.asked[-1] == 0 and not window.playing
+
+
+def test_a_click_on_a_control_is_not_taken_for_a_scrub(monkeypatch):
+    """The buttons sit on the same row as the bar: a click on one works it, and does not seek."""
+    now = [100.0]
+    window, redraw = _video_window_(monkeypatch, now)
+    window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=dict(window.buttons)["play"].center))
+    assert not window.scrubbing and window.at == 0.0
+
+
+def test_the_window_draws_with_the_mouse_over_its_x(monkeypatch):
+    """What crashed on 2026-12-09: the x's rect, renamed when `close` became the method that lets go of the decoder."""
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (0, 0))
+    window = mediaview.MediaViewer("first.png")
+    surf, font = pygame.Surface((900, 700)), pygame.font.Font(None, 16)
+    window.draw(surf, font, font)
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: window.closer.center)
+    window.draw(surf, font, font)                    # hot: the fill behind the x, which took the method before
+    assert window.closer.width == 24

@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **hyp: a diff no longer says "no difference" where the hashes differ in identity.** `tag`, `VERSION` and `TOPICS`
+  are the identity a signature is weighed beside, and the table and tree dropped them from the verdict: four hashes
+  of one signature but two VERSIONs read as "no difference in signature among these 4". Now a layout says that only
+  where every field agrees, the headers among them, and where it does it adds that their hashes differ all the same,
+  so the other modes are where to look (`diff_agree`, `diff_nothing`).
+- **hyp: the picture window no longer crashes when the mouse is over its x** -- its rect kept the name that became
+  the method letting go of the decoder, so pygame was handed a bound method.
 - **A datablock an older entry recorded as its `__repr__` is read as its spec.** `Datablock.__repr__` writes the whole
   state -- every operational keyword -- and each spec value as the repr of the value, and entries before 2026-12-07
   recorded a nested datablock that way. Read back as a signature, such a text was split at its first `=`, which lands
@@ -53,8 +60,11 @@ All notable changes to this project will be documented in this file.
 - **hyp: view a DATADIR's pictures and videos.** The **view** menu offers each DATADIR that declares a picture or a
   video file -- `DATAFILE('{case}.jpg')`, `DATAFILE('{case}.mp4')` -- and picking one lists what is at its recorded
   path, to pick a file from; the file opens in a window of its own (`mediaview.MediaViewer`): a picture scaled to the
-  window, a video played at its own rate, with Space to pause, Left/Right a frame at a time, Home for its start and
-  the bar under it dragged to scrub. Videos are decoded by ffmpeg, which joins the `hyp` extra as
+  window, a video played at its own rate, worked by the buttons under it -- its start, a frame back, play or pause, a
+  frame on -- by Space, Left, Right and Home, and by the bar beside them, dragged to scrub. The list of files stays up
+  until its x is clicked (`Dropdown(pinned=True)`, which a click off it neither closes nor takes from the window under
+  it), and each file picked takes the open window's place, so one after another can be looked at.
+  Videos are decoded by ffmpeg, which joins the `hyp` extra as
   `imageio-ffmpeg`; a window says so where it is not installed. There is no sound.
 - **hyp: view a datablock's DATADICTs.** A **view** menu in a datablock's window lays out each `DATADICT` -- a topic,
   or a file in a `DATADIR` -- read from its recorded path: scalars and small dicts as a key/value table, a list of

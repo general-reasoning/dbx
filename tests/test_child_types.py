@@ -222,3 +222,29 @@ def test_build_tree_adopts_from_old_identities_only_when_asked(tmp_path, before)
     new = report(url).build_tree(old_identities=True)
     assert new.valid() and new.redirected(), "adopted, not built"
     assert report(url).valid(), "recorded: later constructions read it, with no search"
+
+
+def _v2_over_v1(url, monkeypatch):
+    """Model built at VERSION 1, then bumped to 2 with a specialization saying VERSION 1's builds hold: the model,
+    and when its VERSION 1 build was recorded."""
+    model = Model(datalake=url, anchor='Model', spec={'n': 1}).build()
+    built = model._recordings_of_(None)['when'].iloc[-1]
+    monkeypatch.setattr(Model, 'VERSION', '2')
+    monkeypatch.setattr(Model, 'SPECIALIZATIONS', [Datablock.Specialization(
+        spec={}, topics=SAME, version='1', note="VERSION 2 computes what VERSION 1 did")])
+    return Model(datalake=url, anchor='Model', spec={'n': 1}), built
+
+
+def test_a_child_is_recorded_by_a_time_under_a_past_it_declares(tmp_path, monkeypatch):
+    """Its VERSION 1 build was there by then, and VERSION 2 says it holds: what read it then read this one."""
+    model, built = _v2_over_v1(str(tmp_path), monkeypatch)
+    assert model._recordings_of_(None).empty, "nothing recorded under VERSION 2"
+    assert model._recorded_by_(None, built)
+
+
+def test_an_adoption_recorded_later_dates_by_when_what_it_adopted_was_computed(tmp_path, monkeypatch):
+    """Adopted after the build that read it -- a rename's adoption, the day after -- the data was there by then."""
+    model, built = _v2_over_v1(str(tmp_path), monkeypatch)
+    model.UNSAFE_specialize(OVERRIDE=True)
+    assert model._recordings_of_(None)['when'].iloc[0] > built
+    assert model._records_by_(None, built) == [built]

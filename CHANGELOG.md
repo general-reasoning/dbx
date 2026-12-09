@@ -128,9 +128,11 @@ All notable changes to this project will be documented in this file.
   and each of its specializations' so, with no declaration (`Specialization(legacy=['children'])`). Without it, a
   datablock whose builds are all under old identities is built again: run `try_specialize_tree(old_identities=True)`
   over a tree once, and what it adopts is recorded. It adopts a build found there only when each nested datablock it read has
-  a journal record -- a build, copy or adoption, under its current identity or a past its own specializations declare
-  -- by when that build's data was computed: its first build, an adoption followed to the build it redirects to
-  (`_nested_held_`). A build over a child bumped since, with no
+  a journal record -- a build, copy or adoption, under its current identity or any of its pasts (its own
+  specializations, its nested datablocks' composed in: `_nested_pasts_`), in either identity -- dating data computed
+  by when that build's was: its first build, and each adoption followed to the build it redirects to, an adoption
+  recorded later counting by when what it adopted was computed -- a rename's adoption, the day after the builds that
+  read it (`_nested_held_`). A build over a child bumped since, with no
   specialization saying its old builds hold, is stale, and is built again.
 
 - **Datablocks in a VAR list, tuple or dict are nested, each by its path.** Recursively -- a dict's values by key --

@@ -9102,7 +9102,8 @@ class Datablock:
         copied in or adopted.
 
         Under that new identity, or under its old one -- its own nested blocks with journal records by when that data
-        was computed, in turn. A block storing nothing has no journal records: its nested blocks answer for it.
+        was computed, in turn. As it is, also under each of its pasts (`_nested_pasts_`), in either identity. A
+        block storing nothing has no journal records: its nested blocks answer for it.
         """
         cache = self.__dict__.setdefault('_recorded_by_cache_', {})
         key = (None if specialization is None else specialization.key, when)
@@ -9113,9 +9114,16 @@ class Datablock:
     def _recorded_by_uncached_(self, specialization, when) -> bool:
         if not self.topics():
             return self._nested_held_(specialization, when)
-        candidates = [(specialization, False)]
-        if self._nested_var_blocks_() and not self._legacy_typing_():
-            candidates.append((self._before_children_(specialization), True))
+        # As it is, then as each of its pasts (`_nested_pasts_`): data recorded under one by *when* is what its
+        # specializations say this block holds -- a VERSION 13 whose training a VERSION 12 build did, its own nested
+        # warm start as it was then, adopted after the build that read it.
+        pasts = [specialization, *(self._nested_pasts_(self.__dict__.setdefault('_nested_pasts_memo_', {}))
+                                   if specialization is None else ())]
+        candidates = []
+        for past in pasts:
+            candidates.append((past, False))
+            if self._nested_var_blocks_() and not self._legacy_typing_() and not (past is not None and past.legacy_typing):
+                candidates.append((self._before_children_(past), True))
         for sp, before in candidates:
             for recorded in self._records_by_(sp, when):
                 if not before or self._nested_held_(sp, recorded):
@@ -9124,17 +9132,21 @@ class Datablock:
 
     def _records_by_(self, specialization, when) -> list:
         """When the data of this block, as *specialization* renders it -- None: as it is -- was computed, by its
-        journal records by *when* (`_computed_at_`): its first build or copy, and, when an adoption came first, what
-        that adoption reads -- newest first; empty for no record by then."""
+        journal records (`_computed_at_`), those by *when* -- newest first; empty for none by then.
+
+        Its first build or copy, and what each adoption reads. An adoption recorded after *when* counts when what it
+        reads was computed by then: the data was there, under the identity it was built under, and the adoption only
+        filed it under this one later -- as a rename's adoption does, a day after the builds that read it.
+        """
         j = self._recordings_of_(specialization)
-        j = j[j['when'] <= when]
         if j.empty:
             return []
         built = j[j['event'] != 'UNSAFE_redirect']
         times = {built['when'].iloc[0]} if len(built) else set()
-        if j['event'].iloc[0] == 'UNSAFE_redirect':
-            times.add(_computed_at_(j.iloc[:1], datalake=self.datalake, storage_options=self.storage_options))
-        return sorted(times, reverse=True)
+        for i in range(len(j)):
+            if j['event'].iloc[i] == 'UNSAFE_redirect':
+                times.add(_computed_at_(j.iloc[i:i + 1], datalake=self.datalake, storage_options=self.storage_options))
+        return sorted((t for t in times if t is not None and t <= when), reverse=True)
 
     def _recordings_of_(self, specialization) -> pd.DataFrame:
         """`_recordings_` of this block, as *specialization* renders it -- None: as it is."""

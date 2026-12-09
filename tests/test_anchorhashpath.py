@@ -10,37 +10,37 @@ class TestAnchorKeyPath(unittest.TestCase):
         os.environ.setdefault('DBX_DIRTY_REPO_OK', '1')
 
     def test_datablock_anchorkeypath(self):
-        class MyBlock(Datablock):
+        class MyDatablock(Datablock):
             pass
         
-        block = MyBlock(datalake="/tmp/dbx_test")
+        dblk = MyDatablock(datalake="/tmp/dbx_test")
         # Default keyby='tag_version_hash'; key includes version + hash components
-        self.assertTrue(hasattr(block, 'anchorkey'))
-        self.assertTrue(hasattr(block, 'anchorkeypath'))
+        self.assertTrue(hasattr(dblk, 'anchorkey'))
+        self.assertTrue(hasattr(dblk, 'anchorkeypath'))
         
-        expected_anchorkey = os.path.join(block.anchor, block.key)
-        self.assertEqual(block.anchorkey, expected_anchorkey)
+        expected_anchorkey = os.path.join(dblk.anchor, dblk.key)
+        self.assertEqual(dblk.anchorkey, expected_anchorkey)
         
         # anchorkeypath uses fs_full_path: for local fs, returns bare path
         expected_anchorkeypath = fs_full_path(
-            block.fs, os.path.join(block.root, expected_anchorkey)
+            dblk.fs, os.path.join(dblk.root, expected_anchorkey)
         )
-        self.assertEqual(block.anchorkeypath, expected_anchorkeypath)
+        self.assertEqual(dblk.anchorkeypath, expected_anchorkeypath)
         # For local filesystem, fs_full_path should return the bare path
-        self.assertFalse(block.anchorkeypath.startswith('file://'))
+        self.assertFalse(dblk.anchorkeypath.startswith('file://'))
 
     def test_journal_entry_anchorkeypath_with_url(self):
         """BuildJournalEntry.anchorkeypath should derive root from url."""
         data = {
             'url': '/tmp/dbx_test',
-            'anchor': 'my.module.MyBlock',
+            'anchor': 'my.module.MyDatablock',
             'hash': '12345abcde',
             'subhash': 'ab12cd34',
         }
         series = pd.Series(data)
         entry = BuildJournalEntry(series)
         
-        # They are Datablock-shaped, so they live on the Block view, not on
+        # They are Datablock-shaped, so they live on the Datablock view, not on
         # the entry -- which would otherwise fall through to column lookup.
         self.assertFalse(hasattr(entry, 'anchorkey'))
         self.assertTrue(hasattr(entry.pretty, 'anchorkey'))
@@ -57,7 +57,7 @@ class TestAnchorKeyPath(unittest.TestCase):
         """BuildJournalEntry.anchorkeypath still works with legacy 'root' field."""
         data = {
             'root': '/tmp/dbx_test',
-            'anchor': 'my.module.MyBlock',
+            'anchor': 'my.module.MyDatablock',
             'hash': '12345abcde',
             'subhash': 'ab12cd34',
         }

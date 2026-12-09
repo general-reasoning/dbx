@@ -35,6 +35,15 @@ class Extra(Built):
     TOPICS = {'out': DATAFILE('renamed.txt'), 'data': {'frames': DATAFILE('frames.txt')}, 'log': DATAFILE('run.log')}
 
 
+class Several(Built):
+    """A field holding a tuple of specs, as a comparison's `evals` does."""
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        runs: tuple = ()
+        names: tuple = ()
+
+
 ANCHOR = 'diffed'
 HEADERS = ['tag', 'VERSION', 'TOPICS']
 
@@ -81,6 +90,29 @@ class TestSignature:
         assert list(d.index) == HEADERS and list(d.columns) == [a.hash, a.hash[:12]]
 
 
+class TestInsideATupleOfSpecs:
+    """A tuple holding dicts is entered item by item: only what differs inside it is a row, not the whole tuple."""
+
+    def test_only_the_entry_that_differs(self, tmp_path):
+        a = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1, n=7), dict(lr=0.2, n=7))))
+        b = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1, n=7), dict(lr=0.3, n=7))))
+        d = diff(tmp_path, [a, b])
+        assert list(d.index) == HEADERS + ['spec.runs[1].lr']
+        assert list(d.loc['spec.runs[1].lr']) == [0.2, 0.3]
+
+    def test_an_item_one_lacks(self, tmp_path):
+        a = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1),)))
+        b = built(tmp_path, cls=Several, spec=dict(runs=(dict(lr=0.1), dict(lr=0.2))))
+        d = diff(tmp_path, [a, b])
+        assert list(d.index) == HEADERS + ['spec.runs[1].lr']
+        assert list(d.loc['spec.runs[1].lr']) == [BuildJournal.DIFF_NA, 0.2]
+
+    def test_a_tuple_of_plain_values_stays_whole(self, tmp_path):
+        a = built(tmp_path, cls=Several, spec=dict(names=('q', 'k')))
+        b = built(tmp_path, cls=Several, spec=dict(names=('q', 'v')))
+        assert list(diff(tmp_path, [a, b]).loc['spec.names']) == [('q', 'k'), ('q', 'v')]
+
+
 class TestTheHeaders:
     """`tag`, `VERSION` and `TOPICS` are always there, first, the same in every hash or not."""
 
@@ -108,7 +140,7 @@ class TestOps:
 
 class TestRefusals:
 
-    @pytest.mark.parametrize('mode', ['hash', 'version', 'topics'])
+    @pytest.mark.parametrize('mode', ['hash', 'version', 'paths'])
     def test_an_unknown_mode(self, tmp_path, mode):
         a = built(tmp_path)
         with pytest.raises(ValueError):
@@ -180,3 +212,60 @@ class TestRowsAlreadyRead:
         (a, b, _), journal = read
         d = BuildJournalFrame(pd.DataFrame(journal).reset_index(drop=True)).diff([a.hash, b.hash])
         assert list(d.loc['spec.x']) == [1, 2]
+
+
+class TestADatablockRecordedAsItsRepr:
+    """A nested datablock an older entry recorded as its `__repr__` is read as its spec, so it lines up with one recorded as a spec.
+
+    `Datablock.__repr__` writes the whole state -- every operational
+    keyword -- and every spec value as the REPR of the value. Read as a
+    signature, it used to be split at the first `=`, which lands inside
+    `spec=`: one leaf keyed by half a class name, and every other hash
+    `DIFF_NA` against it.
+    """
+
+    REPR = ("pkg.Up(spec={'views': \"'front3'\", 'n': '3', 'off': 'None'}, "
+            "tag=None, info=True, verbose=False, keyby='version_shorthash', SPECIALIZATIONS=[])")
+
+    def structured(self, text):
+        return Datablock._structure_from_signature_text_(text)
+
+    def test_a_repr_is_its_spec_alone(self):
+        assert self.structured(self.REPR) == {'views': 'front3', 'n': 3, 'off': None}
+
+    def test_a_tuple_of_them_is_entered_item_by_item(self):
+        assert self.structured(f"({self.REPR}, {self.REPR})") == [{'views': 'front3', 'n': 3, 'off': None}] * 2
+
+    def test_a_nested_repr_is_its_spec_too(self):
+        text = f"pkg.Down(spec={{'up': {self.REPR!r}}}, info=True, keyby='k')"
+        assert self.structured(text) == {'up': {'views': 'front3', 'n': 3, 'off': None}}
+
+    def test_a_tuple_of_plain_values_still_reads_whole(self):
+        assert self.structured("('q_proj', 'k_proj')") == ('q_proj', 'k_proj')
+
+    def test_a_signature_is_still_parsed_as_one(self):
+        """An ordinary call -- no `info=`, no `keyby=` -- is a signature, and keeps its keywords."""
+        assert self.structured("pkg.Up(x='1', y='2')") == {'x': "'1'", 'y': "'2'"}
+
+
+class TestEveryField:
+    """`differing=False`: a row per field, whether or not the hashes agree on it."""
+
+    def test_the_fields_they_agree_on_are_rows_too(self, tmp_path):
+        a = built(tmp_path, spec=dict(x=1, y='a'))
+        b = built(tmp_path, spec=dict(x=2, y='a'))
+        d = BuildJournal.diff([a.hash, b.hash], anchor=ANCHOR, datalake=str(tmp_path), differing=False)
+        assert list(d.index) == HEADERS + ['spec.x', 'spec.y']
+        assert list(d.loc['spec.y']) == ['a', 'a']
+
+    def test_hashes_that_differ_in_nothing(self, tmp_path):
+        a = built(tmp_path, spec=dict(x=1, y='a'))
+        d = BuildJournal.diff([a.hash, a.hash[:12]], anchor=ANCHOR, datalake=str(tmp_path), differing=False)
+        assert list(d.index) == HEADERS + ['spec.x', 'spec.y']
+
+    def test_ops_too(self, tmp_path):
+        a = built(tmp_path, spec=dict(x=1), n_viz_workers=3)
+        b = built(tmp_path, spec=dict(x=2), n_viz_workers=3)
+        d = BuildJournal.diff([a.hash, b.hash], 'ops', anchor=ANCHOR, datalake=str(tmp_path), differing=False)
+        assert list(d.index) == HEADERS + ['n_viz_workers']
+        assert list(d.loc['n_viz_workers']) == [3, 3]

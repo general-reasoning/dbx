@@ -1,7 +1,7 @@
 """Pipelines: a Datablock tree defined flat, and the journal that finds every pipeline.
 
 `Pipeline` is an abstract Datablock whose one topic, `entrypoint`, is
-SYNTHETIC: the root of a tree of blocks it arranges, parceling its own VAR out
+SYNTHETIC: the root of a tree of datablocks it arranges, parceling its own VAR out
 among them, in `__create__`. Every creation is recorded in the
 `PipeJournal` (in `journals`) -- when its call's `journal=`, else its class's `JOURNAL`, says so -- under
 `{datalake}/.pipelines`, with the `entrypath` it led to; `dbx.pipejournal`
@@ -38,10 +38,10 @@ _CREATING_ = contextvars.ContextVar('dbx.pipelines._CREATING_', default=None)
 
 
 class Pipeline(Datablock):
-    """A Datablock tree, defined flat: one block whose VAR is parceled out among the blocks it arranges.
+    """A Datablock tree, defined flat: one datablock whose VAR is parceled out among the datablocks it arranges.
 
     A subclass declares the VAR of the whole tree and implements
-    `__create__`, which builds the tree out of it -- each block given the
+    `__create__`, which builds the tree out of it -- each datablock given the
     part of the VAR that is its -- and returns the root: the ENTRYPOINT.
 
         class Train(Pipeline):
@@ -62,7 +62,7 @@ class Pipeline(Datablock):
     return the one tree `create` arranges, once per instance. A journaled
     pipeline records that creation in the `PipeJournal`, with the
     entrypoint's anchorkeypath as `entrypath` -- which is how the pipelines
-    that led to a block are found again (`PipeJournal.collect`).
+    that led to a datablock are found again (`PipeJournal.collect`).
 
     Whether it is journaled is the operational `journal=`, when given, else
     its class's `JOURNAL`, False by default. So the common case -- asking
@@ -82,7 +82,7 @@ class Pipeline(Datablock):
     def __create__(self) -> Datablock:
         """Arrange this pipeline's tree out of its VAR, and return its root."""
         raise NotImplementedError(
-            f"{self.__class__.__name__} must implement __create__(): arrange the tree of blocks "
+            f"{self.__class__.__name__} must implement __create__(): arrange the tree of datablocks "
             f"this pipeline's VAR is parceled out among, and return its root"
         )
 
@@ -123,7 +123,7 @@ class Pipeline(Datablock):
     def id(self) -> str:
         """This pipeline instance's id: generated once and kept, as `tree` is, and the `id` of its `create` entry.
 
-        Every block of the tree it creates records it as `pipeline`. Per instance, not per pipeline:
+        Every datablock of the tree it creates records it as `pipeline`. Per instance, not per pipeline:
         two instances of one preset -- the same `hash` -- have different ids, as a Job's instance,
         evaluated from the pipeline's quote, has its own.
         """
@@ -169,9 +169,9 @@ class Pipeline(Datablock):
     def operational(self) -> dict:
         """This pipeline's operational keyword arguments: its own, outside its identity.
 
-        What `__create__` hands on to the blocks that run with them -- `n_workers`, `n_gpus`,
-        ... -- as `Block(spec=..., **self.operational)`: a keyword a block does not declare stays
-        out of its hash too. The datalake is not among them: every block resolves its own; nor is
+        What `__create__` hands on to the datablocks that run with them -- `n_workers`, `n_gpus`,
+        ... -- as `Datablock(spec=..., **self.operational)`: a keyword a datablock does not declare stays
+        out of its hash too. The datalake is not among them: every datablock resolves its own; nor is
         `journal`, the pipeline's own say over its `create` entry.
         """
         explicit = set(self.__explicit_params__())
@@ -218,7 +218,7 @@ class PipelineFromEntrypointFn(Pipeline):
 
     @property
     def operational(self) -> dict:
-        """The function's operational keyword arguments: this block's own, outside its identity, and its datalake."""
+        """The function's operational keyword arguments: this datablock's own, outside its identity, and its datalake."""
         ops = super().operational
         if 'datalake' in inspect.signature(type(self).FUNCTION).parameters:
             ops['datalake'] = getattr(self, '_datalake_', None)
@@ -226,7 +226,7 @@ class PipelineFromEntrypointFn(Pipeline):
 
 
 def _cache_key_(value):
-    """*value*, hashable and equal wherever *value* is: dicts, lists, sets and blocks by what they hold."""
+    """*value*, hashable and equal wherever *value* is: dicts, lists, sets and datablocks by what they hold."""
     if isinstance(value, Datablock):
         return (type(value), value.quote())
     if isinstance(value, dict):
@@ -249,11 +249,11 @@ def _camel_(name: str) -> str:
 
 
 def entrypoint_tag(fn, name: str) -> str:
-    """The tag of the root block an entrypoint *fn* builds for *name*: `module.qualname:name`.
+    """The tag of the root datablock an entrypoint *fn* builds for *name*: `module.qualname:name`.
 
     *name* selects the preset; the function's qualified name tells apart the pipelines that select by
-    the same one. A label to filter journals by -- since dbx keys blocks by 'version_shorthash', not a
-    location, so tagging a block that is already built does not move it.
+    the same one. A label to filter journals by -- since dbx keys datablocks by 'version_shorthash', not a
+    location, so tagging a datablock that is already built does not move it.
 
     `pipeline` gives the PIPELINE this same tag when its first argument is *name*; the pipeline does
     not construct the tree, the entrypoint does, so the root's tag is still the entrypoint's to set:
@@ -290,8 +290,8 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     """*fn*, returning a `PipelineFromEntrypointFn` rather than the tree it arranges.
 
     An entrypoint function `f(name, ..., *, var_a=..., var_b=..., n_workers=..., datalake=...)`
-    returns the root block of a tree. Its leading arguments -- a configuration's name, a block -- and
-    its `var_*` ones are what the tree IS: each lands in some block's VAR. Its other keyword arguments
+    returns the root datablock of a tree. Its leading arguments -- a configuration's name, a datablock -- and
+    its `var_*` ones are what the tree IS: each lands in some datablock's VAR. Its other keyword arguments
     say how and where it builds, and land in no identity. `@pipeline` makes it return a pipeline:
 
         @pipeline
@@ -305,8 +305,8 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     prefix; the operational ones are its own keyword arguments, kept out of its identity, as a
     Datastack's `n_workers` is. Its `__create__` calls the function back with all of them -- so the
     function is the one definition of the tree, and the pipeline its name, its configuration, and its
-    record in the `PipeJournal`. Within a function, another entrypoint's block is held as `g(...).entry`:
-    a block held directly hashes as its quote does. A `**kwargs` of the function's is operational:
+    record in the `PipeJournal`. Within a function, another entrypoint's datablock is held as `g(...).entry`:
+    a datablock held directly hashes as its quote does. A `**kwargs` of the function's is operational:
     passed through, never a VAR, and refusing a `var_*`. `datalake=` is every pipeline's -- where
     it is journaled -- and passed to the function only when the function takes one; so are `journal=`,
     the pipeline's own (`journal=True`: its creation is journaled), and `description=`: the function gets neither.
@@ -326,17 +326,17 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     `@pipeline(journal=True)` sets the pipeline's `Pipeline.JOURNAL`, journaling every call that
     does not say otherwise -- every `.entry` and `.entry.hash` too -- so leave it off, and journal the builds.
 
-    This tag is the PIPELINE's. The root block the function returns is tagged by the function, with
+    This tag is the PIPELINE's. The root datablock the function returns is tagged by the function, with
     `entrypoint_tag` -- the same string -- so an entrypoint takes no `tag` parameter of its own,
     which would reach the pipeline class twice.
 
     A call is cached by ALL its arguments, as `functools.cache` would cache it, for the life of the
     process: the same arguments return the same pipeline, so a pipeline that several others nest is
     created -- and journaled -- once. Arguments `functools.cache` would refuse -- dicts, lists, sets,
-    blocks -- are keyed by value, a block by its quote -- and an omitted `datalake=` by the
+    datablocks -- are keyed by value, a datablock by its quote -- and an omitted `datalake=` by the
     `DBX_DATALAKE` it stands for at the call. `f.cache_clear()` empties it.
     The pipeline class, `<FnInCamelCase>Pipeline`, is put in the function's module under that name,
-    so its quote -- the journal's record -- evaluates. `fn(None)`, the block class some entrypoints
+    so its quote -- the journal's record -- evaluates. `fn(None)`, the datablock class some entrypoints
     answer with, is passed through.
     """
     if fn is None:
@@ -372,7 +372,7 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
 
     @functools.wraps(fn)
     def entry(*args, **kwargs):
-        # An omitted datalake= is DBX_DATALAKE's as of the call, which a block resolves as it is constructed.
+        # An omitted datalake= is DBX_DATALAKE's as of the call, which a datablock resolves as it is constructed.
         key = _cache_key_((args, kwargs, default_datalake()))
         if key not in cache:
             cache[key] = arrange(*args, **kwargs)

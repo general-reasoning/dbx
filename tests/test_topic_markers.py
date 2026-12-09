@@ -6,17 +6,17 @@ cannot collide with a filename, which a reader still has to know by heart.
 the one thing no sentinel could -- what columns the slice has, which is the
 reason the markers exist at all.  Under `SLICETOPIC` a slice's columns lived
 in whatever dict `__build__` happened to hand the writers: they reached no
-hash, so a block could change shape and go on claiming to be the same block.
+hash, so a datablock could change shape and go on claiming to be the same datablock.
 
 A declaration holding a marker IS a marker declaration -- nothing announces it,
 and a declaration mixing the two spellings is refused rather than rendered half
 each way.  The spellings differ: a marker renders as itself where the sentinel
 renders as its value, and a filename renders quoted where the older spelling
-renders it bare.  So adopting the markers re-keys a block, and every block
+renders it bare.  So adopting the markers re-keys a datablock, and every datablock
 spelled the older way keeps its rendering, and its hashes, exactly.
 
 The other half: a `Datatable` spelled with the markers stops carrying its
-TABLET's slice topics in its own signature.  Another block's topics were never its
+TABLET's slice topics in its own signature.  Another datablock's topics were never its
 identity to hold, and the TABLET is already part of the table.
 """
 import json
@@ -64,7 +64,7 @@ class Marked(Datablock):
 
 
 class Sentinels(Datablock):
-    """The same block in the spelling the markers replace."""
+    """The same datablock in the spelling the markers replace."""
 
     VERSION = 1
     TOPICS = {'data': 'data.txt', 'masks': DIRTOPIC, 'cache': SYNTOPIC}
@@ -80,7 +80,7 @@ class MarkedTablet(Datatablet):
     @dataclass
     class VAR(Datatablet.VAR):
         n: int = 3
-        index: int = 0     # its place in its table: two tablets alike in all else are two blocks
+        index: int = 0     # its place in its table: two tablets alike in all else are two datablocks
 
     def __build__(self):
         with self.slice_writers() as writers:
@@ -130,7 +130,7 @@ class TestTheDeclarationDecidesTheEra:
 
     def test_a_filename_belongs_to_neither_spelling(self, tmp_path):
         """Only filenames means nothing to detect, so it renders the older way
-        -- which is what keeps every block that has one addressable."""
+        -- which is what keeps every datablock that has one addressable."""
         class Files(Datablock):
             TOPICS = {'data': 'data.txt', 'more': 'more.txt'}
 
@@ -224,7 +224,7 @@ class TestAMarkerBehavesAsTheSentinelItReplaces:
     def test_synthetic_has_no_location(self, tmp_path):
         assert block(Marked, tmp_path).path('cache') is None
 
-    def test_a_synthetic_topic_cannot_hold_a_block_back(self, tmp_path):
+    def test_a_synthetic_topic_cannot_hold_a_datablock_back(self, tmp_path):
         b = block(Marked, tmp_path)
         b.build()
         assert b.valid()
@@ -521,7 +521,7 @@ class TestTheJournalRecordsMarkers:
         recorded = t.buildjournal(loc=0).pretty.TOPICS
         assert recorded['numbers'].columns == {'idx': 'int', 'square': 'int'}
 
-    def test_a_block_does_not_differ_from_its_own_entry(self, tmp_path):
+    def test_a_datablock_does_not_differ_from_its_own_entry(self, tmp_path):
         b = block(Marked, tmp_path)
         b.build()
         assert b.difftopics(str(b.TOPICS)) == {}
@@ -720,7 +720,7 @@ class TestAdoptingASpellingIsWhatMovesAHash:
         assert SYNTHETIC() is SYNTHETIC
 
     def test_datadir_is_not_an_alias_of_dir(self):
-        """Aliasing them would re-key every block that ever declared DIR."""
+        """Aliasing them would re-key every datablock that ever declared DIR."""
         assert DATADIR is not DIR
         assert str(DIR) == 'DIR' and str(DATADIR) == 'DATADIR'
 

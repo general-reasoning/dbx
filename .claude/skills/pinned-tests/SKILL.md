@@ -42,7 +42,7 @@ deciding what to change.
 Pin a property that would still have to be true after a redesign:
 
 - **Identity and its consequences** — the same configuration reached two ways
-  is one datablock; `hash` is `sha256(type())`; a signature is relocatable.
+  is one datablock; `hash` is `sha256(identitystr())`; a signature is relocatable.
 - **What must not silently change meaning** — a specline is what lands in the
   identity, not its resolved value; two slices carrying one column name both
   survive.

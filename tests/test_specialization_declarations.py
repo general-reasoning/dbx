@@ -1,12 +1,12 @@
 """
-A Specialization declares the narrower block's topics; nothing is inherited.
+A Specialization declares the narrower datablock's topics; nothing is inherited.
 
-Reconstructing an older block's identity used to render its topic NAMES with
-the current class's nodes and era -- so a block whose topics were spelled with
+Reconstructing an older datablock's identity used to render its topic NAMES with
+the current class's nodes and era -- so a datablock whose topics were spelled with
 the sentinels (SLICETOPIC) could not be reconstructed from the class once it
 was respelled with the markers (DATASLICE): the reconstruction came out in the
 new spelling, a hash nothing was built under, and was then refused as "this
-block's own identity".
+datablock's own identity".
 """
 import pytest
 
@@ -49,7 +49,7 @@ class NewTable(Datatable):
         note="respelled only; built before a table's type named its TABLET")]
 
 
-class TestARespelledBlockReconstructsTheOldOne:
+class TestARespelledDatablockReconstructsTheOldOne:
 
     def test_a_tablet(self, tmp_path):
         new, old = NewTablet(datalake=str(tmp_path)), OldTablet(datalake=str(tmp_path))
@@ -66,8 +66,8 @@ class TestARespelledBlockReconstructsTheOldOne:
         assert 'topic:tiles=SLICETOPIC' in old.typestr()          # the sentinel era accumulated
         assert 'topic:tiles' not in new.typestr()                  # the marker era does not
         # Built before a table's type named its TABLET: under those rules.
-        assert new.get_typestr(sp) == old.typestr(with_block=False)
-        assert new.get_hash(sp) == old.get_hash(with_block=False)
+        assert new.get_typestr(sp) == old.typestr(with_datablock=False)
+        assert new.get_hash(sp) == old.get_hash(with_datablock=False)
 
 
 class TestNothingIsInherited:
@@ -211,7 +211,7 @@ class TestLooking:
         assert new.get_signaturestr(sp) == old.signaturestr()
         assert new.get_type() == new.type() and new.get_typestr() == new.typestr()
 
-    def test_a_block_with_none_lists_none(self, tmp_path):
+    def test_a_datablock_with_none_lists_none(self, tmp_path):
         old = OldTablet(datalake=str(tmp_path))
         assert old.specialization_types() == old.specialization_typestrs() == old.specialization_hashes() == []
 

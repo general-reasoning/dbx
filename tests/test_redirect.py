@@ -1,8 +1,8 @@
-"""A redirected block reads somewhere else, through its own `path()`.
+"""A redirected datablock reads somewhere else, through its own `path()`.
 
 `UNSAFE_redirect()` records, in the journal and nowhere else, where this
-block's topics live instead: a `filter` selecting a journal entry whose paths
-become this block's (optionally re-keyed by a `topic_map`), or `paths`
+datablock's topics live instead: a `filter` selecting a journal entry whose paths
+become this datablock's (optionally re-keyed by a `topic_map`), or `paths`
 naming them outright. `Datablock.path` then answers with those, so
 everything that resolves through it — `read`, `valid`, `ls`, `list`,
 `size` — describes the data actually being read, with no knowledge of
@@ -57,22 +57,22 @@ class Renamed(Built):
             f.write(f"data-{self.var.x}")
 
 
-def block(tmp_path, x=1, cls=Built, **kwargs):
+def dblk(tmp_path, x=1, cls=Built, **kwargs):
     return cls(datalake=str(tmp_path), spec={'x': x}, **kwargs)
 
 
 @pytest.fixture
 def source(tmp_path):
-    """A built block, and the entry_code of the entry recording that build."""
-    b = block(tmp_path, x=1)
+    """A built datablock, and the entry_code of the entry recording that build."""
+    b = dblk(tmp_path, x=1)
     b.build()
     return b, b.buildjournal(loc=0).pretty.id
 
 
 @pytest.fixture
 def broken(tmp_path):
-    """A block of its own hash whose data was never written."""
-    return block(tmp_path, x=2)
+    """A datablock of its own hash whose data was never written."""
+    return dblk(tmp_path, x=2)
 
 
 class TestTheRecordedRedirection:
@@ -97,8 +97,8 @@ class TestTheRecordedRedirection:
         assert broken.buildjournal()['redirection'].iloc[0] == str({'output': '/data/out.txt'})
 
     def test_an_ordinary_entry_records_none(self, tmp_path):
-        block(tmp_path).write_journal_entry(event='note')
-        assert block(tmp_path).buildjournal(loc=0).pretty.redirection is None
+        dblk(tmp_path).write_journal_entry(event='note')
+        assert dblk(tmp_path).buildjournal(loc=0).pretty.redirection is None
 
     def test_it_returns_true_on_success(self, broken):
         res = broken.UNSAFE_redirect(paths={'output': '/x'}, OVERRIDE=True)
@@ -186,22 +186,22 @@ class TestPathIsWhatRedirects:
         broken.UNSAFE_redirect(paths={'output': str(target)}, OVERRIDE=True)
         assert broken.path('output') == str(target)
 
-    def test_an_unredirected_block_answers_with_its_own(self, tmp_path):
-        b = block(tmp_path)
+    def test_an_unredirected_datablock_answers_with_its_own(self, tmp_path):
+        b = dblk(tmp_path)
         assert b.path('output').startswith(b.anchorkeypath)
 
     def test_the_local_path_is_never_redirected(self, source, broken):
-        """The local cache is this block's own, wherever it reads from."""
+        """The local cache is this datablock's own, wherever it reads from."""
         _, code = source
         broken.UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
         assert broken.path('output', local=True).startswith(broken.localanchorkeypath)
 
     def test_a_redirected_path_is_not_ensured(self, broken, tmp_path):
-        """Creating directories inside another block's data is not this block's business.
+        """Creating directories inside another datablock's data is not this datablock's business.
 
         Refused rather than quietly skipped: ensure_dirpath=True is how this
         codebase asks for somewhere to WRITE, and not creating the directory
-        does not stop the write when the other block's directory is already
+        does not stop the write when the other datablock's directory is already
         there -- which, it having been built, it is.
         """
         target = tmp_path / 'elsewhere' / 'thing.txt'
@@ -220,13 +220,13 @@ class TestPathIsWhatRedirects:
             TOPICS = {'output': DIRTOPIC}
 
         target = tmp_path / 'elsewhere'
-        b = block(tmp_path, x=2, cls=Dir)
+        b = dblk(tmp_path, x=2, cls=Dir)
         b.UNSAFE_redirect(paths={'output': str(target)}, OVERRIDE=True)
         assert b.dirpath('output') == str(target)
 
     def test_an_unmapped_topic_keeps_its_own_path(self, tmp_path):
         """A partial redirection redirects only what it names."""
-        b = block(tmp_path, x=2, cls=TwoTopics)
+        b = dblk(tmp_path, x=2, cls=TwoTopics)
         b.UNSAFE_redirect(paths={'output': '/elsewhere/out.txt'}, OVERRIDE=True)
         assert b.path('output') == '/elsewhere/out.txt'
         assert b.path('notes').startswith(b.anchorkeypath)
@@ -241,9 +241,9 @@ class TestReadingFollows:
 
     def test_by_a_filter_matching_many_entries(self, tmp_path):
         """A filter names a set on purpose; the newest member answers."""
-        block(tmp_path, x=1).build()
-        block(tmp_path, x=3).build()
-        broken = block(tmp_path, x=2)
+        dblk(tmp_path, x=1).build()
+        dblk(tmp_path, x=3).build()
+        broken = dblk(tmp_path, x=2)
         broken.UNSAFE_redirect(filter={'event': 'build:end'}, OVERRIDE=True)
         assert broken.read('output') == 'data-3'
 
@@ -253,9 +253,9 @@ class TestReadingFollows:
         assert broken.read('output') == 'data-1'
 
     def test_a_filter_follows_a_rebuild_where_an_entry_code_does_not(self, tmp_path):
-        src = block(tmp_path, x=1)
+        src = dblk(tmp_path, x=1)
         src.build()
-        broken = block(tmp_path, x=2)
+        broken = dblk(tmp_path, x=2)
         broken.UNSAFE_redirect(filter={'hash': src.hash, 'event': 'build:end'}, OVERRIDE=True)
         assert broken.read('output') == 'data-1'
 
@@ -263,7 +263,7 @@ class TestReadingFollows:
         with open(rebuilt.path('output', ensure_dirpath=True), 'w') as f:
             f.write('data-1-rebuilt')
         rebuilt.write_journal_entry(event='build:end')
-        assert block(tmp_path, x=2).read('output') == 'data-1-rebuilt'
+        assert dblk(tmp_path, x=2).read('output') == 'data-1-rebuilt'
 
     def test_the_reader_needs_no_knowledge_of_it(self, source, broken):
         """__read__ resolves self.path(topic), which is where this happens."""
@@ -284,7 +284,7 @@ class TestTopicMap:
 
     @pytest.fixture
     def renamed_source(self, tmp_path):
-        """Under Built's anchor: a filter selects from the journal of the block
+        """Under Built's anchor: a filter selects from the journal of the datablock
         doing the redirecting, and a journal is per anchor."""
         src = Renamed(datalake=str(tmp_path), spec={'x': 1}, anchor=Built(datalake=str(tmp_path)).anchor)
         src.build()
@@ -307,7 +307,7 @@ class TestTopicMap:
         src = TwoTopics(datalake=str(tmp_path), spec={'x': 1})
         src.build()
         code = src.buildjournal(loc=0).pretty.id
-        b = block(tmp_path, x=2, cls=TwoTopics)
+        b = dblk(tmp_path, x=2, cls=TwoTopics)
         b.UNSAFE_redirect(filter={'entry_code': code},
                           topic_map={'output': 'notes'}, OVERRIDE=True)
         assert b.read('output') == 'notes-1'    # mapped
@@ -327,7 +327,7 @@ class TestTopicMap:
 
 class TestValidity:
 
-    def test_a_redirected_block_is_valid_when_the_data_it_reads_is(self, source, broken):
+    def test_a_redirected_datablock_is_valid_when_the_data_it_reads_is(self, source, broken):
         _, code = source
         assert not broken.valid()
         broken.UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
@@ -355,7 +355,7 @@ class TestValidity:
         Watching(datalake=str(tmp_path), spec={'x': 1}).valid()
         assert seen == [None]
 
-    def test_the_hook_is_given_the_redirected_to_block_dir(self, source, tmp_path):
+    def test_the_hook_is_given_the_redirected_to_datablock_dir(self, source, tmp_path):
         src, code = source
         seen = []
 
@@ -369,7 +369,7 @@ class TestValidity:
         b.valid()
         assert seen == [src.anchorkeypath]
 
-    def test_paths_name_no_block_dir_so_the_hook_gets_none(self, broken, tmp_path):
+    def test_paths_name_no_datablock_dir_so_the_hook_gets_none(self, broken, tmp_path):
         seen = []
 
         class Watching(Built):
@@ -432,20 +432,20 @@ class TestBuildDeclines:
 
     def test_build_tree_does_not_rebuild_it(self, source, tmp_path):
         _, code = source
-        broken = block(tmp_path, x=2)
+        broken = dblk(tmp_path, x=2)
         broken.UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
         broken.build_tree()
-        assert block(tmp_path, x=2).read('output') == 'data-1'
+        assert dblk(tmp_path, x=2).read('output') == 'data-1'
 
     def test_redirect_off_builds_and_reads_its_own(self, source, tmp_path):
         _, code = source
-        block(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
-        b = block(tmp_path, x=2, redirect=False)
+        dblk(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
+        b = dblk(tmp_path, x=2, redirect=False)
         b.build()
         assert b.read('output') == 'data-2'
 
-    def test_an_unredirected_block_builds(self, tmp_path):
-        b = block(tmp_path, x=5)
+    def test_an_unredirected_datablock_builds(self, tmp_path):
+        b = dblk(tmp_path, x=5)
         b.build()
         assert b.valid() and b.read('output') == 'data-5'
 
@@ -454,19 +454,19 @@ class TestResolution:
 
     def test_the_latest_redirection_wins(self, tmp_path):
         """A redirection is a correction: the newest is the one still meant."""
-        block(tmp_path, x=1).build()
-        block(tmp_path, x=3).build()
-        first = block(tmp_path, x=1).buildjournal(hash=block(tmp_path, x=1).hash, loc=0).pretty.id
-        second = block(tmp_path, x=3).buildjournal(hash=block(tmp_path, x=3).hash, loc=0).pretty.id
-        block(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': first}, OVERRIDE=True)
-        block(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': second}, OVERRIDE=True)
-        assert block(tmp_path, x=2).read('output') == 'data-3'
+        dblk(tmp_path, x=1).build()
+        dblk(tmp_path, x=3).build()
+        first = dblk(tmp_path, x=1).buildjournal(hash=dblk(tmp_path, x=1).hash, loc=0).pretty.id
+        second = dblk(tmp_path, x=3).buildjournal(hash=dblk(tmp_path, x=3).hash, loc=0).pretty.id
+        dblk(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': first}, OVERRIDE=True)
+        dblk(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': second}, OVERRIDE=True)
+        assert dblk(tmp_path, x=2).read('output') == 'data-3'
 
     def test_it_is_resolved_once(self, source, tmp_path):
         _, code = source
-        b = block(tmp_path, x=2)
+        b = dblk(tmp_path, x=2)
         b.UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
-        fresh = block(tmp_path, x=2)
+        fresh = dblk(tmp_path, x=2)
         with patch.object(fresh, 'buildjournal', wraps=fresh.buildjournal) as reads:
             fresh.path('output')
             assert reads.call_count == 0
@@ -476,21 +476,21 @@ class TestResolution:
             _ = fresh.redirection
             assert reads.call_count == resolving
 
-    def test_an_unredirected_block_does_not_read_the_anchors_journal(self, source, tmp_path):
+    def test_an_unredirected_datablock_does_not_read_the_anchors_journal(self, source, tmp_path):
         """path() asks on first use, and a table of a thousand tablets asks a
-        thousand times: the question has to be answerable from this block's own
+        thousand times: the question has to be answerable from this datablock's own
         journal directory, not by globbing every entry under the anchor."""
-        b = block(tmp_path, x=7)
+        b = dblk(tmp_path, x=7)
         with patch.object(b, 'buildjournal', wraps=b.buildjournal) as whole_journal:
             b.path('output')
             assert b.redirection is None
         whole_journal.assert_not_called()
 
-    def test_a_redirected_block_reads_it_once_to_resolve_the_filter(self, source, tmp_path):
+    def test_a_redirected_datablock_reads_it_once_to_resolve_the_filter(self, source, tmp_path):
         _, code = source
-        b = block(tmp_path, x=2)
+        b = dblk(tmp_path, x=2)
         b.UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
-        fresh = block(tmp_path, x=2)
+        fresh = dblk(tmp_path, x=2)
         with patch.object(fresh, 'buildjournal', wraps=fresh.buildjournal) as whole_journal:
             _ = fresh.redirection
             _ = fresh.redirection
@@ -504,26 +504,26 @@ class TestResolution:
 
     def test_it_is_announced_when_it_resolves(self, source, tmp_path, capsys):
         _, code = source
-        b = block(tmp_path, x=2)
+        b = dblk(tmp_path, x=2)
         b.UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
-        fresh = block(tmp_path, x=2, verbose=True)
+        fresh = dblk(tmp_path, x=2, verbose=True)
         capsys.readouterr()
         _ = fresh.redirection
         out = capsys.readouterr().out
         assert 'REDIRECTION' in out and 'VERBOSE' in out
 
     def test_a_later_redirection_is_not_seen_by_an_instance_that_looked(self, tmp_path):
-        block(tmp_path, x=1).build()
-        block(tmp_path, x=3).build()
-        first = block(tmp_path, x=1).buildjournal(hash=block(tmp_path, x=1).hash, loc=0).pretty.id
-        second = block(tmp_path, x=3).buildjournal(hash=block(tmp_path, x=3).hash, loc=0).pretty.id
+        dblk(tmp_path, x=1).build()
+        dblk(tmp_path, x=3).build()
+        first = dblk(tmp_path, x=1).buildjournal(hash=dblk(tmp_path, x=1).hash, loc=0).pretty.id
+        second = dblk(tmp_path, x=3).buildjournal(hash=dblk(tmp_path, x=3).hash, loc=0).pretty.id
 
-        broken = block(tmp_path, x=2)
+        broken = dblk(tmp_path, x=2)
         broken.UNSAFE_redirect(filter={'entry_code': first}, OVERRIDE=True)
         assert broken.read('output') == 'data-1'
-        block(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': second}, OVERRIDE=True)
+        dblk(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': second}, OVERRIDE=True)
         assert broken.read('output') == 'data-1'                 # cached
-        assert block(tmp_path, x=2).read('output') == 'data-3'    # a fresh instance looks again
+        assert dblk(tmp_path, x=2).read('output') == 'data-3'    # a fresh instance looks again
 
     def test_the_cache_can_be_dropped(self, source, broken):
         _, code = source
@@ -548,8 +548,8 @@ class TestResolution:
 
     def test_none_when_redirect_is_off(self, source, tmp_path):
         _, code = source
-        block(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
-        assert block(tmp_path, x=2, redirect=False).redirection is None
+        dblk(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
+        assert dblk(tmp_path, x=2, redirect=False).redirection is None
 
     def test_none_when_nothing_is_recorded(self, source, broken):
         assert broken.redirection is None
@@ -564,7 +564,7 @@ class TestResolution:
         assert broken.redirection is None
 
     def test_no_journal_at_all(self, tmp_path):
-        assert block(tmp_path).redirection is None
+        assert dblk(tmp_path).redirection is None
 
 
 class TestLegacyRedirections:
@@ -582,33 +582,33 @@ class TestLegacyRedirections:
 class TestTheRedirectParameter:
 
     def test_it_defaults_to_on(self, tmp_path):
-        assert block(tmp_path).redirect is True
+        assert dblk(tmp_path).redirect is True
 
     def test_off_reads_its_own_path(self, source, tmp_path):
         _, code = source
-        block(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
-        b = block(tmp_path, x=2, redirect=False)
+        dblk(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
+        b = dblk(tmp_path, x=2, redirect=False)
         assert b.path('output').startswith(b.anchorkeypath)
 
     def test_off_says_nothing(self, source, tmp_path, capsys):
         _, code = source
-        block(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
-        b = block(tmp_path, x=2, redirect=False)
+        dblk(tmp_path, x=2).UNSAFE_redirect(filter={'entry_code': code}, OVERRIDE=True)
+        b = dblk(tmp_path, x=2, redirect=False)
         capsys.readouterr()
         b.path('output')
         assert 'REDIRECT' not in capsys.readouterr().out
 
     def test_it_survives_a_round_trip_through_dfn(self, tmp_path):
-        b = block(tmp_path, redirect=False)
+        b = dblk(tmp_path, redirect=False)
         assert b.dfn['redirect'] is False
         assert Built(**b.dfn).redirect is False
 
     def test_it_does_not_move_the_hash(self, tmp_path):
-        """Identity is norm-borne: where a block reads is not what it is."""
-        assert block(tmp_path, redirect=False).hash == block(tmp_path, redirect=True).hash
+        """Identity is norm-borne: where a datablock reads is not what it is."""
+        assert dblk(tmp_path, redirect=False).hash == dblk(tmp_path, redirect=True).hash
 
-    def test_a_block_from_before_the_parameter_redirects(self, tmp_path):
-        b = block(tmp_path)
+    def test_a_datablock_from_before_the_parameter_redirects(self, tmp_path):
+        b = dblk(tmp_path)
         state = b.__getstate__()
         del state['redirect']
         assert Built(**state).redirect is True
@@ -618,22 +618,22 @@ class TestDeprecatedValidAliases:
     """`valid_paths` and friends; the old spellings still answer."""
 
     def test_valid_topics(self, tmp_path):
-        b = block(tmp_path)
+        b = dblk(tmp_path)
         b.build()
         assert b.valid_topics(reduce=True) is b.validtopics(reduce=True) is True
 
     def test_valid_paths(self, tmp_path):
-        b = block(tmp_path)
+        b = dblk(tmp_path)
         b.build()
         assert b.valid_paths(reduce=True) is b.validpaths(reduce=True) is True
 
     def test_valid_path(self, tmp_path):
-        b = block(tmp_path)
+        b = dblk(tmp_path)
         b.build()
         assert b.valid_path(b.path('output')) is b.validpath(b.path('output')) is True
 
     def test_valid_topic(self, tmp_path):
-        b = block(tmp_path)
+        b = dblk(tmp_path)
         b.build()
         assert b.valid_topic('output') is b.validtopic('output') is True
 
@@ -653,39 +653,39 @@ class TestRestructuredRedirect:
         b = Built(datalake=str(tmp_path), redirect={'paths': p})
         assert b._paths_ == p
         assert b.path('output') == '/custom/output.txt'
-        # Neither: a redirection says where this block's data is READ from, and
-        # a block does not become a different block by being read elsewhere.
+        # Neither: a redirection says where this datablock's data is READ from, and
+        # a datablock does not become a different datablock by being read elsewhere.
         assert '_paths_' not in b.typestr()
         assert '_paths_' not in b.signaturestr()
         assert b.hash == Built(datalake=str(tmp_path)).hash
 
     def test_redirect_to_code(self, tmp_path, source):
-        src_block, code = source
+        src_datablock, code = source
         b = Built(datalake=str(tmp_path), spec={'x': 2}, redirect={'code': code})
-        assert b._paths_ == src_block.paths()
-        assert b.path('output') == src_block.path('output')
+        assert b._paths_ == src_datablock.paths()
+        assert b.path('output') == src_datablock.path('output')
 
         # Check source journal entry
         j_source = b.buildjournal(event='redirect:target', loc=0)
         assert j_source.read('message') == code
 
         # Check target journal entry
-        j_target = src_block.buildjournal(event='redirection:target', loc=0)
+        j_target = src_datablock.buildjournal(event='redirection:target', loc=0)
         assert j_target.read('message') == j_source.pretty.id
 
         # Check the signature does NOT include _paths_ when redirecting to code
         assert '_paths_' not in b.signaturestr()
 
     def test_redirect_to_filter(self, tmp_path, source):
-        src_block, code = source
+        src_datablock, code = source
         b = Built(datalake=str(tmp_path), spec={'x': 2}, redirect={'filter': {'event': 'build:end'}})
-        assert b._paths_ == src_block.paths()
-        assert b.path('output') == src_block.path('output')
+        assert b._paths_ == src_datablock.paths()
+        assert b.path('output') == src_datablock.path('output')
 
         j_source = b.buildjournal(event='redirect:target', loc=0)
         assert j_source.read('message') == code
 
-        j_target = src_block.buildjournal(event='redirection:target', loc=0)
+        j_target = src_datablock.buildjournal(event='redirection:target', loc=0)
         assert j_target.read('message') == j_source.pretty.id
 
     def test_redirect_code_not_found(self, tmp_path):
@@ -697,16 +697,16 @@ class TestRestructuredRedirect:
             Built(datalake=str(tmp_path), redirect={'filter': {'event': 'nonexistent_event'}})
 
     def test_custom_path_hook_specialization(self, tmp_path):
-        class SpecialBlock(Built):
+        class SpecialDatablock(Built):
             def __path__(self, topic, **kwargs):
                 return f"/special/{topic}.dat"
 
         # Without redirect, uses __path__ hook
-        b_normal = SpecialBlock(datalake=str(tmp_path))
+        b_normal = SpecialDatablock(datalake=str(tmp_path))
         assert b_normal.path('output') == "/special/output.dat"
 
         # With redirect, uses self._paths_
-        b_redirected = SpecialBlock(datalake=str(tmp_path), redirect={'paths': {'output': '/override.dat'}})
+        b_redirected = SpecialDatablock(datalake=str(tmp_path), redirect={'paths': {'output': '/override.dat'}})
         assert b_redirected.path('output') == "/override.dat"
 
 
@@ -731,34 +731,34 @@ class TestNewRedirectFeatures:
         assert b._paths_ is None
         assert b.path('output').startswith(b.anchorkeypath)
 
-    def test_datastack_unsafe_redirect_blocks(self, tmp_path):
+    def test_datastack_unsafe_redirect_datablocks(self, tmp_path):
         from dbx.datablocks import Datastack
 
         class DummyStack(Datastack):
-            BLOCK = Built
-            def blocks(self):
+            DATABLOCK = Built
+            def datablocks(self):
                 return [Built(datalake=str(tmp_path), spec={'x': i}) for i in range(3)]
 
         stack = DummyStack(datalake=str(tmp_path))
-        results = stack.UNSAFE_redirect_blocks(
+        results = stack.UNSAFE_redirect_datablocks(
             redirector=lambda blk, stack, idx, journal=None: {'paths': {'output': f"/redirected/{blk.spec['x']}.txt"}},
             OVERRIDE=True
         )
         assert results == [True] * 3
 
-        for blk in stack.blocks():
+        for blk in stack.datablocks():
             assert blk.path('output').startswith("/redirected/")
 
-    def test_datastack_unsafe_redirect_blocks_with_journal_and_filter(self, tmp_path):
+    def test_datastack_unsafe_redirect_datablocks_with_journal_and_filter(self, tmp_path):
         from dbx.datablocks import Datastack
 
-        # Build one instance so there is a journal entry for the child block anchor
+        # Build one instance so there is a journal entry for the child datablock anchor
         src = Built(datalake=str(tmp_path), spec={'x': 100}).build()
         src_code = src.buildjournal(loc=0).pretty.id
 
         class DummyStack(Datastack):
-            BLOCK = Built
-            def blocks(self):
+            DATABLOCK = Built
+            def datablocks(self):
                 return [Built(datalake=str(tmp_path), spec={'x': i}) for i in range(2)]
 
         stack = DummyStack(datalake=str(tmp_path))
@@ -768,7 +768,7 @@ class TestNewRedirectFeatures:
             passed_journals.append(journal)
             return {'filter': {'entry_code': src_code}}
 
-        results = stack.UNSAFE_redirect_blocks(
+        results = stack.UNSAFE_redirect_datablocks(
             redirector=redirect_fn,
             filter={'event': 'build:end'},
             n_workers=2,
@@ -778,7 +778,7 @@ class TestNewRedirectFeatures:
         assert len(passed_journals) == 2
         assert passed_journals[0] is not None
         assert all(passed_journals[0]['event'] == 'build:end')
-        for blk in stack.blocks():
+        for blk in stack.datablocks():
             assert blk.buildjournal(loc=0).pretty.redirection == src_code
             assert blk.path('output') == src.path('output')
 
@@ -931,34 +931,34 @@ class TestNewRedirectFeatures:
         ret_no_val = b_invalid_no_validate.UNSAFE_redirect(paths={'output': str(tmp_path / 'nonexistent.txt')}, validate=False, OVERRIDE=True)
         assert ret_no_val is True
 
-    def test_datastack_unsafe_redirect_blocks_validate_parameter(self, source, tmp_path):
+    def test_datastack_unsafe_redirect_datablocks_validate_parameter(self, source, tmp_path):
         from dbx.datablocks import Datastack
         src, code = source
 
         class DummyStack(Datastack):
-            BLOCK = Built
-            def blocks(self):
+            DATABLOCK = Built
+            def datablocks(self):
                 return [Built(datalake=str(tmp_path), spec={'x': i}) for i in range(2)]
 
         stack = DummyStack(datalake=str(tmp_path))
         # Valid redirection with validate=True
-        results = stack.UNSAFE_redirect_blocks(
+        results = stack.UNSAFE_redirect_datablocks(
             redirector=lambda blk, stack, idx, journal=None: {'filter': {'entry_code': code}},
             validate=True,
             OVERRIDE=True
         )
         assert results == [True] * 2
 
-        # Invalid redirection with validate=True -> every block reports False
-        results = stack.UNSAFE_redirect_blocks(
+        # Invalid redirection with validate=True -> every datablock reports False
+        results = stack.UNSAFE_redirect_datablocks(
             redirector=lambda blk, stack, idx, journal=None: {'paths': {'output': str(tmp_path / f'nonexistent_{idx}.txt')}},
             validate=True,
             OVERRIDE=True
         )
         assert results == [False] * 2
 
-    def test_unsafe_clear_redirected_block_preserves_source_data(self, source, tmp_path):
-        """UNSAFE_clear on a redirected block should only remove redirection, not the source files."""
+    def test_unsafe_clear_redirected_datablock_preserves_source_data(self, source, tmp_path):
+        """UNSAFE_clear on a redirected datablock should only remove redirection, not the source files."""
         src, code = source
         assert src.valid()
         assert src.read('output') == 'data-1'
@@ -968,20 +968,20 @@ class TestNewRedirectFeatures:
         assert b.valid()
         assert b.read('output') == 'data-1'
 
-        # Clear the redirected block
+        # Clear the redirected datablock
         b.UNSAFE_clear(OVERRIDE=True)
 
         # b is no longer redirected and has no data
         assert not b.valid()
         assert b._paths_ is None
 
-        # src block and files MUST remain fully intact and valid
+        # src datablock and files MUST remain fully intact and valid
         assert src.valid()
         assert src.read('output') == 'data-1'
         assert src.fs.exists(src.path('output'))
 
     def test_unsafe_redirect_chaining(self, tmp_path):
-        """Block A is built. Block B redirects to A. Block C redirects to B."""
+        """Datablock A is built. Datablock B redirects to A. Datablock C redirects to B."""
         a = Built(datalake=str(tmp_path), spec={'x': 1}).build()
         code_a = a.buildjournal(loc=0).pretty.id
 
@@ -997,41 +997,41 @@ class TestNewRedirectFeatures:
         assert c.read('output') == 'data-1'
         assert c.path('output') == a.path('output')
 
-    def test_datastack_multiblock_redirect_and_clear_blocks(self, tmp_path):
-        """Test redirecting and clearing all child blocks in a Datastack."""
+    def test_datastack_multiblock_redirect_and_clear_datablocks(self, tmp_path):
+        """Test redirecting and clearing all child datablocks in a Datastack."""
         from dbx.datablocks import Datastack
 
-        # Build source blocks
-        src_blocks = [Built(datalake=str(tmp_path), spec={'x': 10 + i}).build() for i in range(3)]
+        # Build source datablocks
+        src_datablocks = [Built(datalake=str(tmp_path), spec={'x': 10 + i}).build() for i in range(3)]
 
         class DummyStack(Datastack):
-            BLOCK = Built
-            def blocks(self):
+            DATABLOCK = Built
+            def datablocks(self):
                 return [Built(datalake=str(tmp_path), spec={'x': i}) for i in range(3)]
 
         stack = DummyStack(datalake=str(tmp_path))
 
-        # Redirect stack child blocks to corresponding source blocks
-        results = stack.UNSAFE_redirect_blocks(
-            redirector=lambda blk, stack, idx, journal=None: {'paths': src_blocks[idx].paths()},
+        # Redirect stack child datablocks to corresponding source datablocks
+        results = stack.UNSAFE_redirect_datablocks(
+            redirector=lambda blk, stack, idx, journal=None: {'paths': src_datablocks[idx].paths()},
             validate=True,
             OVERRIDE=True
         )
         assert results == [True] * 3
 
-        for i, blk in enumerate(stack.blocks()):
+        for i, blk in enumerate(stack.datablocks()):
             assert blk.valid()
             assert blk.read('output') == f'data-{10 + i}'
 
-        # Clear stack blocks
-        stack.UNSAFE_clear_blocks(OVERRIDE=True)
+        # Clear stack datablocks
+        stack.UNSAFE_clear_datablocks(OVERRIDE=True)
 
-        for blk in stack.blocks():
+        for blk in stack.datablocks():
             assert not blk.valid()
             assert blk._paths_ is None
 
-        # Source blocks must remain intact
-        for i, src in enumerate(src_blocks):
+        # Source datablocks must remain intact
+        for i, src in enumerate(src_datablocks):
             assert src.valid()
             assert src.read('output') == f'data-{10 + i}'
 
@@ -1068,7 +1068,7 @@ class TestDryValidate:
 
     def test_a_validation_is_false_as_a_whole_when_any_topic_is(self, tmp_path, source):
         src, code = source
-        two = block(tmp_path, x=9, cls=TwoTopics)
+        two = dblk(tmp_path, x=9, cls=TwoTopics)
         proposal, valid = two.UNSAFE_redirect(
             paths={'output': src.path('output'), 'notes': str(tmp_path / 'absent.txt')},
             dry_run=True, dry_validate=True, OVERRIDE=True)
@@ -1114,22 +1114,22 @@ class TestDryValidate:
         assert 'topics are THERE' in capsys.readouterr().out
 
 
-class TestDryValidateOverBlocks:
+class TestDryValidateOverDatablocks:
 
-    def test_report_pairs_each_block_and_counts_only_what_is_there(self, tmp_path):
+    def test_report_pairs_each_datablock_and_counts_only_what_is_there(self, tmp_path):
         from dbx.datablocks import Datastack
 
-        src = block(tmp_path, x=100)
+        src = dblk(tmp_path, x=100)
         src.build()
         there, absent = src.path('output'), str(tmp_path / 'absent.txt')
 
         class DummyStack(Datastack):
-            BLOCK = Built
-            def blocks(self):
-                return [block(tmp_path, x=i) for i in range(3)]
+            DATABLOCK = Built
+            def datablocks(self):
+                return [dblk(tmp_path, x=i) for i in range(3)]
 
         stack = DummyStack(datalake=str(tmp_path))
-        results = stack.UNSAFE_redirect_blocks(
+        results = stack.UNSAFE_redirect_datablocks(
             redirector=lambda blk, stack, idx, journal=None: dict(
                 paths={'output': there if idx < 2 else absent},
                 dry_run=True, dry_validate=True),
@@ -1139,17 +1139,17 @@ class TestDryValidateOverBlocks:
         assert [bool(valid) for _, valid in results] == [True, True, False]
         assert all(proposal.paths is not None for proposal, _ in results)
         assert results[2][1].missing() == ['output']
-        assert all(blk.redirected_topics() == [] for blk in stack.blocks())
+        assert all(blk.redirected_topics() == [] for blk in stack.datablocks())
 
-    def test_a_real_run_is_a_list_of_what_each_block_returned(self, tmp_path):
+    def test_a_real_run_is_a_list_of_what_each_datablock_returned(self, tmp_path):
         from dbx.datablocks import Datastack
 
         class DummyStack(Datastack):
-            BLOCK = Built
-            def blocks(self):
-                return [block(tmp_path, x=i) for i in range(2)]
+            DATABLOCK = Built
+            def datablocks(self):
+                return [dblk(tmp_path, x=i) for i in range(2)]
 
-        results = DummyStack(datalake=str(tmp_path)).UNSAFE_redirect_blocks(
+        results = DummyStack(datalake=str(tmp_path)).UNSAFE_redirect_datablocks(
             redirector=lambda blk, stack, idx, journal=None: {'paths': {'output': '/redirected/x.txt'}},
             OVERRIDE=True)
         assert results == [True, True]

@@ -23,8 +23,8 @@ from dbx.datatables import Datacollator
 def sample_collator(**spec):
     """What feeds DummyModel: the 'samples' slice's own column, labelled by 'labels'.
 
-    A feature block takes its collator as a required VAR -- which pairs of
-    (slice, column) are the signal is a decision about the block's identity,
+    A feature datablock takes its collator as a required VAR -- which pairs of
+    (slice, column) are the signal is a decision about the datablock's identity,
     not something to be defaulted behind the author's back.
     """
     return Datacollator(spec=dict(columns={'signals': [("samples", "samples")], 'labels': [("labels", "labels")]}, **spec))
@@ -36,7 +36,7 @@ class DummySampleTablet(Datatablet):
     @dataclass
     class VAR(Datatablet.VAR):
         n_samples: int = 10
-        index: int = 0     # its place in its table: two tablets alike in all else are two blocks
+        index: int = 0     # its place in its table: two tablets alike in all else are two datablocks
 
     def __build__(self):
         specs = {
@@ -130,13 +130,13 @@ def test_featuretablet_build_and_slice_inheritance(tmp_path):
     assert sample_0["features"]["final"].shape == (8,)
 
 
-def _stats_probe(url, feature_block, tag, *, signals=(("features", "final"),), normalization=None):
-    """The calibration a bipolar block thresholds against: a stats probe's medians."""
+def _stats_probe(url, feature_datablock, tag, *, signals=(("features", "final"),), normalization=None):
+    """The calibration a bipolar datablock thresholds against: a stats probe's medians."""
     from dbx.probes import FeatureStatsProbe
     return FeatureStatsProbe(
         datalake=url,
         spec=dict(
-            feature_table=feature_block,
+            feature_table=feature_datablock,
             collator=Datacollator(spec=dict(columns={'signals': list(signals)})),
             normalization=normalization,
         ),
@@ -323,7 +323,7 @@ def test_bipolar_refuses_to_build_against_an_unbuilt_stats_probe(tmp_path):
     stats = _stats_probe(url, featuretable, "unbuilt_stats")
     tablet = BipolarFeaturetable(
         datalake=url, spec=dict(upstream=featuretable, stats_probe=stats), tag="unbuilt").tablet(0)
-    # build() asks its VAR blocks before building, and names the one that is not.
+    # build() asks its VAR datablocks before building, and names the one that is not.
     with pytest.raises(ValueError, match="'stats_probe': False"):
         tablet.build()
 
@@ -582,9 +582,9 @@ def test_an_upstream_slice_named_features_is_refused(tmp_path):
         tag="clash_features",
     )
 
-    with pytest.raises(KeyError, match="which this block also owns"):
+    with pytest.raises(KeyError, match="which this datablock also owns"):
         featuretab.dataset()
-    with pytest.raises(KeyError, match="which this block also owns"):
+    with pytest.raises(KeyError, match="which this datablock also owns"):
         featuretab.data("labels")
 
 
@@ -594,7 +594,7 @@ if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))
 
 
-def test_a_collator_quotes_as_a_block_not_as_a_function():
+def test_a_collator_quotes_as_a_datablock_not_as_a_function():
     """`dbx.quote(collator)` asked callable() first, and a Datacollator is callable.
 
     It then tried to render the INSTANCE as a function, by a __qualname__ it
@@ -743,7 +743,7 @@ def test_device_and_worker_parallelization_each_fall_back_to_parallelization(tmp
                   worker_parallelization="inline")
     assert build_cls(split) is MultithreadingCallableExecutor and split.executor_cls.__name__ == "InlineCallableExecutor"
     assert split._worker_executor_cls_().__name__ == "InlineCallableExecutor"
-    # The passes over the blocks run on the worker one.
+    # The passes over the datablocks run on the worker one.
     assert table(device_parallelization="multithreading", worker_parallelization="multithreading").build().valid()
     with pytest.raises(ValueError, match="worker_parallelization"):
         table(worker_parallelization="threads")

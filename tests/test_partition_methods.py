@@ -459,8 +459,8 @@ def test_a_feature_table_s_part_keeps_its_layers(tmp_path):
     assert len(labels) == rows
 
 
-def test_every_layered_block_answers_upstream(tmp_path):
-    """`.upstream` is the block below: a VAR field, for a feature table and for a pullback of one alike."""
+def test_every_layered_datablock_answers_upstream(tmp_path):
+    """`.upstream` is the datablock below: a VAR field, for a feature table and for a pullback of one alike."""
     p = _feature_partition(str(tmp_path))
     features = p.datatable
     part = p.part(0).pullback().build()
@@ -541,8 +541,8 @@ def test_a_feature_table_s_part_built_as_a_part_is_adopted_where_it_is(tmp_path)
     assert new.get_hash(past) == old.hash, "the old identity, reconstructed"
     new.build()
     assert new.redirected() and new.valid()
-    # At the new path, the record of the adoption only -- the redirection, the journal, the manifest -- and no data.
-    assert set(os.listdir(new.anchorkeypath)) <= {'.redirection', '.journal', '.blocks'}
+    # At the new path, the record of the adoption only -- the redirection, the journal, the roll -- and no data.
+    assert set(os.listdir(new.anchorkeypath)) <= {'.redirection', '.journal', '.datablocks'}
 
 def probe(tmp_path, fit, ev, **spec):
     from dbx import FeatureAffineLogisticProbe
@@ -578,14 +578,14 @@ def test_pieces_of_one_tablet_in_two_folds_are_disjoint_and_one_piece_twice_is_n
 
 
 def test_a_probe_says_a_piece_is_not_built_before_it_starts(tmp_path):
-    from dbx.datablocks import InvalidBlocksError
+    from dbx.datablocks import InvalidDatablocksError
     p = bag_partition(tmp_path / 'p', bags(tmp_path))
     fit, ev = built_parts(p)
     # A built part, and one of its pieces gone since: the part vouches, the piece does not.
     i = next(i for i, e in enumerate(fit.datamap.entries) if isinstance(e, dict))
-    fit.UNSAFE_clear_blocks('meta', indices=[i], clear_done=False, OVERRIDE=True)
-    with pytest.raises(InvalidBlocksError, match=rf"(?s)reading \['x', 'meta'\] from its tablets; a pullback's copies "
-                                                 rf"are built by it: build_tree\(\).*block {i}\b"):
+    fit.UNSAFE_clear_datablocks('meta', indices=[i], clear_done=False, OVERRIDE=True)
+    with pytest.raises(InvalidDatablocksError, match=rf"(?s)reading \['x', 'meta'\] from its tablets; a pullback's copies "
+                                                 rf"are built by it: build_tree\(\).*datablock {i}\b"):
         probe(tmp_path / 'probe', fit, ev).build()
 
 

@@ -63,7 +63,7 @@ reader scroll past the machinery to find the point.
 Three spellings, three contracts:
 
 - **`__hook__`** -- a hook: the framework calls it and a subclass implements
-  it. `__build__`, `__read__`, `__block__`, `__tab__`, `__stack__`,
+  it. `__build__`, `__read__`, `__datablock__`, `__tablet__`, `__stack__`,
   `__valid_topic__`. The ONLY methods a subclass is meant to override.
 - **`plain_name`** -- declared API: callers call it. A subclass may extend it
   through `super()`, but should not need to.

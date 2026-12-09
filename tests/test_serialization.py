@@ -39,7 +39,7 @@ def url(tmp_path):
 # Sample subclasses
 # ---------------------------------------------------------------------------
 
-class SimpleBlock(Datablock):
+class SimpleDatablock(Datablock):
     """Minimal single-topic Datablock for serialization tests."""
     TOPICS = {'output': 'output.txt'}
 
@@ -57,7 +57,7 @@ class SimpleBlock(Datablock):
             return f.read()
 
 
-class TaggedBlock(Datablock):
+class TaggedDatablock(Datablock):
     """Datablock with an explicit tag."""
     TOPICS = {'tagged': 'tagged.txt'}
 
@@ -75,7 +75,7 @@ class TaggedBlock(Datablock):
             return f.read()
 
 
-class MultiTopicBlock(Datablock):
+class MultiTopicDatablock(Datablock):
     """Multi-topic Datablock."""
     TOPICS = {'alpha': 'alpha.txt', 'beta': 'beta.txt'}
 
@@ -90,46 +90,46 @@ class MultiTopicBlock(Datablock):
                 f.write(f"{topic}:{self.var.n}")
 
 
-class StackBlock(Datablock):
-    """Trivial block for Datastack tests."""
-    TOPICS = {'block': 'block.txt'}
+class StackDatablock(Datablock):
+    """Trivial datablock for Datastack tests."""
+    TOPICS = {'datablock': 'datablock.txt'}
 
     @dataclass
     class VAR(Datablock.VAR):
         idx: int = 0
 
     def __build__(self):
-        path = self.path('block', ensure_dirpath=True)
+        path = self.path('datablock', ensure_dirpath=True)
         with open(path, 'w') as f:
-            f.write(f"block:{self.var.idx}")
+            f.write(f"datablock:{self.var.idx}")
 
     def __read__(self, topic):
-        with open(self.path('block'), 'r') as f:
+        with open(self.path('datablock'), 'r') as f:
             return f.read()
 
 
 class SimpleStack(Datastack):
     """Concrete Datastack for serialization tests."""
-    BLOCK = StackBlock
+    DATABLOCK = StackDatablock
     TOPICS = {'stack_meta': 'stack_meta.txt'}
 
     @dataclass
     class VAR(Datablock.VAR):
         total_items: int = 6
-        block_size: int = 2
+        datablock_size: int = 2
 
     @property
-    def n_blocks(self):
-        return math.ceil(self.var.total_items / self.var.block_size)
+    def n_datablocks(self):
+        return math.ceil(self.var.total_items / self.var.datablock_size)
 
-    def __block__(self, idx):
-        return StackBlock(datalake=self.datalake, spec=dict(idx=idx))
+    def __datablock__(self, idx):
+        return StackDatablock(datalake=self.datalake, spec=dict(idx=idx))
 
-    def blocks(self):
-        return [self.__block__(i) for i in range(self.n_blocks)]
+    def datablocks(self):
+        return [self.__datablock__(i) for i in range(self.n_datablocks)]
 
     def __read__(self, topic):
-        return f"stack:{self.n_blocks}"
+        return f"stack:{self.n_datablocks}"
 
 
 # ---------------------------------------------------------------------------
@@ -182,45 +182,45 @@ class TestDatablockSerialization:
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_identity_preserved(self, url, roundtrip):
-        block = SimpleBlock(datalake=url, spec=dict(label="'hello'"))
-        restored = roundtrip(block)
-        _assert_identity_preserved(block, restored)
+        dblk = SimpleDatablock(datalake=url, spec=dict(label="'hello'"))
+        restored = roundtrip(dblk)
+        _assert_identity_preserved(dblk, restored)
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_tag_preserved(self, url, roundtrip):
-        block = TaggedBlock(datalake=url, tag="my-tag", spec=dict(value=99))
-        restored = roundtrip(block)
-        _assert_identity_preserved(block, restored)
+        dblk = TaggedDatablock(datalake=url, tag="my-tag", spec=dict(value=99))
+        restored = roundtrip(dblk)
+        _assert_identity_preserved(dblk, restored)
         assert restored._tag_ == "my-tag"
         assert restored.tag == "my-tag"
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_custom_anchor_preserved(self, url, roundtrip):
-        block = SimpleBlock(datalake=url, anchor="custom/anchor")
-        restored = roundtrip(block)
+        dblk = SimpleDatablock(datalake=url, anchor="custom/anchor")
+        restored = roundtrip(dblk)
         assert restored.anchor == "custom/anchor"
-        _assert_identity_preserved(block, restored)
+        _assert_identity_preserved(dblk, restored)
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_multi_topic_identity(self, url, roundtrip):
-        block = MultiTopicBlock(datalake=url, spec=dict(n=10))
-        restored = roundtrip(block)
-        _assert_identity_preserved(block, restored)
-        assert restored.TOPICS == block.TOPICS
+        dblk = MultiTopicDatablock(datalake=url, spec=dict(n=10))
+        restored = roundtrip(dblk)
+        _assert_identity_preserved(dblk, restored)
+        assert restored.TOPICS == dblk.TOPICS
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_valid_false_before_build(self, url, roundtrip):
-        """A fresh block is invalid; the clone should also be invalid."""
-        block = SimpleBlock(datalake=url)
-        restored = roundtrip(block)
-        assert block.valid() is False
+        """A fresh datablock is invalid; the clone should also be invalid."""
+        dblk = SimpleDatablock(datalake=url)
+        restored = roundtrip(dblk)
+        assert dblk.valid() is False
         assert restored.valid() is False
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_build_after_roundtrip(self, url, roundtrip):
-        """A cloned block can be built independently."""
-        block = SimpleBlock(datalake=url, spec=dict(label="'rt'"))
-        restored = roundtrip(block)
+        """A cloned datablock can be built independently."""
+        dblk = SimpleDatablock(datalake=url, spec=dict(label="'rt'"))
+        restored = roundtrip(dblk)
         restored.build()
         assert restored.valid() is True
         assert restored.read('output') == "built:'rt'"
@@ -232,35 +232,35 @@ class TestDatablockSerialization:
             kwargs = dict(keyby=keyby)
             if keyby == 'tag':
                 kwargs['tag'] = 'test-tag'
-            block = SimpleBlock(datalake=url, **kwargs)
-            restored = roundtrip(block)
+            dblk = SimpleDatablock(datalake=url, **kwargs)
+            restored = roundtrip(dblk)
             assert restored.keyby == keyby
-            assert restored.key == block.key
+            assert restored.key == dblk.key
 
 
 class TestDatablockSetPreservation:
     """Datablock.set() uses deepcopy internally — verify it works."""
 
     def test_set_preserves_identity(self, url):
-        block = SimpleBlock(datalake=url, tag="v1", spec=dict(label="'orig'"))
-        clone = block.set(tag="v2")
+        dblk = SimpleDatablock(datalake=url, tag="v1", spec=dict(label="'orig'"))
+        clone = dblk.set(tag="v2")
         assert clone.tag == "v2"
-        assert clone.hash == block.hash  # spec unchanged, hash same
+        assert clone.hash == dblk.hash  # spec unchanged, hash same
         assert clone.var.label == "'orig'"
 
     def test_set_refuses_a_new_spec(self, url):
-        """A new spec is a new block, so set() sends you to construct it."""
-        block = SimpleBlock(datalake=url, spec=dict(label="'a'"))
+        """A new spec is a new datablock, so set() sends you to construct it."""
+        dblk = SimpleDatablock(datalake=url, spec=dict(label="'a'"))
         with pytest.raises(ValueError, match='spec'):
-            block.set(spec=dict(label="'b'"))
+            dblk.set(spec=dict(label="'b'"))
         with pytest.raises(ValueError, match='spec'):
-            block.replace(spec=dict(label="'b'"))
+            dblk.replace(spec=dict(label="'b'"))
 
     def test_respecifying_through_dfn_keeps_everything_else(self, url):
-        block = SimpleBlock(datalake=url, tag="v1", spec=dict(label="'a'"))
-        other = type(block)(**{**block.dfn, 'spec': dict(label="'b'")})
+        dblk = SimpleDatablock(datalake=url, tag="v1", spec=dict(label="'a'"))
+        other = type(dblk)(**{**dblk.dfn, 'spec': dict(label="'b'")})
         assert other.var.label == "'b'"
-        assert other.hash != block.hash
+        assert other.hash != dblk.hash
         assert other.tag == "v1"
 
 
@@ -273,7 +273,7 @@ class TestDatastackSerialization:
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_identity_preserved(self, url, roundtrip):
-        stack = SimpleStack(datalake=url, spec=dict(total_items=6, block_size=2))
+        stack = SimpleStack(datalake=url, spec=dict(total_items=6, datablock_size=2))
         restored = roundtrip(stack)
         _assert_identity_preserved(stack, restored)
 
@@ -303,20 +303,20 @@ class TestDatastackSerialization:
         assert restored.executor_cls is MultiprocessingCallableExecutor
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
-    def test_n_blocks_preserved(self, url, roundtrip):
-        stack = SimpleStack(datalake=url, spec=dict(total_items=10, block_size=3))
+    def test_n_datablocks_preserved(self, url, roundtrip):
+        stack = SimpleStack(datalake=url, spec=dict(total_items=10, datablock_size=3))
         restored = roundtrip(stack)
-        assert restored.n_blocks == stack.n_blocks
+        assert restored.n_datablocks == stack.n_datablocks
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_build_after_roundtrip(self, url, roundtrip):
-        """A roundtripped Datastack can still build all its blocks."""
-        stack = SimpleStack(datalake=url, spec=dict(total_items=4, block_size=2))
+        """A roundtripped Datastack can still build all its datablocks."""
+        stack = SimpleStack(datalake=url, spec=dict(total_items=4, datablock_size=2))
         restored = roundtrip(stack)
         restored.build()
-        blocks = restored.blocks()
-        for blk in blocks:
-            assert blk.valid(), f"Block {blk.var.idx} invalid after build"
+        dblks = restored.datablocks()
+        for blk in dblks:
+            assert blk.valid(), f"Datablock {blk.var.idx} invalid after build"
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
     def test_tag_on_stack(self, url, roundtrip):
@@ -349,13 +349,13 @@ class TestDatastackSetPreservation:
             datalake=url,
             parallelization='multiprocessing',
             n_workers=2,
-            spec=dict(total_items=6, block_size=2),
+            spec=dict(total_items=6, datablock_size=2),
         )
         clone = type(stack)(**{**stack.dfn,
-                               'spec': dict(total_items=10, block_size=5)})
+                               'spec': dict(total_items=10, datablock_size=5)})
         assert clone.executor_cls is MultiprocessingCallableExecutor
         assert clone.var.total_items == 10
-        assert clone.n_blocks == 2
+        assert clone.n_datablocks == 2
 
     def test_set_then_build(self, url):
         """set() clone can build successfully."""
@@ -363,11 +363,11 @@ class TestDatastackSetPreservation:
             datalake=url,
             parallelization='multithreading',
             n_workers=2,
-            spec=dict(total_items=4, block_size=2),
+            spec=dict(total_items=4, datablock_size=2),
         )
         clone = stack.set(tag="built-clone")
         clone.build()
-        for blk in clone.blocks():
+        for blk in clone.datablocks():
             assert blk.valid()
 
 
@@ -375,7 +375,7 @@ class TestDatastackSetPreservation:
 # Nested Datablock inside spec — the real-world trigger
 # ===========================================================================
 
-class OuterBlock(Datablock):
+class OuterDatablock(Datablock):
     """A Datablock whose spec contains another Datablock (the deepcopy trigger)."""
     TOPICS = {'outer': 'outer.txt'}
 
@@ -395,24 +395,24 @@ class OuterBlock(Datablock):
 
 class TestNestedDatablockInSpec:
     """When a Datablock's spec/kwargs contains another Datablock,
-    deepcopy must not crash on the inner block."""
+    deepcopy must not crash on the inner datablock."""
 
     @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
-    def test_deepcopy_block_with_block_attr(self, url, roundtrip):
-        inner = SimpleBlock(datalake=url, spec=dict(label="'inner'"))
-        outer = OuterBlock(datalake=url, inner_block=inner)
+    def test_deepcopy_datablock_with_datablock_attr(self, url, roundtrip):
+        inner = SimpleDatablock(datalake=url, spec=dict(label="'inner'"))
+        outer = OuterDatablock(datalake=url, inner_datablock=inner)
         restored = roundtrip(outer)
         _assert_identity_preserved(outer, restored)
-        # The inner block attribute should also survive
-        assert hasattr(restored, 'inner_block')
+        # The inner datablock attribute should also survive
+        assert hasattr(restored, 'inner_datablock')
 
-    def test_set_with_nested_block(self, url):
-        """set() on a block that holds another block in kwargs."""
-        inner = SimpleBlock(datalake=url, spec=dict(label="'inner'"))
-        outer = OuterBlock(datalake=url, inner_block=inner)
+    def test_set_with_nested_datablock(self, url):
+        """set() on a datablock that holds another datablock in kwargs."""
+        inner = SimpleDatablock(datalake=url, spec=dict(label="'inner'"))
+        outer = OuterDatablock(datalake=url, inner_datablock=inner)
         clone = outer.set(tag="cloned")
         assert clone.tag == "cloned"
-        assert hasattr(clone, 'inner_block')
+        assert hasattr(clone, 'inner_datablock')
 
 
 if __name__ == '__main__':

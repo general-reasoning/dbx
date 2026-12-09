@@ -86,10 +86,16 @@ def runs(dblk, *, open=None): ...
 for dblk in pipeline.walk(): ...
 ```
 
-A Datablock *class* is `cls` or `dblk_cls`. Existing names (`block=` keyword
-arguments of the public API, `Datastack.block`, `_block_record_`) stay until
-renamed on purpose -- a public keyword renamed is a break for its callers --
-but new code, and code you are rewriting anyway, uses `dblk`.
+A Datablock *class* is `cls` or `dblk_cls`. A name built on it says `datablock`
+in full: `Datastack.datablock(i)`, `n_datablocks`, `valid_datablocks`,
+`__datablock__`, a stack's `DATABLOCK`, `_datablock_record_`. Every such name
+was renamed from its `block` form on 2026-12-08; the public ones keep the old
+name as a delegate (`Datastack._RENAMED_`), and a subclass declaring an old
+one is warned and taken as declaring the new, so do not write the old forms
+in new code. "block" stays only where it is not a Datablock: a transformer
+block (`capture_blocks`), an API's content block, a markdown block, a chunk of
+bytes, an SSH `Host` block, `ray start --block`, a blocking call. A run of
+consecutive sample indices is a **chunk** (`chunk_size`), never a block.
 
 ### A Datablock's dbx-free side is its backend
 

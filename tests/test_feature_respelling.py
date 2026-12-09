@@ -1,5 +1,5 @@
 """
-The feature blocks were respelled with the markers; what was built before is rescued.
+The feature datablocks were respelled with the markers; what was built before is rescued.
 
 `Featuretablet` declared its slice with the SLICETOPIC sentinel, and `Featuretable`
 inherited `Datatable`'s sentinel TOPICS -- which also added the TABLET's slices to
@@ -176,7 +176,7 @@ def test_a_feature_tablet_built_under_the_sentinel_is_read_under_the_marker(tmp_
     assert tablet.slice_columns('features') == {'final': 'ndarray:float32'}
 
 
-def test_the_bipolar_blocks_reach_nothing_built_before_version_2():
+def test_the_bipolar_datablocks_reach_nothing_built_before_version_2():
     """Version 1 thresholded each tablet against its OWN median, which erases what
     sets one tablet apart from another; nothing is to adopt it. Their pasts are the
     field rename alone -- and, since 2026-10-10, the class's old name, BipolarFeaturetab."""

@@ -76,7 +76,7 @@ def test_the_entry_is_the_functions_tree(lake):
     assert isinstance(block, Root) and block.var.leaf.var.n == 2 and block.var.m == 3
 
 
-def test_a_block_held_hashes_as_its_quote(lake):
+def test_a_datablock_held_hashes_as_its_quote(lake):
     held = Root(spec={'leaf': leaf('a', var_n=2).entry, 'm': 3})
     quoted = Root(spec={'leaf': dbx.quote(Leaf(spec={'n': 2}, tag='a')), 'm': 3})
     assert held.hash == quoted.hash
@@ -184,7 +184,7 @@ def test_try_specialize_tree_specializes_what_resolves_and_builds_nothing(lake):
     assert grown.path('x') == old.path('old') and not tree.valid()
 
 
-# --- entrypoint_tag: the root block's label ---------------------------
+# --- entrypoint_tag: the root datablock's label ---------------------------
 
 def an_entry(name):
     ...

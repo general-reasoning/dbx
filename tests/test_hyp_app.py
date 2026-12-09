@@ -583,7 +583,7 @@ def test_a_disabled_menu_does_not_open():
 
 @pytest.fixture
 def menu(monkeypatch):
-    """An open dropdown of three blocks, drawn once so that its rows are where a click finds them."""
+    """An open dropdown of three datablocks, drawn once so that its rows are where a click finds them."""
     import pygame
     from hyp import app as app_mod
     from hyp.app import Dropdown
@@ -593,7 +593,7 @@ def menu(monkeypatch):
     monkeypatch.setattr(app_mod, "_copy_", lambda text: copied.append(text) or True)
     lake = "/lake"
     items = [(f"A/{k}", f"{lake}/A/{k}") for k in ("1111aaaa", "2222bbbb", "3333cccc")]
-    d = Dropdown("blocks", items, picked.append, copy=lambda p: p[len(lake) + 1 :], copy_hint="right-click: copy anchorkey")
+    d = Dropdown("datablocks", items, picked.append, copy=lambda p: p[len(lake) + 1 :], copy_hint="right-click: copy anchorkey")
     d.button = pygame.Rect(10, 10, 60, 16)
     d.open = True
     font = pygame.font.Font(None, 16)
@@ -652,7 +652,7 @@ def test_without_copy_a_right_click_is_not_the_menus(menu):
     from hyp.app import Dropdown
 
     d, copied, picked, font = menu
-    plain = Dropdown("blocks", d.items, picked.append)
+    plain = Dropdown("datablocks", d.items, picked.append)
     plain.button, plain.open = d.button, True
     plain.draw_list(pygame.Surface((400, 300)), font)
     assert not click(plain, 3, 1)
@@ -754,3 +754,317 @@ def test_a_docs_directorys_claude_runs_on_its_own_dot_claude_unless_one_is_named
         app_mod.main(["--docs", "--dir", str(notes), "--fg"])
     with pytest.raises(SystemExit):
         app_mod.main(["--docs", "--dir", str(notes), "--fg", "--claude-config-dir", str(tmp_path / "missing")])
+
+
+def test_an_ssh_corpus_that_cannot_be_reached_says_what_its_proxy_command_said(tmp_path):
+    from hyp import app as app_mod
+
+    config = tmp_path / "config"
+    config.write_text("Host lake\n"
+                      "    ProxyCommand sh -c 'echo \"credentials have expired: run anyscale login\" >&2; exit 1'\n")
+    said = app_mod._ssh_diagnosis_("ssh://lake/datalake/.hyp", {"config": str(config)})
+    assert said is not None and "credentials have expired: run anyscale login" in said
+    assert app_mod._ssh_diagnosis_(str(tmp_path), {"config": str(config)}) is None, "a local corpus: no ssh to ask"
+
+
+@pytest.fixture
+def wide(app):
+    """An unwrapped viewer over the app, its lines far wider than the window, its first 10 columns frozen; drawn once."""
+    from hyp.app import TextViewer
+
+    v = TextViewer("t", "\n".join(f"row {i:02d} │ " + "".join(f"cell{j:03d} " for j in range(80)) for i in range(5)),
+                   wrap=False, freeze=10)
+    app.push_viewer(v)
+    app.draw(0)
+    return v
+
+
+def test_an_unwrapped_line_is_one_row_and_has_a_scrollbar(wide):
+    assert len(wide.lines(40)) == 5, "never wrapped"
+    assert wide._hbar is not None and wide._hbar[2] > 0
+
+
+def test_a_sideways_swipe_and_shift_with_the_wheel_scroll_across(wide, monkeypatch):
+    import pygame
+
+    wide.handle(pygame.event.Event(pygame.MOUSEWHEEL, x=2, y=0, precise_x=2.0, precise_y=0.0))
+    assert wide.left == 8 and wide.top == 0
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: pygame.KMOD_SHIFT)
+    # Shift with a wheel the system has already turned sideways -- macOS does -- is not turned back.
+    wide.handle(pygame.event.Event(pygame.MOUSEWHEEL, x=1, y=0, precise_x=1.0, precise_y=0.0))
+    assert wide.left == 12
+    wide.handle(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, precise_x=0.0, precise_y=1.0))
+    assert wide.left == 16, "a wheel the system left as it was, turned sideways"
+
+
+def test_dragging_the_scrollbar_scrolls_across_and_does_not_select(wide):
+    import pygame
+
+    track, thumb, most = wide._hbar
+    mouse(wide, pygame.MOUSEBUTTONDOWN, thumb.center)
+    mouse(wide, pygame.MOUSEMOTION, (track.right + 50, thumb.centery))
+    mouse(wide, pygame.MOUSEBUTTONUP, (track.right + 50, thumb.centery))
+    assert wide.left == most and wide.selection() is None
+    mouse(wide, pygame.MOUSEBUTTONDOWN, (track.x + 1, track.centery))  # the track, left of the thumb: it jumps there
+    mouse(wide, pygame.MOUSEBUTTONUP, (track.x + 1, track.centery))
+    assert wide.left == 0
+
+
+def test_the_frozen_columns_stay_and_a_selection_past_them_is_of_the_text_scrolled_to(wide):
+    import pygame
+
+    wide.scroll_across(20)
+    mouse(wide, pygame.MOUSEBUTTONDOWN, at(wide, 0, 0))
+    mouse(wide, pygame.MOUSEMOTION, at(wide, 0, 6))
+    mouse(wide, pygame.MOUSEBUTTONUP, at(wide, 0, 6))
+    assert wide.selected_text() == "row 00", "the frozen columns: where they are"
+    mouse(wide, pygame.MOUSEBUTTONDOWN, at(wide, 0, 10))
+    mouse(wide, pygame.MOUSEMOTION, at(wide, 0, 17))
+    mouse(wide, pygame.MOUSEBUTTONUP, at(wide, 0, 17))
+    assert wide.selected_text() == wide.paras[0][30:37], "past them: 20 columns on"
+
+
+# -- a long dropdown's scrollbar ------------------------------------------------
+
+
+def _long_menu_(n):
+    """An open dropdown of *n* items, drawn once; and what was picked from it."""
+    import pygame
+    from hyp.app import Dropdown
+
+    pygame.font.init()
+    picked = []
+    d = Dropdown("ls", [(f"topic{i}", i) for i in range(n)], picked.append)
+    d.button, d.open = pygame.Rect(10, 10, 60, 16), True
+    d.draw_list(pygame.Surface((400, 600)), pygame.font.Font(None, 16))
+    return d, picked
+
+
+def _press_(d, kind, pos):
+    import pygame
+
+    if kind == pygame.MOUSEMOTION:
+        return d.handle(pygame.event.Event(kind, pos=pos, rel=(0, 0), buttons=(1, 0, 0)))
+    return d.handle(pygame.event.Event(kind, button=1, pos=pos))
+
+
+def test_a_long_dropdown_has_a_scrollbar_and_a_short_one_none():
+    d, _ = _long_menu_(100)
+    track, thumb, most = d._vbar
+    assert most == 100 - d.ROWS and track.right <= d.list.right and track.h > thumb.h
+    short, _ = _long_menu_(5)
+    assert short._vbar is None
+
+
+def test_dragging_the_thumb_to_the_bottom_shows_the_last_rows():
+    import pygame
+
+    d, picked = _long_menu_(100)
+    track, thumb, most = d._vbar
+    assert _press_(d, pygame.MOUSEBUTTONDOWN, thumb.center)
+    assert d.top == 0, "a press on the thumb does not move it"
+    assert _press_(d, pygame.MOUSEMOTION, (thumb.centerx, track.bottom + 50))
+    assert d.top == most
+    assert _press_(d, pygame.MOUSEBUTTONUP, (thumb.centerx, track.bottom + 50))
+    assert d.open and picked == [] and d.vdrag is None
+
+
+def test_a_press_on_the_track_jumps_and_drags_on():
+    import pygame
+
+    d, picked = _long_menu_(100)
+    track, thumb, most = d._vbar
+    assert _press_(d, pygame.MOUSEBUTTONDOWN, (track.centerx, track.centery))
+    mid = d.top
+    assert 0 < mid < most
+    # Not redrawn: the thumb is where the list is scrolled to now.
+    assert _press_(d, pygame.MOUSEMOTION, (track.centerx, track.centery - 10))
+    assert d.top < mid
+    _press_(d, pygame.MOUSEBUTTONUP, (track.centerx, track.centery - 10))
+    assert d.open and picked == []
+    # Pressed again on the thumb where it is now, without a draw between: no jump.
+    top = d.top
+    _press_(d, pygame.MOUSEBUTTONDOWN, d._thumb_().center)
+    assert d.top == top
+
+
+def test_a_long_dropdown_still_picks_and_scrolls_by_wheel():
+    import pygame
+
+    d, picked = _long_menu_(100)
+    assert d.handle(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-3, precise_y=-3.0))
+    assert d.top == 3
+    assert d.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(d.list.x + 12, d.list.y + 4 + d.row_h // 2)))
+    assert picked == [3] and not d.open
+
+
+def test_a_long_popup_on_the_disk_is_dragged_by_its_scrollbar(app):
+    import pygame
+
+    picked = []
+    app.open_popup([(f"item{i}", i) for i in range(100)], picked.append, (20, 20))
+    app.popup.draw_list(pygame.Surface((400, 600)), pygame.font.Font(None, 16))
+    track, thumb, most = app.popup._vbar
+    app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=thumb.center), 0)
+    app.handle(pygame.event.Event(pygame.MOUSEMOTION, pos=(thumb.centerx, track.bottom + 50), rel=(0, 0), buttons=(1, 0, 0)), 0)
+    app.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(thumb.centerx, track.bottom + 50)), 0)
+    assert app.popup is not None and app.popup.top == most and app.popup.vdrag is None and picked == []
+
+
+def _field_(text="tag=sctx"):
+    import pygame
+    from hyp.app import TextField
+
+    pygame.font.init()
+    f = TextField("filter", lambda t: None, text=text)
+    f.draw_button(pygame.Surface((600, 60)), pygame.font.Font(None, 18), 10, 10, (255, 255, 255))
+    return f
+
+
+def _key_(f, key, mod=0):
+    import pygame
+
+    f.handle(pygame.event.Event(pygame.KEYDOWN, key=key, mod=mod))
+
+
+def test_a_text_fields_cursor_moves_by_keys_and_edits_happen_there(monkeypatch):
+    import pygame
+
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: 0)
+    f = _field_("tag=sctx")
+    f.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=f.button.center))
+    assert f.editing and f.cursor == 8
+    _key_(f, pygame.K_LEFT)
+    _key_(f, pygame.K_LEFT)
+    f.handle(pygame.event.Event(pygame.TEXTINPUT, text="X"))
+    assert f.text == "tag=scXtx"
+    _key_(f, pygame.K_HOME)
+    _key_(f, pygame.K_DELETE)
+    assert f.text == "ag=scXtx" and f.cursor == 0
+    _key_(f, pygame.K_END)
+    _key_(f, pygame.K_BACKSPACE)
+    assert f.text == "ag=scXt"
+    _key_(f, pygame.K_LEFT, pygame.KMOD_META)
+    assert f.cursor == 0
+
+
+def test_a_click_in_a_text_field_being_edited_places_the_cursor(monkeypatch):
+    import pygame
+
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: 0)
+    f = _field_("abcdefgh")
+    f.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=f.button.center))
+    x = f._text_x + f._font.size("abc")[0]
+    f.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(x, f.button.centery)))
+    assert f.cursor == 3
+
+
+@pytest.fixture
+def tall(app):
+    """A viewer over the app, its text far longer than the window; drawn once."""
+    from hyp.app import TextViewer
+
+    v = TextViewer("t", "\n".join(f"line {i:03d}" for i in range(400)))
+    app.push_viewer(v)
+    app.draw(0)
+    return v
+
+
+def test_text_longer_than_the_window_has_a_scrollbar_down_the_right(tall):
+    track, thumb, most = tall._vbar
+    assert most == len(tall.lines(80)) - tall._body[4] > 0
+    assert track.h == tall._body[4] * tall._body[2], "as tall as the text shown"
+    assert thumb.top == track.top and thumb.h < track.h, "at the top, where the text is"
+
+
+def test_dragging_the_scrollbar_scrolls_the_text_and_does_not_select(tall):
+    import pygame
+
+    track, thumb, most = tall._vbar
+    mouse(tall, pygame.MOUSEBUTTONDOWN, thumb.center)
+    mouse(tall, pygame.MOUSEMOTION, (thumb.centerx, track.bottom + 50))
+    mouse(tall, pygame.MOUSEBUTTONUP, (thumb.centerx, track.bottom + 50))
+    assert tall.top == most and tall.selection() is None
+    mouse(tall, pygame.MOUSEBUTTONDOWN, (track.centerx, track.y + 1))  # the track, above the thumb: it jumps there
+    mouse(tall, pygame.MOUSEBUTTONUP, (track.centerx, track.y + 1))
+    assert tall.top == 0
+
+
+def test_text_that_fits_has_no_scrollbar(app):
+    from hyp.app import TextViewer
+
+    v = TextViewer("t", "one\ntwo\nthree")
+    app.push_viewer(v)
+    app.draw(0)
+    assert v._vbar is None
+
+
+def test_text_taller_than_the_window_is_still_selected_across_its_redraws(app, monkeypatch):
+    """It is wrapped once a frame, to one width: wrapping it twice -- full, then narrower for the scrollbar -- dropped the selection every frame."""
+    import pygame
+
+    from hyp.app import TextViewer
+
+    v = TextViewer("t", "\n".join(f"line {i:03d} some words on it" for i in range(400)))
+    app.push_viewer(v)
+    app.draw(0)
+    tx, top, lh, cw, rows, _ = v._body
+    at = lambda c: (tx + c * cw, top + 2 * lh + lh // 2)  # noqa: E731
+    mouse(v, pygame.MOUSEBUTTONDOWN, at(2))
+    mouse(v, pygame.MOUSEMOTION, at(8))
+    mouse(v, pygame.MOUSEBUTTONUP, at(8))
+    assert v.selection() == ((2, 2), (2, 8))
+    app.draw(0)
+    assert v.selection() == ((2, 2), (2, 8)), "the redraw keeps it"
+    assert v.selected_text() == "ne 002"
+
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: pygame.KMOD_META)
+    v.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_a))
+    app.draw(0)
+    assert v.selection()[0] == (0, 0) and v.selection()[1][0] == len(v._wrapped[2]) - 1, "Cmd+A, kept over a redraw"
+
+
+def test_a_click_on_a_link_of_tall_text_calls_it(app):
+    import pygame
+
+    from hyp.app import TextViewer
+
+    called = []
+    v = TextViewer("t", "\n".join(["head"] + [f"line {i}" for i in range(400)] + ["… click here"]))
+    v.link = lambda line: (lambda: called.append(line)) if line.startswith("…") else None
+    app.push_viewer(v)
+    app.draw(0)
+    tx, top, lh, cw, rows, _ = v._body
+    v.top = len(v._wrapped[2]) - rows
+    app.draw(0)
+    row = len(v._wrapped[2]) - 1 - v.top
+    pos = (tx + 2 * cw, top + row * lh + lh // 2)
+    mouse(v, pygame.MOUSEBUTTONDOWN, pos)
+    app.draw(0)                                  # as the app redraws between the press and the release
+    mouse(v, pygame.MOUSEBUTTONUP, pos)
+    assert called == ["… click here"]
+
+
+def test_a_click_on_a_span_of_a_line_calls_that_spans_link(app):
+    import pygame
+
+    from hyp.app import TextViewer
+
+    called = []
+    v = TextViewer("t", "aaaa1111 │ bbbb2222\nrow      │ 1", wrap=False)
+    v.link_spans = lambda line: [(0, 8, lambda: called.append("a")), (11, 19, lambda: called.append("b"))] if "│ bbbb" in line else []
+    app.push_viewer(v)
+    app.draw(0)
+    tx, top, lh, cw, _, _ = v._body
+
+    def click(col, row=0):
+        pos = (tx + col * cw, top + row * lh + lh // 2)
+        mouse(v, pygame.MOUSEBUTTONDOWN, pos)
+        app.draw(0)
+        mouse(v, pygame.MOUSEBUTTONUP, pos)
+
+    click(2)
+    click(13)
+    click(9)                                     # the separator between them: no link
+    click(2, row=1)                              # a line with no spans
+    assert called == ["a", "b"]

@@ -1,10 +1,10 @@
 """
-A Specialization may look for the narrower block under another anchor.
+A Specialization may look for the narrower datablock under another anchor.
 
-A block's journal is under its anchor, and a class's anchor defaults to its
+A datablock's journal is under its anchor, and a class's anchor defaults to its
 fqcn -- so renaming a class leaves everything it built in a journal the renamed
 class never reads. `anchor=` points a specialization at that journal. The
-identity is unaffected: it names no class, so the old block's hash is
+identity is unaffected: it names no class, so the old datablock's hash is
 reconstructed exactly as it would be under the old name.
 """
 from dataclasses import dataclass
@@ -34,7 +34,7 @@ class Before(Datatablet):
 
 
 class After(Datatablet):
-    """The same block renamed: same spec, topics and version, so the same hash."""
+    """The same datablock renamed: same spec, topics and version, so the same hash."""
     TOPICS = {'rows': 'rows.txt'}
     SPECIALIZATIONS = [Datablock.Specialization(
         spec={}, topics={'rows': 'rows.txt'}, anchor=Before.anchor,
@@ -45,7 +45,7 @@ class After(Datatablet):
         tablet_idx: int = 0
 
     def __build__(self):
-        raise AssertionError("a renamed block should be read, not rebuilt")
+        raise AssertionError("a renamed datablock should be read, not rebuilt")
 
 
 class BeforeTable(Datatable):
@@ -94,7 +94,7 @@ def test_an_anchor_must_be_one():
         Datablock.Specialization(spec={}, topics={'rows': 'rows.txt'}, anchor=3)
 
 
-def test_a_renamed_block_reads_what_its_old_name_built(tmp_path):
+def test_a_renamed_datablock_reads_what_its_old_name_built(tmp_path):
     Before(datalake=str(tmp_path), spec={'tablet_idx': 2}).build()
     after = After(datalake=str(tmp_path), spec={'tablet_idx': 2})
     assert after.redirected_topics() == [], "constructing it installs nothing"
@@ -150,9 +150,9 @@ class Unspecialized(Datatablet):
 def test_an_instance_declares_its_own(tmp_path):
     Before(datalake=str(tmp_path), spec={'tablet_idx': 2}).build()
     assert Unspecialized.SPECIALIZATIONS in (None, [])
-    block = _renamed_by_instance(str(tmp_path)).build()
-    assert block.redirected_topics() == ['rows']
-    assert block.valid()
+    dblk = _renamed_by_instance(str(tmp_path)).build()
+    assert dblk.redirected_topics() == ['rows']
+    assert dblk.valid()
 
 
 def test_none_keeps_the_class_and_empty_declares_none(tmp_path):
@@ -171,19 +171,19 @@ def test_they_are_not_the_identity(tmp_path):
     assert _renamed_by_instance(str(tmp_path)).hash == plain.hash
 
 
-def test_they_travel_with_the_block(tmp_path):
-    block = _renamed_by_instance(str(tmp_path))
-    for twin in (pickle.loads(pickle.dumps(block)), copy.deepcopy(block), block.set(verbose=True)):
-        assert [sp.key for sp in twin.SPECIALIZATIONS] == [sp.key for sp in block.SPECIALIZATIONS]
+def test_they_travel_with_the_datablock(tmp_path):
+    dblk = _renamed_by_instance(str(tmp_path))
+    for twin in (pickle.loads(pickle.dumps(dblk)), copy.deepcopy(dblk), dblk.set(verbose=True)):
+        assert [sp.key for sp in twin.SPECIALIZATIONS] == [sp.key for sp in dblk.SPECIALIZATIONS]
 
 
 def test_a_quote_carries_them_and_evaluates_back(tmp_path):
     import dbx
-    block = _renamed_by_instance(str(tmp_path))
-    q = block.quote()
+    dblk = _renamed_by_instance(str(tmp_path))
+    q = dblk.quote()
     assert 'SPECIALIZATIONS=' in q
     again = dbx.eval(q)
-    assert [sp.key for sp in again.SPECIALIZATIONS] == [sp.key for sp in block.SPECIALIZATIONS]
+    assert [sp.key for sp in again.SPECIALIZATIONS] == [sp.key for sp in dblk.SPECIALIZATIONS]
     assert 'SPECIALIZATIONS' not in Unspecialized(datalake=str(tmp_path)).quote()
 
 

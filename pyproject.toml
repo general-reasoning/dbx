@@ -100,6 +100,10 @@ hyp = [
     "pypdfium2>=4.30",
     # a datablock's DATADICTs viewed: their arrays plotted.
     "matplotlib>=3.7",
+    # a DATADIR's videos played, frame by frame: ffmpeg, which imageio-ffmpeg
+    # brings as a binary of its own and reads frames out of. A picture needs
+    # none of it -- pygame loads a jpg or a png itself.
+    "imageio-ffmpeg>=0.4",
     # a Claude session handed off to a phone: its claude.ai url, as a QR code to scan.
     "segno>=1.6",
 ]

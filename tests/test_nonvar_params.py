@@ -5,7 +5,7 @@ Verifies that:
 1. Extra runtime parameters (e.g. devices, device_batch_size) passed as kwargs
    to super().__init__() survive multiprocessing pickling (__getstate__ / __setstate__)
    and copy.deepcopy().
-2. Non-VAR parameters do NOT affect the block hash.
+2. Non-VAR parameters do NOT affect the datablock hash.
 3. Datastack passes the devices attribute down to executors during build().
 """
 
@@ -22,7 +22,7 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-class CustomParamBlock(Datablock):
+class CustomParamDatablock(Datablock):
     """Subclass with non-VAR runtime parameters passed to super().__init__()."""
     TOPICS = {'data': 'data.txt'}
 
@@ -51,7 +51,7 @@ class CustomParamBlock(Datablock):
 
 class CustomParamStack(Datastack):
     """Subclass of Datastack receiving devices and batch size."""
-    BLOCK = CustomParamBlock
+    DATABLOCK = CustomParamDatablock
     VERSION = 1
 
     @dataclass
@@ -59,11 +59,11 @@ class CustomParamStack(Datastack):
         count: int = 2
 
     @property
-    def n_blocks(self):
+    def n_datablocks(self):
         return self.var.count
 
-    def __block__(self, idx):
-        return CustomParamBlock(datalake=self.datalake, spec=dict(val=idx))
+    def __datablock__(self, idx):
+        return CustomParamDatablock(datalake=self.datalake, spec=dict(val=idx))
 
     def __init__(self, *args, devices: list | None = None, device_batch_size: int = 32, **kwargs):
         super().__init__(
@@ -79,18 +79,18 @@ class CustomParamStack(Datastack):
         self.device_batch_size = getattr(self, 'device_batch_size', 32)
 
     def __split__(self, *args, **kwargs):
-        makers = [self.BlockMaker(i) for i in range(self.var.count)]
+        makers = [self.DatablockMaker(i) for i in range(self.var.count)]
         return makers, dict(build=True)
 
 
 def test_nonvar_params_pickle_roundtrip(tmp_path):
     """Non-VAR parameters must survive pickle.dumps / pickle.loads."""
-    url = str(tmp_path / "block")
-    block = CustomParamBlock(datalake=url, device_batch_size=128, devices=["cuda:0", "cuda:1"])
-    assert block.device_batch_size == 128
-    assert block._devices == ["cuda:0", "cuda:1"]
+    url = str(tmp_path / "datablock")
+    dblk = CustomParamDatablock(datalake=url, device_batch_size=128, devices=["cuda:0", "cuda:1"])
+    assert dblk.device_batch_size == 128
+    assert dblk._devices == ["cuda:0", "cuda:1"]
 
-    pickled = pickle.dumps(block)
+    pickled = pickle.dumps(dblk)
     restored = pickle.loads(pickled)
 
     assert restored.device_batch_size == 128
@@ -99,21 +99,21 @@ def test_nonvar_params_pickle_roundtrip(tmp_path):
 
 def test_nonvar_params_deepcopy(tmp_path):
     """Non-VAR parameters must survive copy.deepcopy()."""
-    url = str(tmp_path / "block")
-    block = CustomParamBlock(datalake=url, device_batch_size=256, devices=["cuda:2"])
-    copied = copy.deepcopy(block)
+    url = str(tmp_path / "datablock")
+    dblk = CustomParamDatablock(datalake=url, device_batch_size=256, devices=["cuda:2"])
+    copied = copy.deepcopy(dblk)
 
     assert copied.device_batch_size == 256
     assert copied._devices == ["cuda:2"]
 
 
 def test_nonvar_params_do_not_affect_hash(tmp_path):
-    """Changing non-VAR parameters must NOT change the block hash."""
-    url = str(tmp_path / "block")
-    block1 = CustomParamBlock(datalake=url, device_batch_size=32, devices=["cuda:0"])
-    block2 = CustomParamBlock(datalake=url, device_batch_size=128, devices=["cuda:1", "cuda:2"])
+    """Changing non-VAR parameters must NOT change the datablock hash."""
+    url = str(tmp_path / "datablock")
+    datablock1 = CustomParamDatablock(datalake=url, device_batch_size=32, devices=["cuda:0"])
+    datablock2 = CustomParamDatablock(datalake=url, device_batch_size=128, devices=["cuda:1", "cuda:2"])
 
-    assert block1.hash == block2.hash
+    assert datablock1.hash == datablock2.hash
 
 
 def test_datastack_devices_passed_to_executor(tmp_path):
@@ -135,5 +135,5 @@ def test_datastack_devices_passed_to_executor(tmp_path):
     # Test build execution with devices present
     res = stack.build()
     assert res is stack
-    # A stack with no topics of its own is valid vacuously: its build is its blocks'.
-    assert all(stack.block(i).valid() for i in range(stack.n_blocks))
+    # A stack with no topics of its own is valid vacuously: its build is its datablocks'.
+    assert all(stack.datablock(i).valid() for i in range(stack.n_datablocks))

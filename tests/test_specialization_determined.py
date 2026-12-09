@@ -1,7 +1,7 @@
 """`Specialization.determined`: a field the past never had, left out whatever it holds, because other fields determine it.
 
 A pin leaves a field out of the past rendering only at the value it names. A
-field holding a block that varies with the rest of the VAR -- a mapped feature
+field holding a datablock that varies with the rest of the VAR -- a mapped feature
 table's `upstream`, its source's upstream pulled back along its map -- has no
 one value to name. `determined` says which fields fix it, and leaves it out.
 """
@@ -26,7 +26,7 @@ class Seed(Datablock):
 
 
 class Narrow(Datablock):
-    """The block as it was: an `x` alone."""
+    """The datablock as it was: an `x` alone."""
     TOPICS = {'out': DATAFILE('out.txt')}
 
     @dataclass
@@ -39,7 +39,7 @@ class Narrow(Datablock):
 
 
 class Wide(Datablock):
-    """The block as it is: `x`, and a block `derived` from it -- left out of the past, whatever it holds."""
+    """The datablock as it is: `x`, and a datablock `derived` from it -- left out of the past, whatever it holds."""
     TOPICS = {'out': DATAFILE('out.txt')}
     SPECIALIZATIONS = [Datablock.Specialization(
         spec={}, topics={'out': DATAFILE('out.txt')}, anchor=f'{__name__}.Narrow',
@@ -52,7 +52,7 @@ class Wide(Datablock):
 
 
 class Downstream(Datablock):
-    """A block built on either."""
+    """A datablock built on either."""
     TOPICS = {'down': DATAFILE('down.txt')}
 
     @dataclass
@@ -70,11 +70,11 @@ def test_a_determined_field_is_left_out_whatever_it_holds(tmp_path):
         wide, narrow = _wide(url, x), Narrow(datalake=url, spec=dict(x=x))
         assert wide.hash != narrow.hash
         (sp,) = Wide.SPECIALIZATIONS
-        assert wide.get_hash(sp) == narrow.hash, "the past rendering is the narrow block's, whatever derived holds"
+        assert wide.get_hash(sp) == narrow.hash, "the past rendering is the narrow datablock's, whatever derived holds"
 
 
-def test_a_block_built_on_it_finds_its_past_through_the_nested_rendering(tmp_path):
-    """Offered only because the narrow block was built: a past nothing recorded is a combination that never was."""
+def test_a_datablock_built_on_it_finds_its_past_through_the_nested_rendering(tmp_path):
+    """Offered only because the narrow datablock was built: a past nothing recorded is a combination that never was."""
     url = str(tmp_path)
     Narrow(datalake=url, spec=dict(x=3)).build()
     old = Downstream(datalake=url, spec=dict(upstream=Narrow(datalake=url, spec=dict(x=3))))
@@ -94,7 +94,7 @@ def test_what_determined_refuses():
         Datablock.Specialization(spec={}, topics={}, determined=['a'])
 
 
-def test_a_claim_about_fields_a_block_lacks_does_not_match_it(tmp_path):
+def test_a_claim_about_fields_a_datablock_lacks_does_not_match_it(tmp_path):
     sp = Datablock.Specialization(spec={}, topics={}, determined={'derived': ('nowhere',)})
     assert not _wide(str(tmp_path), 1)._pins_match_(sp)
 

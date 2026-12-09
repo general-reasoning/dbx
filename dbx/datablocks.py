@@ -1,11 +1,11 @@
 """Core framework classes: Datablock and remote execution.
 
-The journals blocks record their builds in are in `dbx.journals`.
+The journals datablocks record their builds in are in `dbx.journals`.
 
 This module defines the central abstractions of dbx:
 
 - `Datablock` — a config-addressed, journaled unit of computation.
-  Each block is uniquely identified by a SHA-256 hash derived from its
+  Each datablock is uniquely identified by a SHA-256 hash derived from its
   fully-qualified class name, configuration (`spec`), and version.
   Builds are journaled as Parquet entries for full reproducibility.
 
@@ -109,8 +109,6 @@ from .journals import (
     CallableStr,
     CallableSignature,
     CallableSig,
-    CallableType,
-    CallableTp,
     Pretty,
     BuildJournalEntry,
     BuildJournalFrame,
@@ -160,11 +158,11 @@ class ABSENT(metaclass=_SentinelMeta_):
 
 
 class SAME(metaclass=_SentinelMeta_):
-    """A `Datablock.Specialization`'s anchor when it is its block's own.
+    """A `Datablock.Specialization`'s anchor when it is its datablock's own.
 
     The default, and the behaviour from before a specialization could name one:
-    the narrower block is looked for in the journal of the block declaring it.
-    Named otherwise when that block was built under another anchor -- a class
+    the narrower datablock is looked for in the journal of the datablock declaring it.
+    Named otherwise when that datablock was built under another anchor -- a class
     since renamed, whose fqcn is the directory its journal is in.
 
     A class used as a value, as the topic markers are, so that it can stand in
@@ -174,15 +172,15 @@ class SAME(metaclass=_SentinelMeta_):
 
 
 class BY_HASH(metaclass=_SentinelMeta_):
-    """A journal standing for "look each block's past up by its hash -- and nowhere else".
+    """A journal standing for "look each datablock's past up by its hash -- and nowhere else".
 
-    What a stack hands its blocks in place of the whole of their anchor's
-    journal: each block then resolves each of its specializations with
+    What a stack hands its datablocks in place of the whole of their anchor's
+    journal: each datablock then resolves each of its specializations with
     `BuildJournal.read_hash`, which lists only the directories that hash can
     be filed in, and a hash filed nowhere is a past that never was -- not a
     reason to read every entry the anchor has. Reading those took minutes over
-    thousands of blocks (11,079 entries, 423 s, for `DeepFeatureBag`), once
-    per build, to adopt nothing when the blocks were new. See
+    thousands of datablocks (11,079 entries, 423 s, for `DeepFeatureBag`), once
+    per build, to adopt nothing when the datablocks were new. See
     `Datastack._build_journal_`.
     """
 
@@ -194,7 +192,7 @@ class LegacyTopicsWarning(UserWarning):
     SYNTHETIC; a plain dict groups them. A bare filename, DIRTOPIC, SYNTOPIC,
     SLICETOPIC, DIR and the list form still work and still render as they
     always did -- respelling moves the hash -- and they are what a
-    Specialization reconstructing an older block says.
+    Specialization reconstructing an older datablock says.
     """
 
 
@@ -205,7 +203,7 @@ class SIGNATURE_TOPICS(metaclass=_SentinelMeta_):
     Two of those exist. The topics are joined into the `Datablock.signature`
     in declaration order, so the same topics declared in a different order are a
     different signature and a different hash, though no one topic changed. And a
-    block declaring `TOPICS = {}` contributes no segment at all where a block
+    datablock declaring `TOPICS = {}` contributes no segment at all where a datablock
     declaring none contributes `topics:None`, which again differs without any
     topic differing.
 
@@ -226,7 +224,7 @@ class SIGNATURE_TOPICS(metaclass=_SentinelMeta_):
 # correctly against a topic whose filename is genuinely unset.
 DIRTOPIC = None
 
-# A SYNTHETIC topic: one the block presents but never stores, so it has no
+# A SYNTHETIC topic: one the datablock presents but never stores, so it has no
 # location -- neither a file nor a directory:
 #
 #     TOPICS = {'data': 'data.parquet', 'cache': SYNTOPIC}
@@ -234,7 +232,7 @@ DIRTOPIC = None
 # `path()` and `dirpath()` are both `None`, nothing on the filesystem is
 # created, listed, copied or cleared for it, and it is vacuously valid -- a
 # topic that was never going to be written cannot be missing, so it must not
-# hold the block back from being built or read as valid.
+# hold the datablock back from being built or read as valid.
 #
 # Distinct from `DIRTOPIC`, which IS a location: a real directory that
 # merely has no filename inside it. The empty tuple is used precisely so the
@@ -299,13 +297,17 @@ class TopicMarkerMeta(type):
 _MARKER_PARAMS_ = ('columns', 'filename', 'note', 'subdirs', 'schema', 'doc', 'over')
 
 
+# The keywords `Datablock.__repr__` always writes, operational all: a call that has them is a datablock's repr.
+_REPR_KEYWORDS_ = frozenset({'info', 'keyby'})
+
+
 def _reduce_marker_(marker):
     """Pickle a topic marker: a declared one by its name, a parameterised one as the call that made it.
 
     `DATAFILE('tabs.json', doc='a note')` is a class made on the call, under the name `DATAFILE`, which
     is another class: pickled by name, it would be refused as "not the same object". Its rendering,
     documentation included, is read back by `literal_topics`, so that is what travels -- to a worker,
-    say, inside a specialization naming a narrower block's topics.
+    say, inside a specialization naming a narrower datablock's topics.
     """
     if any(marker.__dict__.get(k) for k in _MARKER_PARAMS_):
         return _marker_from_rendering_, (marker._render_(doc=True),)
@@ -339,7 +341,7 @@ class TOPICMARKER(metaclass=TopicMarkerMeta):
     against bare), so a mixture is refused rather than left to render half of
     itself each way.
 
-    Which also means a marker re-keys the block that adopts it.  The type string
+    Which also means a marker re-keys the datablock that adopts it.  The type string
     is what the hash is taken over, and every leaf of a modern declaration
     renders differently from how it did: adopt them on a new class, or accept
     that the old artifacts are orphaned.
@@ -347,7 +349,7 @@ class TOPICMARKER(metaclass=TopicMarkerMeta):
 
 
 class _VarRef_:
-    """A block's VAR, or something reached from it, named and not evaluated: what `VAR` in `over=` is.
+    """A datablock's VAR, or something reached from it, named and not evaluated: what `VAR` in `over=` is.
 
         DATADIR({'{split}': DATAFILE('{scene}.npz')}, over={'split': VAR.splits})
 
@@ -424,7 +426,7 @@ class _VarRef_:
         return value
 
 
-# A block's VAR in a topic's `over=`: `VAR.splits` names the field without reading it. See `_VarRef_`.
+# A datablock's VAR in a topic's `over=`: `VAR.splits` names the field without reading it. See `_VarRef_`.
 VAR = _VarRef_()
 
 
@@ -511,40 +513,40 @@ def _children_(node) -> tuple:
     return node if isinstance(node, tuple) else (node.subdirs or ())
 
 
-def _var_blocks_(key, value) -> list:
-    """`(path, block)` for each Datablock VAR field *key* holds: *value* itself, at *key*; one in a list, tuple or
+def _var_datablocks_(key, value) -> list:
+    """`(path, datablock)` for each Datablock VAR field *key* holds: *value* itself, at *key*; one in a list, tuple or
     dict value, recursively, at its index or key -- `evals[1]`, `models['base']`, `runs['a'][0]`.
 
-    Each is a nested block, as a field holding one is: hashed by its spec, walked, built, validated, locked and
+    Each is a nested datablock, as a field holding one is: hashed by its spec, walked, built, validated, locked and
     specialized.
     """
     if isinstance(value, Datablock):
         return [(key, value)]
     if isinstance(value, (list, tuple)):
-        return [pb for i, v in enumerate(value) for pb in _var_blocks_(f"{key}[{i}]", v)]
+        return [pb for i, v in enumerate(value) for pb in _var_datablocks_(f"{key}[{i}]", v)]
     if isinstance(value, dict):
-        return [pb for k, v in value.items() for pb in _var_blocks_(f"{key}[{k!r}]", v)]
+        return [pb for k, v in value.items() for pb in _var_datablocks_(f"{key}[{k!r}]", v)]
     return []
 
 
-def _map_var_blocks_(key, value, fn):
-    """*value* with each block `_var_blocks_` finds in it replaced by `fn(path, block)`.
+def _map_var_datablocks_(key, value, fn):
+    """*value* with each datablock `_var_datablocks_` finds in it replaced by `fn(path, dblk)`.
 
     A list, tuple or dict holding none is *value* itself, untouched; one holding some is rebuilt as a plain list,
-    tuple or dict, in its order, so it renders as it did but for its blocks.
+    tuple or dict, in its order, so it renders as it did but for its datablocks.
     """
     if isinstance(value, Datablock):
         return fn(key, value)
-    if not _var_blocks_(key, value):
+    if not _var_datablocks_(key, value):
         return value
     if isinstance(value, dict):
-        return {k: _map_var_blocks_(f"{key}[{k!r}]", v, fn) for k, v in value.items()}
-    mapped = [_map_var_blocks_(f"{key}[{i}]", v, fn) for i, v in enumerate(value)]
+        return {k: _map_var_datablocks_(f"{key}[{k!r}]", v, fn) for k, v in value.items()}
+    mapped = [_map_var_datablocks_(f"{key}[{i}]", v, fn) for i, v in enumerate(value)]
     return tuple(mapped) if isinstance(value, tuple) else mapped
 
 
 def _var_field_(path) -> str:
-    """The VAR field a `_var_blocks_` path is in: `evals[1]` and `models['base']` are in `evals` and `models`."""
+    """The VAR field a `_var_datablocks_` path is in: `evals[1]` and `models['base']` are in `evals` and `models`."""
     return path.split('[')[0]
 
 
@@ -672,7 +674,7 @@ class _NotedMarkerMeta_(TopicMarkerMeta):
     """Makes `SYNTHETIC(note='derived on read')` a marker carrying that note.
 
     The note is documentation that reaches the identity: it renders into the
-    type string, so writing one re-keys the block that writes it.  That is the
+    type string, so writing one re-keys the datablock that writes it.  That is the
     price of it being recorded at all, and it is paid only by a declaration
     that asks for it -- `DATADIR` bare renders exactly as `DIR` always has.
 
@@ -732,7 +734,7 @@ class _DirMarkerMeta_(_NotedMarkerMeta_):
 
     A positional holding whitespace is REFUSED rather than taken as a subdirectory:
     `DATADIR('one PNG per frame')` was a note once, and reading it as a directory name
-    would re-key the block and change what makes it valid, both in silence. A RECORDED
+    would re-key the datablock and change what makes it valid, both in silence. A RECORDED
     one still reads back as the note it was (`_recorded_marker_`).
     """
 
@@ -834,7 +836,7 @@ class DIR(DATADIR):
     """Deprecated: `DATADIR`, under the name it had first.
 
     A subclass that renders as `DIR`, not an alias: the rendering is the
-    identity, so `DIR = DATADIR` would re-key every block that ever declared
+    identity, so `DIR = DATADIR` would re-key every datablock that ever declared
     `DIR`. A class declaring it is warned (`LegacyTopicsWarning`); respell it
     `DATADIR` and keep `DIR` in a `Specialization(spec={}, topics=...)` to
     reach what was built under it.
@@ -874,8 +876,8 @@ class DATAFILE(TOPICMARKER, metaclass=_DataFileMeta_):
 
     The marker spelling of a bare filename.  `DATAFILE('rows.csv')` and
     `'rows.csv'` name the same file, and differ only in what they render as
-    -- which is why adopting the marker re-keys the block, and why the bare
-    string goes on working untouched for every block that has not.
+    -- which is why adopting the marker re-keys the datablock, and why the bare
+    string goes on working untouched for every datablock that has not.
 
     `doc=` says what the file holds: the sentence a reader would otherwise have
     to go and find, recorded where the journal shows it and kept out of the
@@ -951,12 +953,12 @@ class DATADICT(DATAFILE, metaclass=_DataDictMeta_):
     string `'meta.json'` name the same file.  What the marker adds is the
     SHAPE of what is in it -- which a bare filename says nothing about, leaving
     every reader to open the file to find out, and leaving a schema free to
-    change under artifacts that go on claiming to be the same block.
+    change under artifacts that go on claiming to be the same datablock.
 
     A value is a dtype name as a string, or a nested `dict(...)` for a nested
     key.  Both render into the type string --
     `topic:meta=DATADICT('meta.json', rows='int', run=dict(id='str'))` -- so
-    adding, dropping, retyping or REORDERING a key re-keys the block, the same
+    adding, dropping, retyping or REORDERING a key re-keys the datablock, the same
     way `DATASLICE`'s columns do.
 
     Documentation, not enforcement: nothing yet checks that what is written
@@ -1009,7 +1011,7 @@ class DATAFRAME(DATAFILE, metaclass=_DataDictMeta_):
     What `DATADICT` is for a dict, for a table: the filename locates it, and
     the columns -- each a dtype name, in order -- say what a reader will find,
     and render into the type string, so adding, dropping, retyping or
-    reordering one re-keys the block. Documentation, not enforcement, as
+    reordering one re-keys the datablock. Documentation, not enforcement, as
     `DATADICT`'s schema is.
     """
 
@@ -1076,8 +1078,8 @@ class forward_property:
 
     A non-data descriptor -- no `__set__` -- so assigning the attribute on an
     instance replaces it, as it would a cached_property. It is not pickled with
-    the block (`Datablock.__getstate__` keeps the explicit parameters only), so
-    an unpickled block computes it again from its own VAR.
+    the datablock (`Datablock.__getstate__` keeps the explicit parameters only), so
+    an unpickled datablock computes it again from its own VAR.
     """
 
     def __init__(self, classvalue):
@@ -1111,7 +1113,7 @@ class forward_property:
         return value
 
     def named(self, name: str) -> 'forward_property':
-        """The same declaration under another attribute name -- as a table's TABLET is its BLOCK."""
+        """The same declaration under another attribute name -- as a table's TABLET is its DATABLOCK."""
         other = forward_property(self.classvalue)(self.func)
         other.__set_name__(None, name)
         return other
@@ -1535,8 +1537,8 @@ def valid(*args, n_workers=None, summary=False, datalake=None, events=None, **kw
                     try:
                         row = j_ev.iloc[0]
                         entry = BuildJournalEntry(row.dropna(), storage_options=getattr(j, 'storage_options', None))
-                        block = entry.instantiate()
-                        val_res = block.valid()
+                        dblk = entry.instantiate()
+                        val_res = dblk.valid()
                         if isinstance(val_res, dict):
                             is_val = bool(all(val_res.values()))
                         else:
@@ -1586,16 +1588,16 @@ class _ClassOrInstance_:
         return self.for_class(owner) if obj is None else self.for_instance(obj)
 
 
-# The `use_specializations` a stack's `use_block_specializations` gives the
-# blocks it is forming, innermost last -- per thread, since blocks are formed
-# in parallel. A block's own `use_specializations=` wins over it.
-_BLOCK_SPECIALIZATIONS = threading.local()
+# The `use_specializations` a stack's `use_datablock_specializations` gives the
+# datablocks it is forming, innermost last -- per thread, since datablocks are formed
+# in parallel. A datablock's own `use_specializations=` wins over it.
+_DATABLOCK_SPECIALIZATIONS = threading.local()
 
 
-# The journals stacks have read for the blocks they are forming, innermost
-# last -- per thread -- each a `BuildJournalFrame` with its `read_anchor`. A block of that anchor, in
+# The journals stacks have read for the datablocks they are forming, innermost
+# last -- per thread -- each a `BuildJournalFrame` with its `read_anchor`. A datablock of that anchor, in
 # that datalake, resolves its specializations against it instead of reading
-# the journal itself: which is what a block formed in a WORKER needs, since
+# the journal itself: which is what a datablock formed in a WORKER needs, since
 # the stack that read it is in another process.
 _FORMING_JOURNALS = threading.local()
 
@@ -1604,12 +1606,12 @@ _RENAMED_BUILDJOURNAL_BUILDERS_ = {
     'journal': 'buildjournal',
     'Journal': 'BuildJournal',
     'Datajournal': 'BuildJournal',
-    'block_journal': 'block_buildjournal',
+    'datablock_journal': 'datablock_buildjournal',
     'tab_journal': 'tablet_buildjournal',
     'child_specialization_journal': 'child_specialization_buildjournal',
     'datajournal': 'buildjournal',
     'DataJournal': 'BuildJournal',
-    'block_datajournal': 'block_buildjournal',
+    'datablock_datajournal': 'datablock_buildjournal',
     'tablet_datajournal': 'tablet_buildjournal',
     'child_specialization_datajournal': 'child_specialization_buildjournal',
 }
@@ -1617,11 +1619,11 @@ _RENAMED_BUILDJOURNAL_BUILDERS_ = {
 
 @contextlib.contextmanager
 def forming_with_journal(journal):
-    """Blocks formed inside resolve against *journal* -- when it is theirs: its `read_anchor` and `read_datalake`.
+    """Datablocks formed inside resolve against *journal* -- when it is theirs: its `read_anchor` and `read_datalake`.
 
-    What a block-forming callable wraps its forming in, having been handed the
+    What a datablock-forming callable wraps its forming in, having been handed the
     journal its stack read -- as a ctx kwarg, once per worker. None forms
-    blocks as they would be formed anyway.
+    datablocks as they would be formed anyway.
     """
     if getattr(journal, 'read_anchor', None) is None:
         yield
@@ -1637,7 +1639,7 @@ def forming_with_journal(journal):
 
 
 def _forming_journal_(anchor, datalake):
-    """The journal a stack forming this block read for it, or None -- see `forming_with_journal`."""
+    """The journal a stack forming this datablock read for it, or None -- see `forming_with_journal`."""
     for journal in reversed(getattr(_FORMING_JOURNALS, 'stack', None) or ()):
         if journal.read_anchor == anchor and journal.read_datalake == datalake:
             if journal.by_hash:
@@ -1648,16 +1650,16 @@ def _forming_journal_(anchor, datalake):
     return None
 
 
-# Pushed by a stack forming a block with no setting of its own, so that an
-# outer stack's -- or a query's -- does not reach it: a block formed for a
+# Pushed by a stack forming a datablock with no setting of its own, so that an
+# outer stack's -- or a query's -- does not reach it: a datablock formed for a
 # stack's cache must be formed as that stack forms it, whatever is in progress
 # around it.
 _OWN_SETTING = object()
 
 
 def _forming_with_specializations_():
-    """The `use_specializations` the innermost stack forming a block asks for, or None."""
-    stack = getattr(_BLOCK_SPECIALIZATIONS, 'stack', None)
+    """The `use_specializations` the innermost stack forming a datablock asks for, or None."""
+    stack = getattr(_DATABLOCK_SPECIALIZATIONS, 'stack', None)
     top = stack[-1] if stack else None
     return None if top is _OWN_SETTING else top
 
@@ -1708,6 +1710,10 @@ def exclusive_writer(method):
     return wrapper
 
 
+class _ContainerTerm_(str):
+    """The text of a spec value that is a container of datablocks (`Datablock._container_term_`), written as it stands."""
+
+
 class Datablock:
     """
     Declare topics via TOPICS:
@@ -1733,7 +1739,7 @@ class Datablock:
 
     Every topic-addressing method then takes one name per level -- `path('data',
     'frames')`, `read('data', 'annotations')`, `ls`, `size`,
-    `validtopic` -- and the nesting is mirrored on disk under the block's key.
+    `validtopic` -- and the nesting is mirrored on disk under the datablock's key.
     A GROUP is addressable in its own right: `dirpath('data')` is the parent
     directory of its members, `path('data')` is the dict of their paths, and
     `validtopic('data')` is true when every leaf beneath it is.
@@ -1767,7 +1773,7 @@ class Datablock:
     # identified by hashes computed BEFORE string kwargs were quoted in signature().
     #
     # The unquoted form is ambiguous in two ways that can collide two distinct
-    # blocks onto one hash:
+    # datablocks onto one hash:
     #
     #   * top-level kwargs -- `url=abfss://c@a.net/x, anchor=A` is a flat
     #     string, so a url whose own text contains ', anchor=' is
@@ -1789,7 +1795,7 @@ class Datablock:
         'version', 'dbx_version', 'revision',
         'datalake', 'anchor', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
         'topics', 'paths', 'slices', 'note',
-        'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'type',
+        'manifest', 'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'identity',
         'env', 'python', 'host', 'gitrepo', 'wrkrepo', 'journal_entry_path', 'event',
     ]
 
@@ -1836,7 +1842,7 @@ class Datablock:
                             self.value = databits.eval(self.term)
                         except Exception as e:
                             # Evaluated lazily -- often deep inside computing an
-                            # identity -- so say which field of which block.
+                            # identity -- so say which field of which datablock.
                             e.add_note(f"while evaluating {self.owner or ''}.VAR.{self.name or '<field>'} "
                                        f"= {self.term!r}")
                             raise
@@ -1855,14 +1861,14 @@ class Datablock:
                 through to repr() when the signature is rendered, and for a
                 class with no content-bearing __repr__ that is
                 `<C object at 0x...>`: a memory address, inside the string the
-                hash is taken over. The block then hashes differently on every
+                hash is taken over. The datablock then hashes differently on every
                 construction, and since set() is a deepcopy-and-reconstruct the
                 address moves on every call -- so a Datastack writes its children
                 under one key and looks them up under another, finds nothing,
                 and rebuilds over the top of what it already has.
 
                 A specline is exempt whatever it resolves to: the identity
-                renders the LINE for anything that does not resolve to a block,
+                renders the LINE for anything that does not resolve to a datablock,
                 so the resolved object never reaches it.
 
                 Structural rather than a search for the address. A __repr__
@@ -1878,11 +1884,11 @@ class Datablock:
                 name = self.name or '<field>'
                 raise TypeError(
                     f"{owner}.VAR.{name} holds a {type(self.value).__name__}, which "
-                    f"this block's identity cannot render deterministically: a leaf "
+                    f"this datablock's identity cannot render deterministically: a leaf "
                     f"that is neither a Datablock nor plain data reaches the "
                     f"signature through repr(), and an object without a "
                     f"content-bearing __repr__ renders its memory address there. The "
-                    f"block would hash differently on every construction, and a stack "
+                    f"datablock would hash differently on every construction, and a stack "
                     f"would look its children up under a key it never wrote. Hold a "
                     f"Datablock, or a specline naming one, or reduce it to plain "
                     f"data; or record the exemption as {owner}.VAR_IDENTITY_EXEMPTIONS "
@@ -1894,7 +1900,7 @@ class Datablock:
                 """True when repr(*value*) is a function of its content alone.
 
                 Deliberately a whitelist. Everything on it renders the same in
-                any process, from any address, so two blocks configured alike
+                any process, from any address, so two datablocks configured alike
                 hash alike -- which is the whole of what identity promises.
                 """
                 if isinstance(value, Datablock):
@@ -1936,15 +1942,15 @@ class Datablock:
     TREE_SKIP_VALIDATION = ()
     TREE_SKIP_BUILDING = ()
 
-    # Where this block coincides with a NARROWER one that was already built.
+    # Where this datablock coincides with a NARROWER one that was already built.
     #
     # A class grows: a new VAR field, a new topic, a bumped VERSION. Every
-    # block of it re-keys, and the topics that did not change are rebuilt for
+    # datablock of it re-keys, and the topics that did not change are rebuilt for
     # nothing. A `Specialization` says that when the new fields hold
     # the values given in its `spec`, the topics it names ARE the topics of
-    # the block this class used to be -- whose identity is this one's with
+    # the datablock this class used to be -- whose identity is this one's with
     # those fields dropped, those topics alone, and its own `version` if it
-    # names one. That block's hash is reconstructible from here (see
+    # names one. That datablock's hash is reconstructible from here (see
     # `get_hash`), so its build can be found in the journal and read
     # instead of repeated.
     #
@@ -1954,7 +1960,7 @@ class Datablock:
     #     SPECIALIZATIONS = [
     #         Datablock.Specialization(
     #             spec=dict(window='hann'),
-    #             topics={'spectra': 'spectra.npy'},   # as the narrower block declared them
+    #             topics={'spectra': 'spectra.npy'},   # as the narrower datablock declared them
     #             note="hann was the only window before the field existed",
     #         ),
     #     ]
@@ -1970,9 +1976,9 @@ class Datablock:
     # writes nothing; `False` declines to look.
     #
     # Recording is the default because an installed specialization is a claim
-    # about where a block's data came from, and a claim that is nowhere written
+    # about where a datablock's data came from, and a claim that is nowhere written
     # down cannot be checked afterwards -- the journal entry is the only record
-    # that this block read another's build, and which specialization said it
+    # that this datablock read another's build, and which specialization said it
     # could. It also costs less, not more: the record includes the hidden
     # `.redirection` topic, which every later construction reads instead of
     # scanning the journal again.
@@ -1982,12 +1988,12 @@ class Datablock:
     # switches off.
     USE_SPECIALIZATIONS = True
 
-    # Constructor parameters that are NOT part of what a block IS: aids handed
+    # Constructor parameters that are NOT part of what a datablock IS: aids handed
     # in to save it work, rather than properties of it. They are in the
     # signature, so they are discoverable and typed like any other parameter,
     # and out of `__explicit_params__` -- hence out of `parameters`,
-    # `dfn`, `quote()`, `cite()` and the journal record -- because a block
-    # reconstructed from any of those must come back the same block, and one
+    # `dfn`, `quote()`, `cite()` and the journal record -- because a datablock
+    # reconstructed from any of those must come back the same datablock, and one
     # that came back carrying a stale journal would not.
     TRANSIENT_PARAMS = ('specialization_journal', 'url', 'capture_output')
 
@@ -2003,31 +2009,31 @@ class Datablock:
     #REDIRECT: BEGIN
     @dataclass(frozen=True)
     class Specialization:
-        """One coincidence between this block and a narrower, already-built one.
+        """One coincidence between this datablock and a narrower, already-built one.
 
-        *spec* pins the VAR fields the narrower block never had, to the values
+        *spec* pins the VAR fields the narrower datablock never had, to the values
         at which the two computations agree. *topics* names the topics that
         come from it -- MY names, which are also its names -- in the order it
         declared them, since that order is in its identity. It is a DICT, the
-        narrower block's own declaration -- `{'tiles': SLICETOPIC, 'meta':
+        narrower datablock's own declaration -- `{'tiles': SLICETOPIC, 'meta':
         'meta.json'}` -- and is rendered as that, in that declaration's era:
-        nothing of the narrower block's topics is taken from this class, which
-        is what lets a specialization describe a block whose topics were
-        SPELLED differently, as every block from before the topic markers was.
+        nothing of the narrower datablock's topics is taken from this class, which
+        is what lets a specialization describe a datablock whose topics were
+        SPELLED differently, as every datablock from before the topic markers was.
         (A Datatable still adds its TABLET's slices, as its own identity always did.) *version* is the
-        `VERSION` the narrower block carried, left `ABSENT` to
+        `VERSION` the narrower datablock carried, left `ABSENT` to
         inherit this class's. The sentinel rather than `None`, because
         `None` is what `version` reads as for a class that declares no
         VERSION at all -- a real value a specialization has to be able to name,
         and the one a class names on the day it starts versioning. *note* says
         why the coincidence holds; nothing else records it.
 
-        Those three are the whole of an identity -- `typestr` is built from
+        Those three are the whole of an identity -- `identitystr` is built from
         the spec, the version and the topics and nothing else -- so a
-        specialization that names all three describes the narrower block
+        specialization that names all three describes the narrower datablock
         COMPLETELY, rather than inheriting whatever the class happens to carry
         now. That is what *version* is for: without it a VERSION bump moved the
-        reconstructed hash onto a block nobody ever built, and the only way to
+        reconstructed hash onto a datablock nobody ever built, and the only way to
         keep a specialization working was never to bump. The two cases it makes
         expressible are a bump that changed some topics and not others, and a
         bump that turned out not to change any.
@@ -2036,32 +2042,32 @@ class Datablock:
         against the raw `spec` dict a caller passed: a field left at its
         default is absent from that dict, and a field left at its default is
         exactly the case this exists for. *version* is not matched against
-        anything -- it is a statement about the OTHER block, not a condition on
+        anything -- it is a statement about the OTHER datablock, not a condition on
         this one.
 
-        *anchor* is where the narrower block was built: `SAME`, the
-        default, for this block's own anchor, or the anchor it had -- typically
+        *anchor* is where the narrower datablock was built: `SAME`, the
+        default, for this datablock's own anchor, or the anchor it had -- typically
         a class's fqcn before a rename. It says which journal to look in and
         nothing else: an identity names no class, so the reconstructed hash is
         the same wherever it was built.
         """
-        # The VAR fields the narrower block never had, each at the value that
+        # The VAR fields the narrower datablock never had, each at the value that
         # makes the two computations agree: `{field: value}`.
         spec: dict
-        # The narrower block's TOPICS declaration, `{name: TopicNode}`, in its
+        # The narrower datablock's TOPICS declaration, `{name: TopicNode}`, in its
         # own spelling -- or, read back from a record, that rendered as text.
-        # SAME when it declared exactly what this block does, as after a pure
-        # VAR rename (`redirect_vars`) -- which a block whose TOPICS it computes
+        # SAME when it declared exactly what this datablock does, as after a pure
+        # VAR rename (`redirect_vars`) -- which a datablock whose TOPICS it computes
         # per instance has no other way to say.
         topics: Topics | str | SAME
-        # The narrower block's VERSION, or ABSENT to take this class's.
+        # The narrower datablock's VERSION, or ABSENT to take this class's.
         version: int | str | None | ABSENT = ABSENT
-        # The anchor whose journal the narrower block is looked for in: SAME
-        # for this block's own, or the one it was built under.
+        # The anchor whose journal the narrower datablock is looked for in: SAME
+        # for this datablock's own, or the one it was built under.
         anchor: str | SAME = SAME
         # Legacy serialization flags to reconstruct historical identities.
         # Can be a collection of flags (e.g. ['signature', 'typing']), ['all']
-        # (or True) for all legacy flags, or None. 'containers' renders the blocks
+        # (or True) for all legacy flags, or None. 'containers' renders the datablocks
         # in a VAR list, tuple or dict as their repr, as before dbx 2026-12-07;
         # 'all' is the pre-typing era, which renders every leaf so anyway.
         legacy: tuple[str, ...] | list[str] | str | bool | None = field(default=None, kw_only=True)
@@ -2069,7 +2075,7 @@ class Datablock:
         # rather than restricting redirection to the subset named in `topics`.
         #
         # By default (False), a specialization only redirects the topics declared
-        # in its `topics` mapping, leaving any other topics to be built by this block.
+        # in its `topics` mapping, leaving any other topics to be built by this datablock.
         # When True, all topics recorded in the matched build's journal entry are
         # redirected.
         #
@@ -2083,7 +2089,7 @@ class Datablock:
         # redirects all topics declared in `topics` (or all recorded topics if
         # `UNSAFE_redirect_all_topics` is True). A mapping
         # `{current_name: historical_name}` redirects each topic to the one
-        # the narrower block recorded under its old name -- a topic renamed, as
+        # the narrower datablock recorded under its old name -- a topic renamed, as
         # `redirect_vars` is for a VAR field; iterated, it is the current names.
         redirect_topics: tuple[str, ...] | list[str] | dict | None = field(default=None, kw_only=True)
         # Mapping from current VAR field names to historical ones,
@@ -2096,13 +2102,13 @@ class Datablock:
         # key renamed within its dict, `{'collator.columns.stratifyby':
         # 'collator.columns.groupby'}`.
         redirect_vars: dict | None = field(default=None, kw_only=True)
-        # How this block's nested VAR blocks rendered then: `{field: their
-        # Specialization}`, each one of THAT block's own -- never written by
-        # hand, but composed when a block looks for its past (see
-        # `_specialization_variants_`); a block in a list, tuple or dict by its
+        # How this datablock's nested VAR datablocks rendered then: `{field: their
+        # Specialization}`, each one of THAT datablock's own -- never written by
+        # hand, but composed when a datablock looks for its past (see
+        # `_specialization_variants_`); a datablock in a list, tuple or dict by its
         # path, `field[i]`, `field['key']`. A field not named renders as it is now.
         nested: dict | None = field(default=None, kw_only=True)
-        # VAR fields the narrower block never had that no pin can name, each
+        # VAR fields the narrower datablock never had that no pin can name, each
         # with the fields that determine it: `{field: (determining field, ...)}`.
         # Left out of the past rendering whatever they hold -- a pin leaves a field
         # out only at the value it names -- because what they hold is fixed by
@@ -2110,16 +2116,16 @@ class Datablock:
         # mapped feature table's `upstream` is its source's upstream pulled back
         # along its map: `{'upstream': ('datamap', 'datatable', 'collator')}`.
         # The claim is the declarer's to make; it is what makes leaving the field
-        # out safe, since two blocks alike in their determining fields are alike
+        # out safe, since two datablocks alike in their determining fields are alike
         # in it too.
         determined: dict | None = field(default=None, kw_only=True)
-        # The tag the narrower block was filed under, when it is not this block's: a block
+        # The tag the narrower datablock was filed under, when it is not this datablock's: a datablock
         # filed under its tag -- a tag-bearing keyby, or a tablet built before 2026-10-17 --
         # is looked for under its tag, and the same identity filed under a tag since renamed
-        # is found only where this says. None: this block's.
+        # is found only where this says. None: this datablock's.
         tag: str | None = field(default=None, kw_only=True)
         # Why the coincidence holds. Last -- and keyword-only, so that it is
-        # last in a subclass's constructor too, after its BLOCK or TABLET.
+        # last in a subclass's constructor too, after its DATABLOCK or TABLET.
         note: str = field(default='', kw_only=True)
 
         # 1. Protocol and hooks --------------------------------------------
@@ -2139,14 +2145,16 @@ class Datablock:
                 if not leg:
                     leg = None
                 elif 'all' in leg:
-                    leg = ('all',)
+                    leg = ('all',) + (('BLOCK',) if 'BLOCK' in leg else ())  # 'all' is the rendering's flags: not a name
                 else:
                     leg = tuple(sorted(set(leg)))
             else:
                 raise TypeError(f"Specialization legacy= must be a list/tuple of strings, 'all', True, or None; got {leg!r}")
 
             if leg is not None:
-                allowed = {'all', 'signature', 'typing', 'containers'}
+                # 'BLOCK': a stack's DATABLOCK named as before 2026-12-08 -- see `Datastack._identity_entries_`.
+                # 'containers': datablocks in a list, tuple or dict as their repr, as before 2026-12-07.
+                allowed = {'all', 'signature', 'typing', 'containers', 'BLOCK'}
                 unknown = set(leg) - allowed
                 if unknown:
                     raise ValueError(f"Specialization legacy= contains unrecognized flag(s) {sorted(unknown)!r}; allowed flags are {sorted(allowed)!r}")
@@ -2165,11 +2173,11 @@ class Datablock:
             elif not isinstance(topics, dict):
                 raise TypeError(
                     f"Specialization topics={self.topics!r} names topics without declaring "
-                    f"them. Declare each as the narrower block did -- "
+                    f"them. Declare each as the narrower datablock did -- "
                     f"topics={{'spectra': 'spectra.npy', 'tiles': SLICETOPIC}} -- since "
-                    f"nothing of a narrower block's identity is taken from this class's TOPICS."
+                    f"nothing of a narrower datablock's identity is taken from this class's TOPICS."
                 )
-            # {name: node}: the topics AS THAT BLOCK DECLARED THEM. Their names
+            # {name: node}: the topics AS THAT DATABLOCK DECLARED THEM. Their names
             # are still mine; their nodes, and so the era they are spelled in,
             # are its -- which is what a migration from the sentinels to the
             # markers changes and a list of names cannot say.
@@ -2314,13 +2322,13 @@ class Datablock:
 
         @property
         def legacy_containers(self) -> bool:
-            """Whether blocks in a list, tuple or dict render as their repr, as before dbx 2026-12-07 (`_typed_specdict_`)."""
+            """Whether datablocks in a list, tuple or dict render as their repr, as before dbx 2026-12-07 (`_typed_specdict_`)."""
             return bool(self.legacy and 'containers' in self.legacy)
 
         # 4. Helpers -------------------------------------------------------
 
         # The fields every Specialization has; a subclass's others -- a
-        # Datastack's BLOCK, a Datatable's TABLET -- are recorded and keyed too.
+        # Datastack's DATABLOCK, a Datatable's TABLET -- are recorded and keyed too.
         _base_fields = frozenset({'spec', 'topics', 'version', 'note', 'anchor',
                                   'legacy', 'UNSAFE_redirect_all_topics', 'redirect_topics',
                                   'redirect_vars', 'nested', 'determined', 'tag'})
@@ -2331,8 +2339,8 @@ class Datablock:
                     if f.name not in self._base_fields]
 
         @property
-        def _block_(self):
-            """The block class the narrower stack's type names -- SAME: none named here."""
+        def _datablock_(self):
+            """The datablock class the narrower stack's type names -- SAME: none named here."""
             return SAME
 
         @property
@@ -2362,7 +2370,7 @@ class Datablock:
 
     @dataclass
     class Redirection:
-        """A resolved redirection: where this block's topics are read from instead,
+        """A resolved redirection: where this datablock's topics are read from instead,
         and what it was resolved from. `paths` is the nested {topic: path}
         mapping `path` answers out of; `entry` is the journal entry a
         filter matched, and is None for a redirection given paths directly.
@@ -2390,15 +2398,15 @@ class Datablock:
         `Specialization` work directly. Truthy exactly when it RESOLVED,
         which is the question being asked:
 
-            row = block.specializations()[0]
+            row = datablock.specializations()[0]
             if not row:
                 print(row)          # the whole story, in order
 
-        Keys: `specialization`, `hash` (the narrower block's, reconstructed),
-        `matches` (its pins fit this block), `why` (the one reason it did not
+        Keys: `specialization`, `hash` (the narrower datablock's, reconstructed),
+        `matches` (its pins fit this datablock), `why` (the one reason it did not
         work, None when nothing went wrong), `entry` (the journal entry it
         resolved to), `paths` ({topic: path}), `topics` (what it names) and
-        `builds` (this block's topics that it does NOT name -- what a build
+        `builds` (this datablock's topics that it does NOT name -- what a build
         would still have to produce).
         """
         def __hash__(self):
@@ -2499,7 +2507,7 @@ class Datablock:
         A dict, so it says WHICH topic is missing; and False as a whole unless
         every topic is True, so `if not valid:` means what it reads as rather
         than "the report is empty". An empty one is True, as `valid_topics`
-        answers for a block with no topics.
+        answers for a datablock with no topics.
         """
 
         def __bool__(self):
@@ -2518,11 +2526,11 @@ class Datablock:
     #
     # The other ~25 tailkwargs are purely operational -- log verbosity, worker
     # counts, cache limits, start methods, timeouts -- and none of them change
-    # what the block IS, so they are noise in a citation and they dominate it.
+    # what the datablock IS, so they are noise in a citation and they dominate it.
     #
     # `tag` is the one that cannot be dropped silently. It is NOT part of the
     # identity hash (signature() is built from _rootkwargs_ + spec), and no
-    # block's KEYBY puts it in its path. But a block may still be filed under
+    # datablock's KEYBY puts it in its path. But a datablock may still be filed under
     # its tag: given a tag-bearing keyby explicitly (keyby='tag_version_shorthash',
     # say), or a tablet built before 2026-10-17, which is read where its tag
     # filed it (`Datatablet._tags_filed_under_`). A citation without the tag
@@ -2530,10 +2538,10 @@ class Datablock:
     # that does not hold the artifact you cited.
     CITE_KEEP_TAILKWARGS = ('tag',)
 
-    # The keyby a block is given when its constructor is not: what its key,
+    # The keyby a datablock is given when its constructor is not: what its key,
     # and so its path, is made of. 'version_shorthash' leaves the tag out, so
-    # a tag is a label and tagging a built block does not move it; for an
-    # untagged block it is the key 'tag_version_shorthash' made. No block has
+    # a tag is a label and tagging a built datablock does not move it; for an
+    # untagged datablock it is the key 'tag_version_shorthash' made. No datablock has
     # its tag in its path by default, tablets included: `Datatablet.KEYBY` is
     # 'version_shorthash' too since 2026-10-17, and a tablet filed under its
     # tag before then is read there (`Datatablet._redirected_paths_`).
@@ -2544,7 +2552,7 @@ class Datablock:
     #SPECIALIZE: BEGIN
     # The events that count as "this hash has data": a build, a copy of one
     # (`UNSAFE_copy_from`, from another lake, say), or a redirection to one. A
-    # copy lands in this block's own anchor and key and records the paths it
+    # copy lands in this datablock's own anchor and key and records the paths it
     # wrote; only its END says the copy finished. A redirect entry records the
     # paths AFTER redirection (it is written once they are installed), so
     # following a chain costs nothing beyond reading the entry -- and cannot
@@ -2567,11 +2575,11 @@ class Datablock:
         lambda cls: cls.ANCHOR or cls.fqcn,
         lambda self: (self.__dict__.get('_anchor_')
                       or type(self).ANCHOR or type(self).fqcn),
-        doc="""The directory a block is stored under, below its datalake.
+        doc="""The directory a datablock is stored under, below its datalake.
 
         On the CLASS, the anchor every instance takes when not given its own --
         `ANCHOR`, else the `fqcn` -- which is what lets a stack find its
-        blocks' journal from its `BLOCK` alone. On an instance, its own
+        datablocks' journal from its `DATABLOCK` alone. On an instance, its own
         `anchor=` when it was given one.""")
 
     # 1. Protocol and hooks ------------------------------------------------
@@ -2590,12 +2598,12 @@ class Datablock:
         _check_topic_bindings_(cls)
         if 'signature_topics' in cls.__dict__:
             # Renamed, and private: overridden, the old name would now be
-            # ignored in silence -- and a block whose identity a subclass had
+            # ignored in silence -- and a datablock whose identity a subclass had
             # been shaping would take a different hash with no error at all.
             raise TypeError(
                 f"{cls.__qualname__} defines signature_topics(), which is now the private "
-                f"_topics_signature_() and is not for subclasses to override: a block's "
-                f"topic identity is its TOPICS, and a narrower block's is the declaration "
+                f"_topics_signature_() and is not for subclasses to override: a datablock's "
+                f"topic identity is its TOPICS, and a narrower datablock's is the declaration "
                 f"a Specialization carries -- Specialization(topics={{name: node, ...}})."
             )
         renamed = sorted(set(cls.__dict__) & set(_RENAMED_BUILDJOURNAL_BUILDERS_))
@@ -2627,31 +2635,31 @@ class Datablock:
         debug: bool = None,
         detailed: bool = None,
         # Accepted, never recorded: every dfn journalled before capture moved to
-        # `dbx.exec(capture_output=True)` spells it. A block captures nothing;
+        # `dbx.exec(capture_output=True)` spells it. A datablock captures nothing;
         # its journal entry records the capture open around its build.
         capture_output: bool = None,
         revision: str = None,
         # 'default' is the class's KEYBY. None is a keyby of its own: no key.
         keyby: 'str | None' = 'default',
         uuid16: bool = False,
-        # Shared by every block of one build tree, and generated when not given. A
-        # block's own identity does not depend on it, so it stays out of the
+        # Shared by every datablock of one build tree, and generated when not given. A
+        # datablock's own identity does not depend on it, so it stays out of the
         # signature; it is how the journal groups the entries of a tree.
         tree: str | None = None,
-        # The `id` of the pipeline whose tree this block is in, handed down the tree as `tree` is; None in
+        # The `id` of the pipeline whose tree this datablock is in, handed down the tree as `tree` is; None in
         # no pipeline's. Operational like `tree`: out of the signature and out of quotes.
         pipeline: str | None = None,
         # When a read fails, follow a redirection recorded by UNSAFE_redirect()
         # and read from the entry it names instead. See `read`.
         redirect: bool = True,
-        # Whether this block may read a narrower, already-built block's data
+        # Whether this datablock may read a narrower, already-built datablock's data
         # instead of rebuilding it -- see SPECIALIZATIONS. None defers to the
         # class's USE_SPECIALIZATIONS: True installs and records, 'memory'
         # installs without recording, False declines to look.
         use_specializations: 'bool | str | None' = None,
         # This instance's SPECIALIZATIONS, in place of the class's; None keeps
         # the class's and [] declares none. Where to look for an older build,
-        # never what this block is: not in the hash.
+        # never what this datablock is: not in the hash.
         SPECIALIZATIONS: 'list[Datablock.Specialization | dict] | Datablock.Specialization | dict | None' = None,
         SPECIALIZATION: 'list[Datablock.Specialization | dict] | Datablock.Specialization | dict | None' = None,
         # A journal already read, for `_install_specialization_` to resolve
@@ -2663,9 +2671,9 @@ class Datablock:
         # DEPRECATED alias of validate_vars. Kept as an explicit parameter so a
         # dfn recorded before the rename still reconstructs faithfully. Left to
         # **kwargs it would be SILENTLY IGNORED -- validation would stay on for
-        # a block whose dfn says validate_cfg=False -- and it would additionally
+        # a datablock whose dfn says validate_cfg=False -- and it would additionally
         # persist as a dead dynamic kwarg, drifting quote()/cite() (and hence
-        # the journal) from an otherwise identical block. Identity is unaffected
+        # the journal) from an otherwise identical datablock. Identity is unaffected
         # either way: signature() reads only url/anchor/hash and spec.
         validate_cfg: bool = None,
         storage_options: dict = None,
@@ -2676,7 +2684,7 @@ class Datablock:
         if 'buildjournal' in kwargs:
             # Left to **kwargs it would be kept as a dynamic parameter and do
             # nothing: which session an entry goes under is the open
-            # `with BuildJournal()`'s to say, never a block's.
+            # `with BuildJournal()`'s to say, never a datablock's.
             raise TypeError(
                 f"{type(self).__name__}: buildjournal= is not a Datablock argument; "
                 f"open `with dbx.BuildJournal():` around the code that builds instead"
@@ -2684,11 +2692,11 @@ class Datablock:
         if SPECIALIZATIONS is None and SPECIALIZATION is not None:
             SPECIALIZATIONS = SPECIALIZATION
         # What `log` is named, and the levels it sets over the scope's, until
-        # __setstate__ knows the block's key.
+        # __setstate__ knows the datablock's key.
         self._log_name = self.fqcn
         self._log_levels = dict(info=info, verbose=verbose, debug=debug, detailed=detailed)
         if capture_output:
-            self.log.warning(f"{type(self).__name__}: capture_output=True is ignored: a block captures nothing "
+            self.log.warning(f"{type(self).__name__}: capture_output=True is ignored: a datablock captures nothing "
                              f"of its own. Run the command under dbx.exec(..., capture_output=True), "
                              f"or --capture-output, and its entries record that capture.")
         self._working_params_ = []
@@ -2753,7 +2761,7 @@ class Datablock:
 
         # `validate_cfg` was renamed `validate_vars`. State pickled before the
         # rename carries only the old key; pop it so it is never re-serialized.
-        # `capture_output` is a command's now, not a block's -- see __init__.
+        # `capture_output` is a command's now, not a datablock's -- see __init__.
         # State pickled before carries it; pop it so it is never re-serialized.
         state.pop('capture_output', None)
         legacy_validate = state.pop('validate_cfg', None)
@@ -2834,9 +2842,9 @@ class Datablock:
             self._anchor_ = None
         if state.get('hash') not in (None, 'None'):
             raise TypeError(
-                f"{self.__class__.__name__}: hash= is gone. A block's identity "
+                f"{self.__class__.__name__}: hash= is gone. A datablock's identity "
                 f"is sha256(type()) and nothing else, so a pinned hash could "
-                f"disagree with the block it was attached to. To read a block "
+                f"disagree with the datablock it was attached to. To read a datablock "
                 f"identified by older code, pin the rendering that produced "
                 f"that hash with LEGACY_TYPING / LEGACY_SIGNATURE."
             )
@@ -2854,7 +2862,7 @@ class Datablock:
         self._revision_ = _unquote(state.get('revision'))
         if self._revision_ == 'None':
             self._revision_ = None
-        # A state with no keyby predates the class KEYBY, when every block was
+        # A state with no keyby predates the class KEYBY, when every datablock was
         # keyed 'tag_version_shorthash'; 'default' is what __init__ says when
         # it was given none.
         self.keyby = _unquote(state.get('keyby', 'tag_version_shorthash'))
@@ -2880,8 +2888,8 @@ class Datablock:
         self._use_specializations_ = _unquote(state.get('use_specializations'))
         if self._use_specializations_ == 'None':
             self._use_specializations_ = None
-        # Not recorded: a stack's use_block_specializations is how this block was
-        # FORMED, and is the stack's to record -- see Datastack._form_block_.
+        # Not recorded: a stack's use_datablock_specializations is how this datablock was
+        # FORMED, and is the stack's to record -- see Datastack._form_datablock_.
         forming = _forming_with_specializations_()
         self.use_specializations = (self._use_specializations_ if self._use_specializations_ is not None
                                     else forming if forming is not None
@@ -2899,9 +2907,9 @@ class Datablock:
             # A state saved before TAB became TABLET, on 2026-10-10.
             tablet_specs = state.get('TAB_SPECIALIZATIONS') or state.get('TAB_SPECIALIZATION')
         if tablet_specs is None:
-            tablet_specs = state.get('BLOCK_SPECIALIZATIONS')
+            tablet_specs = state.get('DATABLOCK_SPECIALIZATIONS')
         if tablet_specs is None:
-            tablet_specs = state.get('BLOCK_SPECIALIZATION')
+            tablet_specs = state.get('DATABLOCK_SPECIALIZATION')
         self._TABLET_SPECIALIZATIONS_ = self._specialization_records_(tablet_specs)
         self.validate_vars = state.get('validate_vars', True)
         self._paths_ = None
@@ -2911,7 +2919,7 @@ class Datablock:
         # record. A journal is a frame of every build this anchor ever had --
         # not something to render into a specline, and not something to carry
         # into a pickle. Transient by construction: `__getstate__` never emits
-        # it, and a block unpickled in a worker reads an installed redirection
+        # it, and a datablock unpickled in a worker reads an installed redirection
         # from its `.redirection` marker, not from the journal.
         specialization_journal = state.pop('__specialization_journal__', None)
 
@@ -2948,14 +2956,14 @@ class Datablock:
             # computes there, as they win over the class's.
             self.SPECIALIZATIONS = [self.Specialization.from_record(r) for r in self._SPECIALIZATIONS_]
         if getattr(self, '_TABLET_SPECIALIZATIONS_', None) is not None:
-            tablet_cls = getattr(self, 'TABLET', None) or getattr(self, 'BLOCK', None)
+            tablet_cls = getattr(self, 'TABLET', None) or getattr(self, 'DATABLOCK', None)
             spec_cls = getattr(tablet_cls, 'Specialization', self.Specialization) if tablet_cls else self.Specialization
             inst_tablet_specs = [spec_cls.from_record(r) for r in self._TABLET_SPECIALIZATIONS_]
             if ('TABLET_SPECIALIZATIONS' in state or 'TAB_SPECIALIZATIONS' in state
                     or hasattr(self, 'TABLET_SPECIALIZATIONS')):
                 self.TABLET_SPECIALIZATIONS = inst_tablet_specs
-            elif 'BLOCK_SPECIALIZATIONS' in state or hasattr(self, 'BLOCK_SPECIALIZATIONS'):
-                self.BLOCK_SPECIALIZATIONS = inst_tablet_specs
+            elif 'DATABLOCK_SPECIALIZATIONS' in state or hasattr(self, 'DATABLOCK_SPECIALIZATIONS'):
+                self.DATABLOCK_SPECIALIZATIONS = inst_tablet_specs
             else:
                 self.TABLET_SPECIALIZATIONS = inst_tablet_specs
         if specialization_journal is None:
@@ -2964,7 +2972,7 @@ class Datablock:
             # Kept for build() and get_redirection(), outside the state: never
             # pickled or copied, and shared with every sibling it was handed to.
             self.__dict__['__specialization_journal__'] = specialization_journal
-        # Nothing is installed here: constructing a block, or asking whether it
+        # Nothing is installed here: constructing a datablock, or asking whether it
         # is valid, reads no journal and writes nothing. A redirection installed
         # before is found in its `.redirection` marker; one not yet installed
         # is build()'s to install -- see there.
@@ -2977,7 +2985,7 @@ class Datablock:
         # worn by the value that was supplied to them:
         #
         #   _{k}_ = the *original* value the user passed in (or None).
-        #           This is what gets serialized so that the block can be
+        #           This is what gets serialized so that the datablock can be
         #           faithfully reconstructed by __setstate__.
         #   {k}   = the *resolved* / post-processed value used at runtime.
         #           For most params the resolution is simple (e.g. eval of
@@ -2996,7 +3004,7 @@ class Datablock:
         #TODO: why does 'log' end up in self.parameters?
         for k in self.parameters:
             if k not in self.__explicit_params__() and k != 'log' and hasattr(self, k):
-                if k in ('TABLET_SPECIALIZATIONS', 'TABLET_SPECIALIZATION', 'BLOCK_SPECIALIZATIONS', 'BLOCK_SPECIALIZATION') and getattr(self, '_TABLET_SPECIALIZATIONS_', None) is not None:
+                if k in ('TABLET_SPECIALIZATIONS', 'TABLET_SPECIALIZATION', 'DATABLOCK_SPECIALIZATIONS', 'DATABLOCK_SPECIALIZATION') and getattr(self, '_TABLET_SPECIALIZATIONS_', None) is not None:
                     _state[k] = self._TABLET_SPECIALIZATIONS_
                 else:
                     _state[k] = getattr(self, k)
@@ -3021,11 +3029,11 @@ class Datablock:
         return self.__valid__(path=entry.pretty.anchorkeypath if entry is not None else None)
 
     def why_invalid(self, validation: str = 'valid') -> str | None:
-        """Why this block is not valid, and what makes it so -- or None when it is.
+        """Why this datablock is not valid, and what makes it so -- or None when it is.
 
         What a failure to read it should say, rather than name a missing file.
-        *validation* 'validate' also asks validate() of a block whose data is
-        there. Reads the journal when the block is neither built nor
+        *validation* 'validate' also asks validate() of a datablock whose data is
+        there. Reads the journal when the datablock is neither built nor
         redirected, to say whether a specialization resolves for it.
         """
         return self._invalidity_(validation)[1]
@@ -3043,24 +3051,24 @@ class Datablock:
                             f"but owes {owed}, which only its build produces")
         if self.find_specialization() is not None:
             return 'unadopted', ("it was never built, but a specialization resolves for it and was "
-                                 "never adopted: its specialize(), or its stack's specialize_blocks(), adopts it")
+                                 "never adopted: its specialize(), or its stack's specialize_datablocks(), adopts it")
         return 'unbuilt', "it was never built, and no specialization resolves for it: its build() builds it"
 
     def __valid__(self, path: str|None = None):
-        """Whether this block's data is there; override to decide differently.
+        """Whether this datablock's data is there; override to decide differently.
 
-        *path* is the directory this block has been redirected to -- the
+        *path* is the directory this datablock has been redirected to -- the
         anchorkeypath of the entry a `filter` matched -- and None when it has
         not been redirected, or when the redirection gave paths outright and so
-        names no single block directory. It is for an override that validates a
+        names no single datablock directory. It is for an override that validates a
         redirected-to location by more than the presence of its topics; the
-        default needs no such thing, since a redirected block's own
+        default needs no such thing, since a redirected datablock's own
         `path` already answers with the redirected-to paths.
         """
         return self.valid_topics(reduce=True)
 
     def __validate__(self, **kwargs):
-        """Whether this block's data is there and is correct; override to decide differently.
+        """Whether this datablock's data is there and is correct; override to decide differently.
         """
         return self.valid()
 
@@ -3084,7 +3092,7 @@ class Datablock:
         A failure is recorded in the entry itself, written in the process the
         build failed in, a worker's too: `exception`, `'<Type>: <message>'` as
         the exec journal has it, and `traceback` as Python prints it. So why a
-        block failed is in its journal, whether or not anything captured output.
+        datablock failed is in its journal, whether or not anything captured output.
         """
         columns = None
         if failure is not None:
@@ -3106,9 +3114,9 @@ class Datablock:
                         legacy_typing: 'bool | None' = None):
         """
             . legacy: override LEGACY_NORM or LEGACY_SIGNATURE for the 'signature' expansion.
-                None (default) = each block uses its own flag, i.e. the
+                None (default) = each datablock uses its own flag, i.e. the
                 identity-bearing rendering. True/False forces the legacy or the
-                modern form, and PROPAGATES to nested blocks, so the whole
+                modern form, and PROPAGATES to nested datablocks, so the whole
                 subtree is rendered the same way.
 
             . expansion: 'repr'|'quote'|'cite'|'repr_all'|'signature'
@@ -3193,10 +3201,18 @@ class Datablock:
                             if self.is_specline(cand):
                                 raw_v = cand
                                 break
+                container = None if self.is_specline(raw_v) else self._container_term_(
+                    value,
+                    lambda dblk: (dblk.quote(pretty=False, deslash=0) if expansion == 'quote' else
+                                  dblk.repr(pretty=False, deslash=0) if expansion == 'repr_all' else
+                                  dblk.cite(pretty=False, deslash=0)),
+                )
                 if self.is_specline(raw_v):
                     _spec_[k] = raw_v
+                elif container is not None:
+                    _spec_[k] = container
                 elif isinstance(value, Datablock):
-                    # Nested blocks are ALWAYS single-line and un-deslashed,
+                    # Nested datablocks are ALWAYS single-line and un-deslashed,
                     # whatever the user-facing defaults are. A nested specline
                     # is stored as a string VALUE in this spec, so the outer
                     # repr() escapes any newline it contains to backslash-n --
@@ -3300,13 +3316,13 @@ class Datablock:
     # 2. Declared API ------------------------------------------------------
 
     def set(self, **kw):
-        """This block again, with *kw* replacing its non-identity parameters.
+        """This datablock again, with *kw* replacing its non-identity parameters.
 
-        `spec` is refused. Identity is sha256(`typestr`), and typestr() is
+        `spec` is refused. Identity is sha256(`identitystr`), and identitystr() is
         built from the spec, so re-specifying here would hand back a DIFFERENT
-        block through a method that reads as an amendment of this one -- and
-        would carry this block's state, resolved against this block's identity,
-        over to one it was never resolved for. Construct the other block
+        datablock through a method that reads as an amendment of this one -- and
+        would carry this datablock's state, resolved against this datablock's identity,
+        over to one it was never resolved for. Construct the other datablock
         instead, which says what it is doing:
 
             type(b)(**{**b.dfn, 'spec': {...}})
@@ -3318,8 +3334,8 @@ class Datablock:
         if 'spec' in kw:
             raise ValueError(
                 f"{self.__class__.__name__}.set(): spec= is refused -- set() "
-                f"amends a block's non-identity parameters, and a new spec is a "
-                f"new block. Construct it: "
+                f"amends a datablock's non-identity parameters, and a new spec is a "
+                f"new datablock. Construct it: "
                 f"type(b)(**{{**b.dfn, 'spec': {{...}}}})"
             )
         _kw = copy.deepcopy(self.__getstate__())
@@ -3483,7 +3499,7 @@ class Datablock:
         return result
 
     def validate(self, **kwargs):
-        """Validate this block's data. Default implementation calls self.valid().
+        """Validate this datablock's data. Default implementation calls self.valid().
 
         Specializations may override it to perform custom validation logic.
         """
@@ -3506,7 +3522,7 @@ class Datablock:
         return []
 
     def redirected_topics(self):
-        """The top-level topics this block reads through a redirection.
+        """The top-level topics this datablock reads through a redirection.
 
         Empty when it is not redirected; every topic when the redirection is
         total. In between is a PARTIAL redirection, and this is the list a
@@ -3519,11 +3535,11 @@ class Datablock:
         return [t for t in self.topics() if t in paths]
 
     def ownedtopics(self):
-        """The top-level topics this block is RESPONSIBLE for producing.
+        """The top-level topics this datablock is RESPONSIBLE for producing.
 
         All of them unless it is redirected, and under a partial redirection
         the ones the redirection does not cover. A `__build__` that can be
-        asked to build part of a block reads this; one that cannot may ignore
+        asked to build part of a datablock reads this; one that cannot may ignore
         it, and will simply rebuild what it always did -- into the redirected
         location, which is why `path` refuses to ensure a directory for a
         redirected topic.
@@ -3545,25 +3561,25 @@ class Datablock:
     def owedtopics(self):
         """The topics of `ownedtopics` that are not there -- `build`'s question.
 
-        OWED, not OWNED: the subset of this block's own topics that it has yet
-        to produce. Everything in `ownedtopics` is this block's to build;
+        OWED, not OWNED: the subset of this datablock's own topics that it has yet
+        to produce. Everything in `ownedtopics` is this datablock's to build;
         these are the ones it has not built.
 
-        Empty unless the block is PARTIALLY redirected, which is the only case
+        Empty unless the datablock is PARTIALLY redirected, which is the only case
         in which `valid` can answer True about topics that are not this
-        block's to answer for. Under a specialization the redirected topics are
+        datablock's to answer for. Under a specialization the redirected topics are
         another build's and are there by definition, so a `valid()` that reads
         only those -- a marker topic like `Datatable`'s
         `done`, which is a perfectly good definition of validity for a table
-        that built itself -- pronounces the block built before the topics it
+        that built itself -- pronounces the datablock built before the topics it
         still owes exist. `build()` would then never call `__build__`, and the
         whole point of a specialization (reuse what did not change, build what
         did) would be unreachable for exactly the classes that most need it.
 
         Deliberately NOT folded into `valid()`. What validity means belongs to
-        the class -- a marker is a real answer, and a block may know things
+        the class -- a marker is a real answer, and a datablock may know things
         about its data that the presence of a file does not say. Whether this
-        block has produced what the redirection left to it is a different
+        datablock has produced what the redirection left to it is a different
         question, it is one this class can answer generically, and it is the
         only one `build()` has any business asking.
         """
@@ -3573,7 +3589,7 @@ class Datablock:
         if not owned:
             return []
         # A non-empty topic list, so valid_topics answers with the per-topic
-        # dict rather than the bare True it gives a block that declares none.
+        # dict rather than the bare True it gives a datablock that declares none.
         validity = self.valid_topics(owned)
         return [t for t in owned if not validity[t]]
 
@@ -3599,7 +3615,7 @@ class Datablock:
                 for tp in walk(child, (self._check_topicname_(name),))]
 
     def has_topics(self):
-        """True when this block declares named topics (list or dict TOPICS)."""
+        """True when this datablock declares named topics (list or dict TOPICS)."""
         return hasattr(self, 'TOPICS') and isinstance(self.TOPICS, (list, dict))
 
     def is_topicgroup(self, *topicpath):
@@ -3619,11 +3635,11 @@ class Datablock:
         return self
 
     def build(self, *args, deep: bool = False, **kwargs):
-        # A redirected block answers its reads out of another entry's data (see
+        # A redirected datablock answers its reads out of another entry's data (see
         # redirection), so building it would produce data that nothing
         # would go on to read. Declining is also what makes a redirect stick:
         # a build_tree() sweeping past would otherwise quietly rebuild the very
-        # block someone redirected away from. Costs one journal read per
+        # datablock someone redirected away from. Costs one journal read per
         # instance, which redirection caches.
         if self._redirected_paths_ is not None and not self.ownedtopics():
             entry = self.redirection.entry if self.redirection is not None else None
@@ -3644,7 +3660,7 @@ class Datablock:
         # for as long: nothing rewrites an input -- a ship, a copy, a clear -- while it is read.
         with self._input_locks_(), self._lock_('exclusive'):
             # A SPECIALIZATION is installed here: an older build of a
-            # narrower block that covers what this build would produce is adopted
+            # narrower datablock that covers what this build would produce is adopted
             # rather than recomputed -- recorded, so every later construction reads
             # through it -- and the topics it does not cover are built. After
             # __post_init__, as construction is complete, since a class may compute
@@ -3672,10 +3688,10 @@ class Datablock:
                     f"through a redirection and builds {self.ownedtopics()}."
                 )
             try:
-                # `owedtopics()` as well as `valid()`: a PARTIALLY redirected block
+                # `owedtopics()` as well as `valid()`: a PARTIALLY redirected datablock
                 # can be valid() by its own definition and still owe topics that
                 # only this build will produce -- see owedtopics(). Empty for every
-                # block that is not partially redirected, so nothing else moves.
+                # datablock that is not partially redirected, so nothing else moves.
                 owed = self.owedtopics()
                 if not self.valid() or owed:
                     if owed and self.valid():
@@ -3699,10 +3715,10 @@ class Datablock:
         return self
 
     def pull(self, src, dest, *, show_progress: bool = False):
-        """Copy *src* (a path on this block's `fs`) to *dest* (a local path).
+        """Copy *src* (a path on this datablock's `fs`) to *dest* (a local path).
 
         A no-op when *src* and *dest* already refer to the same location
-        (e.g. when this block's storage is itself local, so local staging
+        (e.g. when this datablock's storage is itself local, so local staging
         aliases the canonical path). Copies files and directories alike.
 
         show_progress : bool, default False
@@ -3724,10 +3740,10 @@ class Datablock:
         return self
 
     def push(self, src, dest, *, free_src: bool = False, show_progress: bool = False):
-        """Copy *src* (a local path) to *dest* (a path on this block's `fs`).
+        """Copy *src* (a local path) to *dest* (a path on this datablock's `fs`).
 
         A no-op when *src* and *dest* already refer to the same location
-        (e.g. when this block's storage is itself local, so local staging
+        (e.g. when this datablock's storage is itself local, so local staging
         aliases the canonical path). Copies files and directories alike.
 
         free_src : bool, default False
@@ -3764,7 +3780,7 @@ class Datablock:
 
         By default (*path* is `None`), pulls to local staging
         (`self.path(topic, local=True)`) — the topic's canonical path
-        when this block's url is itself local, otherwise the DBX_LOCAL
+        when this datablock's url is itself local, otherwise the DBX_LOCAL
         staging path. When *path* is given, pulls to
         `os.path.join(root, path)` instead.
 
@@ -3798,7 +3814,7 @@ class Datablock:
         return self
 
     def pushtopic(self, topic, *, path=None, root='.'):
-        """Upload topic *topic* from a local source to this block's canonical storage.
+        """Upload topic *topic* from a local source to this datablock's canonical storage.
 
         By default (*path* is `None`), uploads from local staging
         (`self.path(topic, local=True)`) — the counterpart of
@@ -3936,11 +3952,11 @@ class Datablock:
         return self
 
     def update(self, note: str | None = None, *, inline: bool = False, message: str | None = None):
-        """`note`, under the event `'update'`: what this block's journal entry says now -- its slices, say -- re-recorded."""
+        """`note`, under the event `'update'`: what this datablock's journal entry says now -- its slices, say -- re-recorded."""
         return self.note(note, event='update', inline=inline, message=message)
 
     def touch(self, note: str | None = None, *, inline: bool = False, message: str | None = None):
-        """`note`, under the event `'touch'`: the block marked constructed, as it stands -- its data there, however they got there."""
+        """`note`, under the event `'touch'`: the datablock marked constructed, as it stands -- its data there, however they got there."""
         return self.note(note, event='touch', inline=inline, message=message)
 
     def update_tree(self,
@@ -3949,9 +3965,9 @@ class Datablock:
                     inline: bool = False,
                     skips: str | None = 'TREE_SKIP_BUILDING',
                     exclude_self: bool = False):
-        """`update` every block of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
-        for _, block in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
-            block.update(note, inline=inline)
+        """`update` every datablock of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
+        for _, dblk in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
+            dblk.update(note, inline=inline)
         return self
 
     def touch_tree(self,
@@ -3960,15 +3976,15 @@ class Datablock:
                    inline: bool = False,
                    skips: str | None = 'TREE_SKIP_BUILDING',
                    exclude_self: bool = False):
-        """`touch` every block of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
-        for _, block in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
-            block.touch(note, inline=inline)
+        """`touch` every datablock of this one's tree, bottom up, each once: see `walk_tree` for which, and in what order."""
+        for _, dblk in self.walk_tree(skips, exclude_self=exclude_self, adopt=True):
+            dblk.touch(note, inline=inline)
         return self
 
     def leave_breadcrumbs(self):
         """Touch a breadcrumb for every topic that has a location.
 
-        A file topic's breadcrumb IS its file, so the block reads as valid.
+        A file topic's breadcrumb IS its file, so the datablock reads as valid.
         A directory topic has no filename, so it gets `{dirpath}.crumbs`
         beside it rather than a stray entry inside a listing of it -- writing
         to the directory path itself is what used to raise IsADirectoryError.
@@ -3989,36 +4005,36 @@ class Datablock:
         return self
 
     def build_tree(self, *args, exclude_self: bool = False, deep: bool | str = False, **kwargs):
-        """Build this block's tree bottom up: its children's subtrees, then itself.
+        """Build this datablock's tree bottom up: its children's subtrees, then itself.
 
         *deep* says what a child already valid is taken to vouch for:
 
         - `False` -- its whole subtree: it is skipped.
         - `'try_specialize_children'` -- itself, not its children: its VAR subtrees and, a stack's,
-          its blocks. Each is tried for a specialization, as `try_specialize_tree` does, and nothing
+          its datablocks. Each is tried for a specialization, as `try_specialize_tree` does, and nothing
           is built. A child whose identity moved -- a new hash under a parent that kept its own --
           adopts the earlier build its specialization resolves to, rather than being found unbuilt
           by whatever reads it later.
-        - `True` -- nothing: every block is built anew, valid or not.
+        - `True` -- nothing: every datablock is built anew, valid or not.
 
         A child not valid is built in every case, with the same *deep*. A child
         `TREE_SKIP_BUILDING` exempts is never built here, but it is specialized
         -- whatever *deep* -- so a past of it that resolves is adopted: that
-        computes nothing, and a block reading it -- in any process -- finds it
+        computes nothing, and a datablock reading it -- in any process -- finds it
         valid, as it was when it was built under the identity it had then.
         """
         if deep not in (False, True, 'try_specialize_children'):
             raise ValueError(f"build_tree(deep={deep!r}): deep is False, True or 'try_specialize_children'")
         log = self.log
         log.verbose(f"Building tree for {self} with roots {self.spec.keys()}")
-        # Each banner names whose field it is, as a log line names a block: `upstream of <anchorkey> [<tag>]`.
+        # Each banner names whose field it is, as a log line names a datablock: `upstream of <anchorkey> [<tag>]`.
         of = f" of {self.anchorkey}" + (f" [{shown_tag(self.tag)}]" if self.tag else "")
         def skip_cb(s):
             # Never built here -- but adopted, if a past of it resolves: an adoption computes nothing.
             adopted = self._adopt_exempt_child_(s)
             log.skip_subtree(f"{s}{of}", "TREE_SKIP_BUILDING; its past adopted" if adopted else "TREE_SKIP_BUILDING")
 
-        for s, c in self._iter_var_blocks_('TREE_SKIP_BUILDING', skip_callback=skip_cb):
+        for s, c in self._iter_var_datablocks_('TREE_SKIP_BUILDING', skip_callback=skip_cb):
             if deep is not True and c.valid():
                 if deep == 'try_specialize_children':
                     c._specialize_tree_('TREE_SKIP_BUILDING', {})
@@ -4041,16 +4057,16 @@ class Datablock:
         return self
 
     def _adopt_exempt_child_(self, s) -> bool:
-        """Specialize this block's `TREE_SKIP_BUILDING` child *s* -- each, in a list, tuple or dict -- if it is not valid: True when that made one valid."""
+        """Specialize this datablock's `TREE_SKIP_BUILDING` child *s* -- each, in a list, tuple or dict -- if it is not valid: True when that made one valid."""
         adopted = False
-        for _, c in _var_blocks_(s, getattr(self.var, s, None)):
+        for _, c in _var_datablocks_(s, getattr(self.var, s, None)):
             if not c.valid():
                 c.specialize()
                 adopted = c.valid() or adopted
         return adopted
 
     def _adopt_exempt_(self, _seen=None) -> None:
-        """Specialize every `TREE_SKIP_BUILDING` child in this block's tree that is not valid -- adopt, never build."""
+        """Specialize every `TREE_SKIP_BUILDING` child in this datablock's tree that is not valid -- adopt, never build."""
         seen = set() if _seen is None else _seen
         if self.anchorkey in seen:
             return
@@ -4061,7 +4077,7 @@ class Datablock:
                 if self._adopt_exempt_child_(s):
                     self.log.verbose(f"ADOPTED: {s} of {self.anchorkey}, a TREE_SKIP_BUILDING child, its past")
                 continue
-            for _, c in _var_blocks_(s, getattr(self.var, s, None)):
+            for _, c in _var_datablocks_(s, getattr(self.var, s, None)):
                 c._adopt_exempt_(seen)
 
     def walk_tree(self,
@@ -4070,65 +4086,65 @@ class Datablock:
                   exclude_self: bool = False,
                   adopt: bool = False,
                   skip_callback=None):
-        """Every block of this one's tree, bottom up, each once: `(path, block)`, *path* the spec keys from this one to it.
+        """Every datablock of this one's tree, bottom up, each once: `(path, datablock)`, *path* the spec keys from this one to it.
 
-        A tree is a block and the Datablocks its VAR holds, theirs, and so on;
-        each is yielded after every block below it -- the order `build_tree`
-        builds in -- and this one last, unless *exclude_self*. A block reached
+        A tree is a datablock and the Datablocks its VAR holds, theirs, and so on;
+        each is yielded after every datablock below it -- the order `build_tree`
+        builds in -- and this one last, unless *exclude_self*. A datablock reached
         twice, through two parents, is yielded at the first. Lazily: what is
-        done with a block is done before its parent is reached, so a parent
+        done with a datablock is done before its parent is reached, so a parent
         sees its children as the walk left them.
 
         *skips* names the class attribute whose spec keys are not descended
         into -- `'TREE_SKIP_BUILDING'`, the default, as `build_tree` skips;
         `'TREE_SKIP_VALIDATION'`, as `valid_tree` does -- or None for none.
         *skip_callback(path)* is told of each subtree skipped. *adopt* hands
-        each block below this one this tree's id first (`_adopt_`), as
+        each datablock below this one this tree's id first (`_adopt_`), as
         `build_tree` does, so that the journal entries a walk writes are found
-        together with this block's.
+        together with this datablock's.
         """
         seen = set()
 
-        def visit(block, path):
-            if block.anchorkey in seen:
+        def visit(dblk, path):
+            if dblk.anchorkey in seen:
                 return
-            seen.add(block.anchorkey)
+            seen.add(dblk.anchorkey)
             on_skip = (lambda s: skip_callback(path + (s,))) if skip_callback else None
-            for s, child in block._iter_var_blocks_(skips, skip_callback=on_skip):
-                yield from visit(block._adopt_(child) if adopt else child, path + (s,))
+            for s, child in dblk._iter_var_datablocks_(skips, skip_callback=on_skip):
+                yield from visit(dblk._adopt_(child) if adopt else child, path + (s,))
             if path or not exclude_self:
-                yield path, block
+                yield path, dblk
 
         return visit(self, ())
 
     def try_specialize_tree(self) -> dict:
-        """Specialize every block of this one's tree whose specialization resolves -- and build none.
+        """Specialize every datablock of this one's tree whose specialization resolves -- and build none.
 
-        Bottom up, as `build_tree` builds: each block is asked to `specialize`, which installs what
-        resolves and computes nothing -- a stack's blocks too, even of a stack that is itself valid, as
-        blocks moved to identities of their own leave it. What is left not valid, or owing
+        Bottom up, as `build_tree` builds: each datablock is asked to `specialize`, which installs what
+        resolves and computes nothing -- a stack's datablocks too, even of a stack that is itself valid, as
+        datablocks moved to identities of their own leave it. What is left not valid, or owing
         topics, stays so, to be built deliberately rather than as a side effect of adopting the rest.
 
-        Returns `{anchorkey: ('valid' | 'not-valid', owed topics)}` for every block of the tree, each
+        Returns `{anchorkey: ('valid' | 'not-valid', owed topics)}` for every datablock of the tree, each
         once, in the order they were tried.
         """
         return self._specialize_tree_('TREE_SKIP_VALIDATION', {})
 
     def _specialize_tree_(self, skips: str, status: dict) -> dict:
         """`try_specialize_tree`'s walk, over the children *skips* -- a `TREE_SKIP_*` -- leaves; *status* filled."""
-        for _, block in self.walk_tree(skips):
-            if block.anchorkey in status:
+        for _, dblk in self.walk_tree(skips):
+            if dblk.anchorkey in status:
                 continue
-            # Asked of a valid block too: a block's specialize() returns at once, but a
-            # stack's asks its blocks, which may have moved under it -- see `Datastack.specialize`.
-            block.specialize()
-            status[block.anchorkey] = ('valid' if block.valid() else 'not-valid', block.owedtopics())
+            # Asked of a valid datablock too: a datablock's specialize() returns at once, but a
+            # stack's asks its datablocks, which may have moved under it -- see `Datastack.specialize`.
+            dblk.specialize()
+            status[dblk.anchorkey] = ('valid' if dblk.valid() else 'not-valid', dblk.owedtopics())
         return status
 
     def valid_var(self, *, reduce=False):
         if not self.validate_vars:
             return True if reduce else {}
-        results = {s: c.valid() for s, c in self._iter_var_blocks_('TREE_SKIP_VALIDATION')}
+        results = {s: c.valid() for s, c in self._iter_var_datablocks_('TREE_SKIP_VALIDATION')}
         if reduce:
             return all(list(results.values())) if results else True
         else:
@@ -4140,7 +4156,7 @@ class Datablock:
             return {}
         return {
             s: {'valid': c.valid(), 'tree': c.valid_tree()}
-            for s, c in self._iter_var_blocks_('TREE_SKIP_VALIDATION')
+            for s, c in self._iter_var_datablocks_('TREE_SKIP_VALIDATION')
         }
 
     def read(self, *topicpath):
@@ -4153,7 +4169,7 @@ class Datablock:
 
         Nothing here knows about redirection: an override reads
         `self.path(topic)`, and that is where a `UNSAFE_redirect` takes
-        effect, so a redirected block reads the redirected-to data through the
+        effect, so a redirected datablock reads the redirected-to data through the
         same override that reads its own.
         """
         topicpath = self._normtopic_(topicpath)
@@ -4164,7 +4180,7 @@ class Datablock:
             return self.__read__(*topicpath)
 
     def get_redirection(self, journal=None):
-        """Where this block reads from instead, as a `Redirection`, or None.
+        """Where this datablock reads from instead, as a `Redirection`, or None.
 
         If *journal* is provided, use it directly to find matching redirection entries
         instead of reloading journal files from storage. `redirected` is the
@@ -4309,15 +4325,15 @@ class Datablock:
                         validate: bool = False,
                         remote: bool | Remote = False,
                         OVERRIDE: bool = False):
-        """Record that this block's topics are read from somewhere else and the location of this somewhere else.
+        """Record that this datablock's topics are read from somewhere else and the location of this somewhere else.
 
         *topics* redirects only the topics it names. Every other topic reads as
-        it would unredirected, so a block can take part of its data from
+        it would unredirected, so a datablock can take part of its data from
         elsewhere and build the rest -- which is the whole point of a
         *specialization*, and is available on its own for any redirection.
 
         *specialization* is the fourth way of saying where: one of this class's
-        `SPECIALIZATIONS`, resolved to the narrower block's build through
+        `SPECIALIZATIONS`, resolved to the narrower datablock's build through
         the hash reconstructed from it. It implies its own `topics`, and is
         recorded as itself, so the journal says a specialization was installed
         and which one -- not merely that some paths were.
@@ -4328,7 +4344,7 @@ class Datablock:
 
         *dry_run* resolves the whole thing and reports what it WOULD record --
         to stdout, and as the `Redirection` it returns -- without
-        installing it on this block, writing the hidden `.redirection` topic,
+        installing it on this datablock, writing the hidden `.redirection` topic,
         or putting anything in the journal. The return type says which happened:
         a Redirection is a proposal, True is a redirection that is now in place.
 
@@ -4397,7 +4413,7 @@ class Datablock:
             raise ValueError(f"UNSAFE_redirect: topic_map must be a dict, got {topic_map!r}")
         if topics is not None:
             # Checked before anything is resolved or recorded: a restriction
-            # naming none of this block's topics would redirect nothing, and
+            # naming none of this datablock's topics would redirect nothing, and
             # recording THAT claims a redirection is in place while every topic
             # still reads its own absent data -- and declines the build that
             # would have produced it. A topic_map whose TARGET is missing is a
@@ -4405,7 +4421,7 @@ class Datablock:
             named = set(self._toplevel_topics_(topics)) & set(self.topics())
             if not named:
                 self.log.warning(
-                    f"UNSAFE_redirect: topics={list(topics)!r} names none of this block's "
+                    f"UNSAFE_redirect: topics={list(topics)!r} names none of this datablock's "
                     f"topics {self.topics()!r}; nothing to redirect"
                 )
                 return False
@@ -4432,7 +4448,7 @@ class Datablock:
                 'filter': {'hash': self.get_hash(specialization)},
                 'topics': sp_topics,
                 'specialization': specialization.to_dict(),
-                # Resolved already: recorded, so that where this block reads from
+                # Resolved already: recorded, so that where this datablock reads from
                 # is answered from the record, not by finding the entry again in
                 # a journal of thousands.
                 'paths': target_paths,
@@ -4500,14 +4516,14 @@ class Datablock:
                 # Installed in memory ONLY -- no hidden topic, no journal entry
                 # -- so `path()` answers with the redirected paths and the check
                 # runs against what a read would actually open. Restored in a
-                # finally: a dry run that leaves the block redirected is not one.
+                # finally: a dry run that leaves the datablock redirected is not one.
                 held = '__redirected_paths__' in self.__dict__
                 previous = self.__dict__.get('__redirected_paths__')
                 self.__dict__['__redirected_paths__'] = remapped_paths
                 self.__dict__.pop('redirection', None)
                 try:
                     # The REDIRECTED topics only. Under a partial redirection the
-                    # rest are this block's own to build, and are absent exactly
+                    # rest are this datablock's own to build, and are absent exactly
                     # as they should be until it does.
                     validation = self.Validation(self.valid_topics(list(remapped_paths)))
                 finally:
@@ -4523,7 +4539,7 @@ class Datablock:
             print(
                 f"UNSAFE_redirect(dry_run=True) on {self.anchorkeypath}\n"
                 f"DRY RUN -- nothing below has been done. In an actual run:\n"
-                f"  - I would record {redirect_record!r} as this block's redirection\n"
+                f"  - I would record {redirect_record!r} as this datablock's redirection\n"
                 + (f"  - I would record it as the specialization {specialization!r}\n"
                    if specialization is not None else "")
                 + (f"  - the redirection would come from journal entry {entry.pretty.id} "
@@ -4574,7 +4590,7 @@ class Datablock:
                 val_res = self.validate()
             is_val = bool(all(val_res.values())) if isinstance(val_res, dict) else bool(val_res)
             if not is_val:
-                self.log.warning(f"UNSAFE_redirect: block {self.hash} remains invalid after redirection")
+                self.log.warning(f"UNSAFE_redirect: datablock {self.hash} remains invalid after redirection")
                 return False
 
         self.log.verbose(f"UNSAFE_redirect: {self.hash} -> {redirect_record!r} (entry {code})")
@@ -4582,15 +4598,15 @@ class Datablock:
 
     @exclusive_writer
     def UNSAFE_clear_redirection(self, *, OVERRIDE: bool = False) -> bool:
-        """Stop this block reading elsewhere: undo `UNSAFE_redirect`, and nothing else.
+        """Stop this datablock reading elsewhere: undo `UNSAFE_redirect`, and nothing else.
 
-        Unlike `UNSAFE_clear`, no data is touched -- neither this block's
-        nor the block it was redirected to. What goes is the redirection: the
+        Unlike `UNSAFE_clear`, no data is touched -- neither this datablock's
+        nor the datablock it was redirected to. What goes is the redirection: the
         hidden `.redirection` topic, the paths installed on this instance, and
         -- in the journal, whose latest redirection record is the one that
         holds -- an `UNSAFE_clear_redirection` entry that supersedes it.
 
-        A specialized block BUILT again with specializations on will find its
+        A specialized datablock BUILT again with specializations on will find its
         specialization again and redirect itself again; construct it with
         `use_specializations=False` to keep it reading its own. Returns
         whether there was a redirection to clear.
@@ -4797,7 +4813,7 @@ class Datablock:
                 red_dir = self.dirpath('.redirection')
                 if self.fs.exists(red_dir):
                     had_redirection = True
-                    self.log.info(f"UNSAFE_clear: removing .redirection for {self.anchorkeypath} (the underlying block being redirected to is not affected)")
+                    self.log.info(f"UNSAFE_clear: removing .redirection for {self.anchorkeypath} (the underlying datablock being redirected to is not affected)")
                     clear_path(red_dir, recursive=True)
             except Exception:
                 pass
@@ -4862,7 +4878,7 @@ class Datablock:
         OVERRIDE : bool, default False
             If True, skip the interactive confirmation prompt (see
             `UNSAFE_allowed`) -- same convention as
-            `UNSAFE_clear`/`UNSAFE_copy_blocks_from`.
+            `UNSAFE_clear`/`UNSAFE_copy_datablocks_from`.
         overwrite : bool, default False
             If False (default), asserts that this Datablock is not already
             valid before copying.  Set to True to overwrite existing data.
@@ -4877,7 +4893,7 @@ class Datablock:
             the copy completes.  Set to False to copy a partial build -- one
             stopped where it ran, to be finished here: a topic missing at the
             source is skipped, and when the copy is not valid it is journaled
-            `UNSAFE_copy_from:PARTIAL`, not `:END`, which says the block is
+            `UNSAFE_copy_from:PARTIAL`, not `:END`, which says the datablock is
             built (`SPECIALIZATION_EVENTS`, and tools such as hyp). Either
             note is the source; a skipped topic is named after it. A partial
             copy's entry names the topics it brought whole, `copied`: a
@@ -4889,9 +4905,9 @@ class Datablock:
             directories via `self.dirpath(topic)` recursively.
         show_progress : bool, default True
             If True (default), show a per-topic tqdm progress bar. Set to
-            False when a caller (e.g. `UNSAFE_copy_blocks_from`) is
-            already reporting aggregate progress across many blocks, so
-            each block's own (typically 1-topic, so always instantly
+            False when a caller (e.g. `UNSAFE_copy_datablocks_from`) is
+            already reporting aggregate progress across many datablocks, so
+            each datablock's own (typically 1-topic, so always instantly
             "100%") bar doesn't flood the output.
         cluster : dbx.kube.KubeCluster, optional
             The cluster *anchorkeypath* is on, a path there or its `url`:
@@ -5021,7 +5037,7 @@ class Datablock:
                 return out
 
         A topic whose hook relocates it must NOT then be redirected onto what was
-        shipped: the shipped copy is deliberately not this block's data. See
+        shipped: the shipped copy is deliberately not this datablock's data. See
         `UNSAFE_ship_redirect`.
         """
         return self.path(*topic.split('/'))
@@ -5043,7 +5059,7 @@ class Datablock:
         The outbound mirror of `UNSAFE_copy_from`: that one takes one source
         anchorkeypath and copies every topic in, this one takes a target PER TOPIC and
         copies only the topics named. A topic left out is not shipped, which is how a
-        block ships its generated config and keeps its checkpoints to itself.
+        datablock ships its generated config and keeps its checkpoints to itself.
 
         *targets* is `{topic: target}`, a dict and not keywords: a keyword tail would
         make every option name a topic nobody can ship. Omitted, it is
@@ -5054,12 +5070,12 @@ class Datablock:
         path a config carries, say. `{}` or None is the default no-op hook: the topic
         ships from where it is, and nothing is staged however large it is.
 
-        Unlike `UNSAFE_copy_from`, this asserts the block IS valid: shipping
+        Unlike `UNSAFE_copy_from`, this asserts the datablock IS valid: shipping
         copies data out, and data that is not there is not what you meant to send.
 
         The targets go in the journal. That is what makes a shipped file traceable: a
         yaml checked into another repo is otherwise anonymous, and nothing says which
-        block's VAR produced it.
+        datablock's VAR produced it.
 
         With *pack*, a directory topic goes as one archive, `<target>` + `PACK_SUFFIX`,
         for a link where every file costs a round trip (SFTP). Nothing runs where it
@@ -5094,7 +5110,7 @@ class Datablock:
         if unknown:
             raise ValueError(
                 f"{self.__class__.__name__}.UNSAFE_ship(): {unknown!r} are not topics of "
-                f"this block; have {sorted(known)!r}"
+                f"this datablock; have {sorted(known)!r}"
             )
         if not UNSAFE_allowed("UNSAFE_ship", OVERRIDE=OVERRIDE):
             return {}
@@ -5126,10 +5142,10 @@ class Datablock:
     def ship_tag_targets(self, root, topics=None) -> dict:
         """`{topic: target}` that `UNSAFE_ship_tag` ships to: each topic under `{root}/{tag}`.
 
-        A topic lands where it sits under this block's own `dirpath` -- a
+        A topic lands where it sits under this datablock's own `dirpath` -- a
         directory topic at `{root}/{tag}/{topic}`, a file topic's file inside it
         (`{root}/{tag}/facts/facts.json`) -- so the shipped tree reads like the
-        block's own. *topics* defaults to every topic with a location.
+        datablock's own. *topics* defaults to every topic with a location.
         """
         if not self.tag:
             raise ValueError(f"{self.__class__.__name__} has no tag to ship under: give it tag=..., "
@@ -5159,9 +5175,9 @@ class Datablock:
                         wait: bool = False):
         """`UNSAFE_ship` every topic -- or the *topics* named -- to `{root}/{tag}`.
 
-        Sugar for `UNSAFE_ship(self.ship_tag_targets(root, topics))`: a tagged block
+        Sugar for `UNSAFE_ship(self.ship_tag_targets(root, topics))`: a tagged datablock
         lands under its tag, its topics laid out as in its own directory. *root* may be
-        local or an fsspec URL. A block without a tag is refused: it has no name to
+        local or an fsspec URL. A datablock without a tag is refused: it has no name to
         land under.
         """
         return self.UNSAFE_ship(self.ship_tag_targets(root, topics), relocate=relocate, OVERRIDE=OVERRIDE,
@@ -5182,7 +5198,7 @@ class Datablock:
         """Ship, then read the shipped topics from where they were shipped.
 
         After this the shipped location is the single source of truth: `read`
-        and `path` answer through it, so the block and the team are looking at
+        and `path` answer through it, so the datablock and the team are looking at
         one copy rather than two that can drift. Topics not named keep reading their
         own data -- `UNSAFE_redirect` redirects only what it is given, and
         `UNSAFE_clear_redirection` is what undoes it.
@@ -5192,8 +5208,8 @@ class Datablock:
 
         *relocate* is REFUSED here. It asks `__relocate_shipment__` to send bytes
         that differ from the stored ones, and redirecting onto those would make this
-        block read something it did not build -- the opposite of the one guarantee this
-        method exists for. Ship with `UNSAFE_ship` and leave the block reading its
+        datablock read something it did not build -- the opposite of the one guarantee this
+        method exists for. Ship with `UNSAFE_ship` and leave the datablock reading its
         own data. (A hook that relocates unasked is not caught here; only what the
         caller declares is.)
         """
@@ -5259,7 +5275,7 @@ class Datablock:
 
         `tailkwargs=True` (the default HERE) keeps every operational kwarg,
         because quote() is the **evaluable** form and those kwargs are part of
-        reconstructing a working block -- `local` in particular decides where
+        reconstructing a working datablock -- `local` in particular decides where
         local artifacts are staged, so dropping it sends `find_latest_ckpt`
         to a different directory even though the hash and key still match.
         `cite` defaults the other way: it shows what affects identity, so
@@ -5284,18 +5300,18 @@ class Datablock:
     def repr(self, *, deslash: int = 0, pretty: bool = False) -> str:
         """An evaluable `$fqcn(...)` specline carrying EVERY constructor kwarg.
 
-        `quote` renders what reconstructs a working block, and leaves out
+        `quote` renders what reconstructs a working datablock, and leaves out
         what belongs to one run (`tree`); `cite`
         renders for reading. This renders the whole of `dfn`: spec and
-        every other parameter, operational ones included -- what the block WAS,
+        every other parameter, operational ones included -- what the datablock WAS,
         down to the run it was part of. `url` and `anchor` are rendered as
-        `quote` renders them, only when given, so a block rooted by
+        `quote` renders them, only when given, so a datablock rooted by
         the environment's datalake stays relocatable. Private state
         (`__redirected_paths__`) is not a kwarg and is not rendered. A nested
-        block renders as its own `repr()`. *pretty* and *deslash* are as for
+        datablock renders as its own `repr()`. *pretty* and *deslash* are as for
         `quote`.
         """
-        self.tree   # generated on first access; render the one this block has
+        self.tree   # generated on first access; render the one this datablock has
         kwargs = {**self._rootkwargs_, 'spec': self.__expand_spec__('repr_all')}
         kwargs.update({k: v for k, v in self.__getstate__().items()
                        if k not in ('datalake', 'url', 'anchor', 'spec') and not k.startswith('__')})
@@ -5355,6 +5371,14 @@ class Datablock:
                     _indent=inner + IND,
                 )
                 lines.append(f"{inner}{IND}{sk!r}: {rendered},")
+            elif not self.is_specline(raw_v) and self._container_term_(val, repr) is not None:
+                lines.extend(self._cite_container_(
+                    val,
+                    f"{inner}{IND}{sk!r}: ",
+                    inner + IND,
+                    pretty=pretty,
+                    tailkwargs=tailkwargs,
+                ))
             elif self.is_specline(raw_v):
                 lines.append(f"{inner}{IND}{sk!r}: {raw_v!r},")
             else:
@@ -5385,12 +5409,12 @@ class Datablock:
                      redirect_vars=None,
                      nested=None,
                      legacy_containers: bool = False):
-        """The base identity string that `typestr` -- and hence `hash` and `code` -- is built from.
+        """The base identity string that `identitystr` -- and hence `hash` and `code` -- is built from.
 
         Two independent opt-outs, because they were two different things
         sharing one name:
 
-        *legacy_typing* renders leaves as text and nested blocks as embedded
+        *legacy_typing* renders leaves as text and nested datablocks as embedded
         strings -- the pre-typing form. *legacy_signature* puts the root
         kwargs (url) into the identity -- the pre-LEGACY_NORM form, and the
         only thing that has ever made a signature non-relocatable. Pinning the
@@ -5413,12 +5437,13 @@ class Datablock:
         if pretty:
             return pformat(
                 self.signature(legacy_typing=legacy_typing, legacy_signature=norm,
-                                   deslash=deslash, omit=omit, redirect_vars=redirect_vars, nested=nested),
+                                   deslash=deslash, omit=omit, redirect_vars=redirect_vars, nested=nested,
+                                   legacy_containers=legacy_containers),
                 indent=2, width=120)
         if legacy_typing:
-            #CAUTION! This branch is what already-built blocks hashed with, and
+            #CAUTION! This branch is what already-built datablocks hashed with, and
             # is the pre-change code verbatim. The NORM flag alone decides root
-            # kwargs and quoting, exactly as before -- so a relocatable block
+            # kwargs and quoting, exactly as before -- so a relocatable datablock
             # pinned for typing stays relocatable.
             if nested:
                 raise ValueError(f"{type(self).__name__}: nested specializations compose only in the typed "
@@ -5433,10 +5458,9 @@ class Datablock:
         else:
             # Rendered FROM the typed dict, so the text and the dict cannot
             # disagree, and a leaf is quoted exactly when it is a string.
-            # Root kwargs only on explicit opt-in: signature and hash are
-            # relocatable, and nothing about typing changes that.
-            root = ''.join(f"{k}={v!r}, " for k, v in self._identity_rootkwargs_.items()) if norm else ''
-            sig = f"({root}spec={self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested, legacy_containers=legacy_containers)!r})"
+            sig = self._render_signature_(self.signature(legacy_typing=False, legacy_signature=norm, omit=omit,
+                                                         redirect_vars=redirect_vars, nested=nested,
+                                                         legacy_containers=legacy_containers))
         if deslash:
             sig = sig.replace('\\', '')
         self.log.detailed(f"signature: ------------> legacy={legacy}")
@@ -5543,7 +5567,8 @@ class Datablock:
                   deslash: bool = False,
                   omit=(),
                   redirect_vars=None,
-                  nested=None) -> dict:
+                  nested=None,
+                  legacy_containers: bool = False) -> dict:
         """The signature as a nested dict of correctly-typed values.
 
         Built from `var` via `_typed_specdict_`, so an `int` field comes
@@ -5563,7 +5588,12 @@ class Datablock:
                 legacy_typing=True, legacy_signature=legacy_signature, deslash=deslash,
                 omit=omit, redirect_vars=redirect_vars))
             return {k: self._structure_from_signature_text_(v) for k, v in parsed.items()}
-        return {'spec': self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested)}
+        # Root kwargs only on explicit opt-in (LEGACY_NORM): signature and hash are
+        # relocatable, and nothing about typing changes that.
+        norm = self._legacy_norm_() if legacy_signature is None else bool(legacy_signature)
+        return {**(self._identity_rootkwargs_ if norm else {}),
+                'spec': self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested,
+                                              legacy_containers=legacy_containers)}
 
     def sig(self, *, legacy: 'bool | None' = None, deslash: bool = False) -> dict:
         return self.signature(legacy=legacy, deslash=deslash)
@@ -5575,48 +5605,80 @@ class Datablock:
         """Alias for `signaturestr` (defaults to pretty=True)."""
         return self.signaturestr(deslash=deslash, legacy=legacy, pretty=pretty)
 
-    def type(self,
-             *,
-             deslash: bool = False,
-             legacy: 'bool | None' = None,
-             legacy_typing: 'bool | None' = None,
-             legacy_signature: 'bool | None' = None,
-             specialization: 'Datablock.Specialization | None' = None,
-             with_block: bool = True) -> dict:
-        """The full type as a dictionary: the structured form of `typestr`.
+    def identity(self,
+                 *,
+                 deslash: bool = False,
+                 legacy: 'bool | None' = None,
+                 legacy_typing: 'bool | None' = None,
+                 legacy_signature: 'bool | None' = None,
+                 specialization: 'Datablock.Specialization | None' = None,
+                 with_datablock: bool = True) -> dict:
+        """What this datablock is: the parts `identitystr` joins, in its order, and nothing else.
 
-        *specialization* describes the narrower block that one names instead,
-        as `typestr(specialization=)` renders it; *with_block* is typestr's.
+        The chain is `identity` -> `identitystr` -> `hash`: `identitystr` is
+        this dict rendered (`_render_identity_`), and `hash` is the sha256 of
+        that text. So whatever is here is in the hash, and nothing else is.
+        Made of the datablock's spec, VERSION and TOPICS -- and, for a stack,
+        the class it stacks:
+
+            signature   `signature()`: the spec, every field typed -- and the root
+                        kwargs, under LEGACY_NORM. Under LEGACY_TYPING it is the
+                        pre-typing rendering, which is text, and stays text here
+            version     its VERSION
+            topics      each topic's segment, `topic:<path>=<declaration>`
+            DATABLOCK   a stack's datablock class, TAB a table's tablet class
+                        (`_identity_entries_`); a plain datablock has neither
+
+        The text puts DATABLOCK and TAB before the version, where they have
+        always been: `_render_identity_` joins the parts in its own order.
+
+        Where it is read from -- a redirection's paths -- is not part of what it
+        is, and not here. Called `type` until 2026-12-08; `dbx.journals.manifest`
+        is this, unpacked, with its anchor and hash.
+
+        *specialization*: the identity of the NARROWER datablock that one
+        describes instead of this one's -- its `spec` fields dropped, its
+        `topics` alone, and its `version` when it names one. Its topics are
+        rendered from the declaration it carries -- that datablock's own nodes, in
+        that datablock's era -- and nothing of them is inherited from this class's
+        TOPICS. See `get_hash`. *with_datablock* False: under the rules from
+        before a stack's identity named its DATABLOCK -- a Datatable's its TABLET
+        -- which is what reconstructing a stack built then needs. See
+        `_identity_entries_`.
         """
-        if specialization is None:
-            return {
-                'signature': self.signature(
-                    legacy=legacy, legacy_typing=legacy_typing,
-                    legacy_signature=legacy_signature, deslash=deslash),
-                **self._type_entries_(with_block=with_block),
-                'version': self.version,
-                'paths': getattr(self, '_paths_', None),
-                'topics': self._topics_signature_(),
-            }
-        version = self.version if specialization.version is ABSENT else specialization.version
-        omit = specialization.omitted
-        redirect_vars = getattr(specialization, 'redirect_vars', None)
-        leg = legacy_typing if legacy_typing is not None else (legacy if legacy is not None else specialization.legacy_typing)
-        return {
-            'signature': {'spec': self._typed_specdict_(legacy=leg, omit=omit, redirect_vars=redirect_vars)},
-            **self._type_entries_(specialization, with_block=with_block),
-            'version': version,
-            'paths': getattr(self, '_paths_', None),
-            'topics': self._topics_signature_(list(self._specialization_topics_(specialization)),
-                                              declared=self._specialization_topics_(specialization)),
-        }
+        sp = specialization
+        if sp is not None:
+            if legacy_typing is None and sp.legacy_typing:
+                legacy_typing = True
+            if legacy_signature is None and sp.legacy_signature:
+                legacy_signature = True
+        if legacy_typing is None:
+            legacy_typing = legacy
+        if legacy_signature is None:
+            legacy_signature = legacy
+        legacy_typing = self._legacy_typing_(legacy_typing)
+        rendering = dict(legacy_typing=legacy_typing,
+                         legacy_signature=legacy_signature,
+                         omit=() if sp is None else sp.omitted,
+                         redirect_vars=None if sp is None else getattr(sp, 'redirect_vars', None),
+                         nested=None if sp is None else getattr(sp, 'nested', None),
+                         legacy_containers=sp is not None and sp.legacy_containers)
+        # Pre-typing, the signature is its text: no dict renders back to it.
+        signature = (self.signaturestr(deslash=deslash, **rendering) if legacy_typing
+                     else self.signature(**rendering))
+        if sp is None:
+            version, topics = self.version, self._topics_signature_()
+        else:
+            version = self.version if sp.version is ABSENT else sp.version
+            topics = self._topics_signature_(list(self._specialization_topics_(sp)),
+                                             declared=self._specialization_topics_(sp))
+        return {'signature': signature,
+                'version': version,
+                'topics': topics,
+                **self._identity_entries_(sp, with_datablock=with_datablock)}
 
-    def tp(self, *, deslash: bool = False, legacy: 'bool | None' = None) -> dict:
-        return self.type(deslash=deslash, legacy=legacy)
-
-    def tpstr(self, *, deslash: bool = False, legacy: 'bool | None' = None, pretty: bool = True):
-        """Alias for `typestr` (defaults to pretty=True)."""
-        return self.typestr(deslash=deslash, legacy=legacy, pretty=pretty)
+    # The names from before `type` was `identity` (2026-12-08), for the code still calling them.
+    type = identity
 
     def difftopics(self,
                    other_topics=ABSENT,
@@ -5624,7 +5686,7 @@ class Datablock:
                    journal: 'dict | None' = None,
                    report: bool = False,
                    maxlen: 'int | None' = 160) -> 'dict | str':
-        """Diff this block's topics against another's, the way `signature` sees them.
+        """Diff this datablock's topics against another's, the way `signature` sees them.
 
         Compares `_topics_signature_` -- the very segments the signature is
         built from -- so the two agree by construction: the result is empty
@@ -5642,15 +5704,15 @@ class Datablock:
         ----------
         other_topics:
             A `Datablock`, a `BuildJournalEntry`, a `TOPICS`
-            declaration (dict or list, `None` for a block declaring none), or
+            declaration (dict or list, `None` for a datablock declaring none), or
             the `str(dict)` form a journal records. Omit it to read the other
             side from *journal*.
         journal:
             Selector dict for the journal entry to compare against, as
             `diffsignature`. Note that a journal records a list-`TOPICS`
-            block as a mapping of `DIRTOPIC`, so a list declaration and the
+            datablock as a mapping of `DIRTOPIC`, so a list declaration and the
             equivalent dict one are indistinguishable once written -- against an
-            entry they compare equal, against the live block they do not.
+            entry they compare equal, against the live datablock they do not.
         report:
             Return readable text instead of the dict.
         maxlen:
@@ -5676,11 +5738,11 @@ class Datablock:
         return self.format_diff(diff, maxlen=maxlen)
 
     def diffversion(self, other_version=ABSENT, *, journal: 'dict | None' = None):
-        """Diff this block's `version` against another's.
+        """Diff this datablock's `version` against another's.
 
         Returns `(self_version, other_version)` when they differ, and `None`
         when they do not -- so it is empty in the same sense the other two diffs
-        are, and `if block.diffversion(...)` reads as "did the version move".
+        are, and `if datablock.diffversion(...)` reads as "did the version move".
 
         Compared as `signature` renders them (`f"version={v}"`), so
         `1` and `'1'` are the same version -- they are the same signature,
@@ -5691,7 +5753,7 @@ class Datablock:
         ----------
         other_version:
             A `Datablock`, a `BuildJournalEntry`, or a version
-            value (`None` being the version of a block declaring no
+            value (`None` being the version of a datablock declaring no
             `VERSION`). Omit it to read the other side from *journal*.
         journal:
             Selector dict for the journal entry to compare against, as
@@ -5715,7 +5777,7 @@ class Datablock:
              report: bool = False,
              maxlen: 'int | None' = 160,
              **kwargs) -> 'Diff | tuple':
-        """Diff this block against another across all three signature components."""
+        """Diff this datablock against another across all three signature components."""
         if other is not ABSENT and not isinstance(other, (Datablock, BuildJournalEntry)) and journal is None:
             raise TypeError(f"diff requires a Datablock or BuildJournalEntry, got {type(other).__name__}: {other!r}")
         signature = self.diffsignature(other, journal=journal, report=report, maxlen=maxlen, **kwargs)
@@ -5757,105 +5819,56 @@ class Datablock:
             return "no differences"
         return '\n'.join(lines)
 
-    def typestr(self,
-                *,
-                deslash: bool = False,
-                legacy: 'bool | None' = None,
-                legacy_typing: 'bool | None' = None,
-                legacy_signature: 'bool | None' = None,
-                pretty: bool = False,
-                specialization: 'Datablock.Specialization | None' = None,
-                with_block: bool = True):
-        """The identity string `hash` is the sha256 of.
+    def identitystr(self,
+                    *,
+                    deslash: bool = False,
+                    legacy: 'bool | None' = None,
+                    legacy_typing: 'bool | None' = None,
+                    legacy_signature: 'bool | None' = None,
+                    pretty: bool = False,
+                    specialization: 'Datablock.Specialization | None' = None,
+                    with_datablock: bool = True):
+        """The identity string `hash` is the sha256 of: `identity()`, rendered by `_render_identity_`.
 
-        *specialization* renders the identity of the NARROWER block that one
-        describes instead of this one's: its `spec` fields dropped, its
-        `topics` alone, and its `version` when it names one. Its topics are
-        rendered from the declaration it carries -- that block's own nodes, in
-        that block's era -- and NOTHING of them is inherited from this class's
-        TOPICS. (A Datatable adds its TABLET's slices, as its own identity does.)
-        See `get_hash`.
-
-        *with_block* False computes it under the rules from before a stack's
-        type named its BLOCK -- a Datatable's its TABLET -- which is what
-        reconstructing a stack built then needs. See `_type_entries_`.
+        Its arguments are `identity`'s. *pretty*: the dict itself, pretty-printed,
+        for reading; it describes this datablock, so it takes no *specialization*.
         """
-        omit, topics = ((), None) if specialization is None else (
-            specialization.omitted, list(self._specialization_topics_(specialization)))
-        redirect_vars = getattr(specialization, 'redirect_vars', None) if specialization is not None else None
-        nested = getattr(specialization, 'nested', None) if specialization is not None else None
-        version = self.version
-        if specialization is not None and specialization.version is not ABSENT:
-            version = specialization.version
         if specialization is not None and pretty:
-            # type() describes THIS block, and rendering it under a
-            # specialization's name would describe neither.
-            raise ValueError("typestr(): pretty= and specialization= do not combine")
-        if specialization is not None:
-            if legacy_typing is None and specialization.legacy_typing:
-                legacy_typing = True
-            if legacy_signature is None and specialization.legacy_signature:
-                legacy_signature = True
-        if legacy_typing is None:
-            legacy_typing = legacy
-        if legacy_signature is None:
-            legacy_signature = legacy
-        legacy_typing = self._legacy_typing_(legacy_typing)
+            # It would describe neither this datablock nor, rendered under its name, the narrower one.
+            raise ValueError("identitystr(): pretty= and specialization= do not combine")
+        identity = self.identity(deslash=deslash, legacy=legacy, legacy_typing=legacy_typing,
+                                 legacy_signature=legacy_signature, specialization=specialization,
+                                 with_datablock=with_datablock)
         if pretty:
-            return pformat(
-                self.type(deslash=deslash, legacy_typing=legacy_typing,
-                              legacy_signature=legacy_signature), indent=2, width=120)
-        # A redirection is emphatically NOT part of the identity: it says where
-        # this block's data is read from, and a block does not become a
-        # different block by being read from somewhere else. It used to be
-        # appended here, which made hash() depend on WHEN it was first called
-        # -- before a redirection was installed or after -- and moved
-        # anchorkeypath, the journal directory and the redirection lookup along
-        # with it. Masked, until keyby stopped naming the hash, by __setstate__
-        # building the logger name out of self.key and caching _hash on the way.
-        parts = [self.signaturestr(deslash=deslash, legacy_typing=legacy_typing,
-                                legacy_signature=legacy_signature, omit=omit,
-                                redirect_vars=redirect_vars, nested=nested,
-                                legacy_containers=specialization is not None and specialization.legacy_containers)]
-        # The narrower block's version when the specialization names one, this
-        # class's otherwise. Taking it from the class unconditionally was what
-        # made VERSION unbumpable while a specialization was live: the
-        # reconstruction moved with the bump, onto an identity nothing built.
-        parts.extend(f"{k}={v}" for k, v in self._type_entries_(specialization, with_block=with_block).items())
-        parts.append(f"version={version}")
-        parts.extend(self._topics_signature_(
-            topics, declared=None if specialization is None else self._specialization_topics_(specialization)))
-        tp = os.path.join(*parts)
-        if deslash:
-            tp = tp.replace('\\', '')
-        return tp
+            return pformat(identity, indent=2, width=120)
+        return self._render_identity_(identity, deslash=deslash)
 
     def get_hash(self,
                  specialization: 'Datablock.Specialization | None' = None,
                  *,
-                 with_block: bool = True):
-        """This block's hash, or the hash of one of its `SPECIALIZATIONS`.
+                 with_datablock: bool = True):
+        """This datablock's hash, or the hash of one of its `SPECIALIZATIONS`.
 
-        With *specialization*, the hash of the narrower block it describes --
-        which is a real hash of a real identity, the one that block was built
+        With *specialization*, the hash of the narrower datablock it describes --
+        which is a real hash of a real identity, the one that datablock was built
         under, and so the one its journal entries are filed by. That is the
         whole mechanism: the reconstruction is a string operation on
-        `typestr`, needing no access to the older class and no record that
+        `identitystr`, needing no access to the older class and no record that
         it ever existed.
 
         Cached per specialization, and never into `_hash`: that one is this
-        block's own, and a specialized hash is emphatically not it.
+        datablock's own, and a specialized hash is emphatically not it.
 
-        *with_block* False: the hash under the rules from before a stack's type
-        named its BLOCK -- see `typestr`. Not cached.
+        *with_datablock* False: the hash under the rules from before a stack's type
+        named its DATABLOCK -- see `identitystr`. Not cached.
         """
-        if not with_block:
-            return hashlib.sha256(self.typestr(specialization=specialization,
-                                               with_block=False).encode()).hexdigest()
+        if not with_datablock:
+            return hashlib.sha256(self.identitystr(specialization=specialization,
+                                               with_datablock=False).encode()).hexdigest()
         if specialization is None:
             if not hasattr(self, '_hash'):
                 sha = hashlib.sha256()
-                tp = self.typestr()
+                tp = self.identitystr()
                 sha.update(tp.encode())
                 self._hash = sha.hexdigest()
                 self.log.detailed(f"hash: ---------===---------> {tp=} ---> hash: {self._hash}")
@@ -5863,53 +5876,60 @@ class Datablock:
         cache = self.__dict__.setdefault('_specialized_hashes_', {})
         key = specialization.key
         if key not in cache:
-            tp = self.typestr(specialization=specialization)
+            tp = self.identitystr(specialization=specialization)
             cache[key] = hashlib.sha256(tp.encode()).hexdigest()
             self.log.detailed(f"get_hash({specialization!r}): {tp=} ---> {cache[key]}")
         return cache[key]
 
-    def get_type(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> dict:
+    def get_identity(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> dict:
         """`type(specialization=...)`: the structured identity, to pair with `get_hash`."""
-        return self.type(specialization=specialization, **kwargs)
+        return self.identity(specialization=specialization, **kwargs)
 
     def get_signature(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> dict:
-        """`signature`, or the narrower block's: the fields *specialization* pins, dropped."""
+        """`signature`, or the narrower datablock's: the fields *specialization* pins, dropped."""
         if specialization is None:
             return self.signature(**kwargs)
-        return self.get_type(specialization)['signature']
+        return self.get_identity(specialization)['signature']
 
     def get_signaturestr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
-        """`signaturestr`, or the narrower block's: the fields *specialization* pins, dropped."""
+        """`signaturestr`, or the narrower datablock's: the fields *specialization* pins, dropped."""
         if specialization is None:
             return self.signaturestr(**kwargs)
         redirect_vars = getattr(specialization, 'redirect_vars', None)
         return self.signaturestr(omit=specialization.omitted,
                                 redirect_vars=redirect_vars, **kwargs)
 
-    def get_typestr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
-        """`typestr(specialization=...)`: the identity `get_hash` is the sha256 of."""
-        return self.typestr(specialization=specialization, **kwargs)
+    def get_identitystr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
+        """`identitystr(specialization=...)`: the identity `get_hash` is the sha256 of."""
+        return self.identitystr(specialization=specialization, **kwargs)
 
-    def specialization_types(self) -> list:
-        """`get_type` of every declared specialization, in declaration order.
+    def specialization_identities(self) -> list:
+        """`get_identity` of every declared specialization, in declaration order.
 
         For looking at what each one reconstructs -- next to
-        `specialization_typestrs`, and the hashes a journal is searched
+        `specialization_identitystrs`, and the hashes a journal is searched
         for, `specialization_hashes`. A reconstruction that differs from
         the identity on disk shows up here, before anything fails to resolve.
         """
-        return [self.get_type(sp) for sp in (self.SPECIALIZATIONS or [])]
+        return [self.get_identity(sp) for sp in (self.SPECIALIZATIONS or [])]
 
-    def specialization_typestrs(self) -> list:
-        """`get_typestr` of every declared specialization, in declaration order."""
-        return [self.get_typestr(sp) for sp in (self.SPECIALIZATIONS or [])]
+    def specialization_identitystrs(self) -> list:
+        """`get_identitystr` of every declared specialization, in declaration order."""
+        return [self.get_identitystr(sp) for sp in (self.SPECIALIZATIONS or [])]
+
+    # The names from before `typestr` was `identitystr` (2026-12-08), for the code still calling them.
+    typestr = identitystr
+    get_type = get_identity
+    get_typestr = get_identitystr
+    specialization_types = specialization_identities
+    specialization_typestrs = specialization_identitystrs
 
     def specialization_hashes(self) -> list:
         """`get_hash` of every declared specialization, in declaration order."""
         return [self.get_hash(sp) for sp in (self.SPECIALIZATIONS or [])]
 
     def matching_specializations(self):
-        """The declared specializations whose pins this block satisfies, in order."""
+        """The declared specializations whose pins this datablock satisfies, in order."""
         return [sp for sp in (self.SPECIALIZATIONS or [])
                 if self._specialization_mismatch_(sp) is None]
 
@@ -5919,7 +5939,7 @@ class Datablock:
         The debugging tool for this feature, and the reason a miss is never
         silent: a specialization that stopped matching -- a default that moved,
         a topic that was renamed, a build that was cleared -- shows up here as a
-        row with a reason, rather than as a block that quietly rebuilds.
+        row with a reason, rather than as a datablock that quietly rebuilds.
         """
         if getattr(journal, 'read_anchor', None) is not None:
             journal = _shared_journal_(journal, self)
@@ -5936,7 +5956,7 @@ class Datablock:
                 entry=None, paths=None, topics=named,
                 # This specialization's complement, which is what a build would
                 # be left with if it were installed. Not `ownedtopics()`: that
-                # answers for the redirection this block HAS, and this row is
+                # answers for the redirection this datablock HAS, and this row is
                 # about one it might not.
                 builds=[t for t in self.topics() if t not in named],
             )
@@ -5973,9 +5993,9 @@ class Datablock:
         """The `SpecializationRow` build() would install here, or None -- found, NOT installed.
 
         The most recently recorded -- ties in declaration order -- that applies,
-        finds this block unbuilt where it covers, and resolves to data that is
+        finds this datablock unbuilt where it covers, and resolves to data that is
         still there (`_specialization_candidates_by_recency_`) -- which is
-        what `_install_specialization_` installs. Asked of a block
+        what `_install_specialization_` installs. Asked of a datablock
         constructed with `use_specializations=False`, it says what WOULD be
         installed without anything being redirected or recorded. For why each
         declared specialization did or did not apply, see `specializations()`.
@@ -6007,16 +6027,16 @@ class Datablock:
 
         The explicit form of what build() does before building anything -- and
         construction never does: a redirection
-        that outlives this instance, so the next run reads the narrower block's
+        that outlives this instance, so the next run reads the narrower datablock's
         data without scanning the journal for it, and the journal says which
-        specialization was installed and when. Here for a block constructed
+        specialization was installed and when. Here for a datablock constructed
         with `use_specializations='memory'`, and for adopting one without
         building the topics it does not cover.
 
         What it installs is what `find_specialization` finds and
         `build()` would install: the most recently recorded past that
         resolves -- a declared specialization, or a composition of one, or of
-        this block as it is, with its nested blocks' pasts.
+        this datablock as it is, with its nested datablocks' pasts.
 
         *dry_run* reports what that specialization WOULD do and
         returns its proposed `Redirection`, writing nothing -- the same
@@ -6056,16 +6076,16 @@ class Datablock:
                 if ensure_dirpath and topicpath and self._redirect_path_(*topicpath) is not None:
                     # ensure_dirpath=True is how this codebase asks for a place
                     # to WRITE, and a redirected topic's place belongs to
-                    # another block. Under a partial redirection a __build__
+                    # another datablock. Under a partial redirection a __build__
                     # runs for the topics that are not redirected, and without
                     # this it would go on writing all of them -- into the data
                     # it was supposed to be reusing.
                     raise ValueError(
                         f"{self.__class__.__name__}: topic {'/'.join(topicpath)!r} is "
                         f"REDIRECTED to {self._redirect_path_(*topicpath)!r}, which belongs "
-                        f"to another block; refusing to prepare it for writing. Build "
+                        f"to another datablock; refusing to prepare it for writing. Build "
                         f"{self.ownedtopics()!r} instead (see ownedtopics()), or construct "
-                        f"with redirect=False to build this block's own data."
+                        f"with redirect=False to build this datablock's own data."
                     )
                 if not topicpath:
                     res = red_paths
@@ -6186,9 +6206,9 @@ class Datablock:
 
         A redirected topic answers with the directory of the path it is
         redirected to -- the path itself for a directory topic, its parent for a
-        file one -- so a listing of a redirected block lists the data it
+        file one -- so a listing of a redirected datablock lists the data it
         actually reads. As in `path()`, `local=True` is never redirected:
-        the local cache is this block's own.
+        the local cache is this datablock's own.
         """
         topicpath = self._normtopic_(topicpath)
         if self._is_syntopic_(*topicpath):
@@ -6217,7 +6237,7 @@ class Datablock:
         """Symlink *target* — a plain local filesystem path required by
         external tooling (e.g. TensorBoard) — to wherever *topic* resolves
         under local staging (`path(topic, local=True)`/`dirpath(topic,
-        local=True)`).  When this block's url is itself local this is the
+        local=True)`).  When this datablock's url is itself local this is the
         topic's canonical path; otherwise it is the DBX_LOCAL staging path,
         so writers always see a real local path regardless of where
         url/DBX_DATALAKE points.
@@ -6308,7 +6328,7 @@ class Datablock:
                                 unnormalized=unnormalized, **filter_kwargs)
 
     def buildjournal(self, loc: int = None, *, iloc: int = None, datalake=None, storage_options=None, log=None, n_workers=None, index: str | None = None, unnormalized: bool = False, **filter_kwargs):
-        """This block's anchor's journal, under this block's datalake. See `BuildJournal.read`."""
+        """This datablock's anchor's journal, under this datablock's datalake. See `BuildJournal.read`."""
         if loc is not None and iloc is not None:
             raise ValueError("Specify at most one of 'loc' and 'iloc', not both.")
         return BuildJournal.read(
@@ -6325,9 +6345,9 @@ class Datablock:
         )
 
     def lastbuilt(self, index: str | None = None):
-        """The newest 'build:end' entry of this block's `hash`, or None if it never finished a build.
+        """The newest 'build:end' entry of this datablock's `hash`, or None if it never finished a build.
 
-        A failed build writes 'build:end' too, with its `exception`. Rows of other blocks of the
+        A failed build writes 'build:end' too, with its `exception`. Rows of other datablocks of the
         class, which share the anchor's journal, are not considered.
         """
         j = self.buildjournal(event='build:end', hash=self.hash, index=index)
@@ -6336,10 +6356,10 @@ class Datablock:
         return j.get(0, dropna=True)
 
     def running(self, index: str | None = None):
-        """The newest 'build:start' entry of this block's `hash` if no 'build:end' of that hash is as new, else None.
+        """The newest 'build:start' entry of this datablock's `hash` if no 'build:end' of that hash is as new, else None.
 
-        So a rebuild in progress is running even if the block was built before, and a build that
-        died without 'build:end' counts as running until a later build ends. Rows of other blocks
+        So a rebuild in progress is running even if the datablock was built before, and a build that
+        died without 'build:end' counts as running until a later build ends. Rows of other datablocks
         of the class are not considered.
         """
         j = self.buildjournal(hash=self.hash, index=index)
@@ -6358,27 +6378,27 @@ class Datablock:
 
     @property
     def pretty(self) -> 'Pretty':
-        """This block as its journal entry reads it: the `Pretty` an entry written for it now would have.
+        """This datablock as its journal entry reads it: the `Pretty` an entry written for it now would have.
 
         `blk.pretty.quote()` is `entry.pretty.quote()` of the entry its next
         build writes -- laid out as a cite is -- and so for `cite`, `repr`,
         `paths()`, `signature()` and the rest. Made afresh at every access,
-        from the block as it is then; nothing is read from the journal or
+        from the datablock as it is then; nothing is read from the journal or
         written to it.
         """
         return Pretty.of(self)
 
     @property
     def is_local_fs(self):
-        """True when this block's storage is on a local filesystem."""
+        """True when this datablock's storage is on a local filesystem."""
         protocol = self.fs.protocol if isinstance(self.fs.protocol, str) else self.fs.protocol[0]
         return protocol in ('file', 'local', '')
 
     @functools.cached_property
     def redirection(self):
-        """Where this block reads from instead, as a `Redirection`, or None.
+        """Where this datablock reads from instead, as a `Redirection`, or None.
 
-        An informational property describing how this block is redirected.
+        An informational property describing how this datablock is redirected.
         """
         return self.get_redirection()
 
@@ -6394,16 +6414,16 @@ class Datablock:
 
     @property
     def tree(self):
-        """The build tree this block belongs to: given, or generated once and kept.
+        """The build tree this datablock belongs to: given, or generated once and kept.
 
         One live instance keeps one tree id for as long as it is alive, and a
-        whole build tree shares it, because `build_tree` and `Datastack.block`
+        whole build tree shares it, because `build_tree` and `Datastack.datablock`
         hand it down. That is what makes a run's journal entries findable
-        together -- `id` identifies one row and `hash` one block, but
+        together -- `id` identifies one row and `hash` one datablock, but
         neither says "these were written by the same run".
 
-        Not part of `signature`, so which run built a block cannot
-        change what the block IS.
+        Not part of `signature`, so which run built a datablock cannot
+        change what the datablock IS.
         """
         if getattr(self, '_tree_', None) is None:
             self._tree_ = (uuid.uuid4().hex[:16]
@@ -6412,12 +6432,12 @@ class Datablock:
 
     @property
     def pipeline(self):
-        """The `id` of the pipeline whose tree this block is in, or None.
+        """The `id` of the pipeline whose tree this datablock is in, or None.
 
         Set on a pipeline's entrypoint when the pipeline creates it, and handed
         down the tree with `tree`, so every journal entry its build writes
         names the pipeline -- whose `create` entry in the `PipeJournal` has
-        that `id`. Not `tree`: a pipeline is not a block of the tree it
+        that `id`. Not `tree`: a pipeline is not a datablock of the tree it
         arranges. Not part of `signature`.
         """
         return self._pipeline_
@@ -6447,10 +6467,10 @@ class Datablock:
         `keyby`, …) and any extra `**kwargs` that were passed at construction
         time.
 
-        This is the dict that would be needed to reconstruct the block:
+        This is the dict that would be needed to reconstruct the datablock:
 
-            block2 = MyBlock(**block1.dfn)
-            assert block1.dfn == block2.dfn
+            datablock2 = MyDatablock(**datablock1.dfn)
+            assert datablock1.dfn == datablock2.dfn
 
         See also
         --------
@@ -6478,7 +6498,7 @@ class Datablock:
     def ops(self):
         """This datablock's operational keyword arguments: those `Datablock.__init__` does not declare.
 
-        Constructed as `MyBlock(spec=..., n_gpus=8, n_workers=4)`, a datablock's `ops` are `{'n_gpus': 8,
+        Constructed as `MyDatablock(spec=..., n_gpus=8, n_workers=4)`, a datablock's `ops` are `{'n_gpus': 8,
         'n_workers': 4}`. They say how it is built, never what: outside its identity, its hash and its spec, and
         recorded in each journal entry beside the spec (`entry.read('ops')`, `entry.pretty.ops`). A pipeline hands
         its own on as `**self.operational`. `dfn` is the full definition, the declared parameters included.
@@ -6494,7 +6514,7 @@ class Datablock:
 
     @property
     def specialization(self):
-        """The `Specialization` this block is reading through, or None."""
+        """The `Specialization` this datablock is reading through, or None."""
         sp = self.__dict__.get('__specialization__')
         if sp is not None:
             return sp
@@ -6601,12 +6621,12 @@ class Datablock:
     #LOG LEVEL: BEGIN
     @property
     def log(self) -> Datalog:
-        """This block's view of the current `Datalog`: named for the block, its own levels over the scope's.
+        """This datablock's view of the current `Datalog`: named for the datablock, its own levels over the scope's.
 
         A view looks its levels up when it is written to, so the one kept here
-        hears whatever `with Datalog(...)` is open then. A level the block
+        hears whatever `with Datalog(...)` is open then. A level the datablock
         was not given -- None -- is the scope's, then the environment's. Made
-        again only when the block's name or levels have moved; never pickled.
+        again only when the datablock's name or levels have moved; never pickled.
         """
         d = self.__dict__
         name, levels = d.get('_log_name') or type(self).__name__, d.get('_log_levels', {})
@@ -6650,7 +6670,7 @@ class Datablock:
         VAR is a dataclass with real annotations, but nothing enforces them, so
         `shard_size='256'` reaches a field declared `int`. Left alone it
         renders quoted and hashes differently from `256` -- the same config
-        silently becoming two blocks. Coercion is attempted only for a string
+        silently becoming two datablocks. Coercion is attempted only for a string
         standing in for a non-string field, and only when it is unambiguous:
         anything that does not parse, or parses to the wrong type, is returned
         untouched rather than guessed at.
@@ -6699,7 +6719,7 @@ class Datablock:
                          redirect_vars=None,
                          nested=None,
                          legacy_containers: bool = False) -> dict:
-        """The spec as real Python values -- ints as ints, blocks as sub-dicts.
+        """The spec as real Python values -- ints as ints, datablocks as sub-dicts.
 
         Built from `self.var`, NOT by parsing the rendered signature. The
         rendering is text, and reading it back gives text: that is why
@@ -6718,21 +6738,21 @@ class Datablock:
         such as fields gathered into one dict, rendered as before it. An entry
         the dict does not hold moves out as None: the historical field left at
         its default, as a collator of signals alone had `labels=None` -- and
-        so does every entry of a field that is None, a nested block not given,
+        so does every entry of a field that is None, a nested datablock not given,
         and the field itself is dropped. A dict left empty by the moves is
         dropped.
 
         *omit* may hold DOTTED names too: that entry is dropped after the moves,
-        as a dotted pin says a nested block's field did not exist then.
+        as a dotted pin says a nested datablock's field did not exist then.
 
         *nested*, when given, is `{field: Specialization}`: that field's
-        block renders as that specialization -- one of the nested block's OWN --
-        says it rendered, recursively. See `_specialization_variants_`. A block in
+        datablock renders as that specialization -- one of the nested datablock's OWN --
+        says it rendered, recursively. See `_specialization_variants_`. A datablock in
         a list, tuple or dict is keyed by its path: `{'evals[1]': Specialization}`.
 
-        A field holding blocks in a list, tuple or dict -- recursively -- renders
-        as that container with each block's spec in its place, as a field holding
-        one block renders. Before dbx 2026-12-07 a block there rendered as its
+        A field holding datablocks in a list, tuple or dict -- recursively -- renders
+        as that container with each datablock's spec in its place, as a field holding
+        one datablock renders. Before dbx 2026-12-07 a datablock there rendered as its
         repr -- as constructed, its tag, ops and datalake too; *legacy_containers*
         renders it so again, to reach what was built then
         (`Specialization(legacy=['containers'])`).
@@ -6746,10 +6766,10 @@ class Datablock:
         if not legacy:
             # Sort by the OUTPUT name: the historical name for renamed fields,
             # the current name for everything else.  This reproduces the sort
-            # order the narrower block used, because *its* fields had those names.
+            # order the narrower datablock used, because *its* fields had those names.
             keys = sorted(keys, key=lambda k: renames.get(k, k))
         # *omit* drops fields the class did not used to have, so what is left
-        # renders exactly as the narrower block rendered it. Dropping keys
+        # renders exactly as the narrower datablock rendered it. Dropping keys
         # cannot reorder the rest, which is what makes the reconstruction exact.
         deep_omit = [k for k in omit if '.' in k]
         if omit:
@@ -6761,25 +6781,25 @@ class Datablock:
             value = getattr(self.var, k)
             raw = self._var_term_(k)  # a default specline as its line, as the same line given: relocatable
             if k in nested:
-                block = value if isinstance(value, Datablock) else databits.eval(raw)
+                dblk = value if isinstance(value, Datablock) else databits.eval(raw)
                 past = nested[k]
-                out[out_key] = block._typed_specdict_(legacy=legacy, omit=past.omitted,
+                out[out_key] = dblk._typed_specdict_(legacy=legacy, omit=past.omitted,
                                                       redirect_vars=past.redirect_vars, nested=past.nested)
             elif isinstance(value, Datablock):
                 out[out_key] = value._typed_specdict_(legacy=legacy)
-            elif _var_blocks_(k, value) and not legacy_containers:
-                def rendered(path, block):
+            elif _var_datablocks_(k, value) and not legacy_containers:
+                def rendered(path, dblk):
                     past = nested.get(path)
-                    return (block._typed_specdict_(legacy=legacy) if past is None else
-                            block._typed_specdict_(legacy=legacy, omit=past.omitted,
+                    return (dblk._typed_specdict_(legacy=legacy) if past is None else
+                            dblk._typed_specdict_(legacy=legacy, omit=past.omitted,
                                                    redirect_vars=past.redirect_vars, nested=past.nested))
-                out[out_key] = _map_var_blocks_(k, value, rendered)
+                out[out_key] = _map_var_datablocks_(k, value, rendered)
             elif self.is_specline(raw):
-                # A specline standing for a block renders as that block, the
-                # same as holding the block directly -- which is what keeps
+                # A specline standing for a datablock renders as that datablock, the
+                # same as holding the datablock directly -- which is what keeps
                 # quote() -> eval() identity-preserving, since the round trip
                 # turns one into the other. Only a specline denoting something
-                # that is NOT a block stays text.
+                # that is NOT a datablock stays text.
                 try:
                     evaluated = databits.eval(raw)
                 except Exception:
@@ -6797,23 +6817,23 @@ class Datablock:
         what = type(self).__name__
         head_of = lambda path: renames.get(path.split('.')[0], path.split('.')[0])
         # On a COPY: the dict a field renders as may be the very one this
-        # block's VAR holds, and the restructure must not reach it.
+        # datablock's VAR holds, and the restructure must not reach it.
         for head in {head_of(p) for p in [*moves, *deep_omit]}:
             if isinstance(out.get(head), dict):
                 out[head] = copy.deepcopy(out[head])
 
         def holder_of(path):
-            """The dict holding *path*'s last entry -- {} when its field is None, a nested block not given."""
+            """The dict holding *path*'s last entry -- {} when its field is None, a nested datablock not given."""
             head, *rest = path.split('.')
             if head_of(path) not in out:
-                raise KeyError(f"{what}: {path!r} names no field of this block's spec")
+                raise KeyError(f"{what}: {path!r} names no field of this datablock's spec")
             holder = out[head_of(path)]
             if holder is None:
                 return {}, rest[-1]
             for part in rest[:-1]:
                 holder = holder.get(part) if isinstance(holder, dict) else None
             if not isinstance(holder, dict):
-                raise KeyError(f"{what}: {path!r} names no entry of this block's spec")
+                raise KeyError(f"{what}: {path!r} names no entry of this datablock's spec")
             return holder, rest[-1]
 
         # Every entry out before any goes in: a key renamed within a dict -- roles swapped, say,
@@ -6829,7 +6849,7 @@ class Datablock:
             if out.get(head, ...) is None:
                 continue        # the field holds nothing -- a collator left None, say: nothing was renamed
             if not isinstance(out.get(head), dict):
-                raise KeyError(f"{what}: {historical!r} names no dict field of this block's spec to put it in")
+                raise KeyError(f"{what}: {historical!r} names no dict field of this datablock's spec to put it in")
             holder = out[head]
             for part in rest[:-1]:
                 holder = holder.setdefault(part, {})
@@ -6837,9 +6857,9 @@ class Datablock:
         for path in deep_omit:
             holder, leaf = holder_of(path)
             if out[head_of(path)] is not None and leaf not in holder:
-                raise KeyError(f"{what}: pin {path!r} names no entry of this block's spec")
+                raise KeyError(f"{what}: pin {path!r} names no entry of this datablock's spec")
             holder.pop(leaf, None)
-        # A field holding no block had none of the entries now gathered in it -- one an entry
+        # A field holding no datablock had none of the entries now gathered in it -- one an entry
         # moved OUT of; a key renamed where it is says the field was there, as it is.
         moved_out = [p for p, historical in moves.items() if '.' not in historical]
         for head in {head_of(p) for p in [*moved_out, *deep_omit]}:
@@ -6866,20 +6886,20 @@ class Datablock:
         Untouched by the typing change, and deliberately SEPARATE from
         `_legacy_typing_`. signature() and hash are relocatable -- free of
         url -- and only this flag has ever decided otherwise. Tying the typing
-        opt-out to it would put a url into the identity of every block pinned
+        opt-out to it would put a url into the identity of every datablock pinned
         for typing, which is the opposite of preserving it.
         """
         return bool(getattr(self, 'LEGACY_SIGNATURE', False)
                     or getattr(self, 'LEGACY_NORM', False))
 
     def _legacy_typing_(self, legacy: 'bool | None' = None) -> bool:
-        """Whether to render the pre-typing way: text leaves, nested blocks as strings.
+        """Whether to render the pre-typing way: text leaves, nested datablocks as strings.
 
         Independent of `_legacy_norm_`: this chooses the TYPING, and that
-        one chooses whether root kwargs are in the identity. A block pinned
+        one chooses whether root kwargs are in the identity. A datablock pinned
         here keeps exactly the rendering it had, relocatable or not.
 
-        An explicit *legacy* wins, and propagates to nested blocks, so a whole
+        An explicit *legacy* wins, and propagates to nested datablocks, so a whole
         subtree renders one way.
         """
         if legacy is not None:
@@ -7041,8 +7061,8 @@ class Datablock:
             resolved_paths = paths
 
         if target_entry is not None and (resolved_paths is None or not isinstance(resolved_paths, dict)):
-            target_block = target_entry.inst()
-            resolved_paths = target_block.paths()
+            target_datablock = target_entry.inst()
+            resolved_paths = target_datablock.paths()
 
         if resolved_paths is None:
             raise ValueError(f"redirect failed: could not resolve paths for {self.redirect!r}")
@@ -7051,8 +7071,8 @@ class Datablock:
 
         if code_of_target is not None and target_entry is not None:
             code_of_source = self.write_journal_entry(event='redirect:target', note=code_of_target)
-            target_block = target_entry.inst()
-            target_block.write_journal_entry(event='redirection:target', note=code_of_source)
+            target_datablock = target_entry.inst()
+            target_datablock.write_journal_entry(event='redirection:target', note=code_of_source)
 
     def _find_journal_entry_by_code_(self, code: str):
         try:
@@ -7277,10 +7297,10 @@ class Datablock:
             return fsspec.callbacks.NoOpCallback()
         return fsspec.callbacks.TqdmCallback(tqdm_kwargs=dict(desc=desc, unit='B', unit_scale=True))
 
-    def _iter_var_blocks_(self, exemptions_attr=None, skip_callback=None):
+    def _iter_var_datablocks_(self, exemptions_attr=None, skip_callback=None):
         """Yield (key, Datablock) pairs from self.var that are not in the given exemptions list.
 
-        A list, tuple or dict of Datablocks yields each, keyed by its path (`_var_blocks_`); an exemption names the field.
+        A list, tuple or dict of Datablocks yields each, keyed by its path (`_var_datablocks_`); an exemption names the field.
         """
         exemptions = self._tree_skips_(exemptions_attr) if exemptions_attr else set()
         for s in self.spec.keys():
@@ -7288,7 +7308,7 @@ class Datablock:
                 if skip_callback:
                     skip_callback(s)
                 continue
-            yield from _var_blocks_(s, getattr(self.var, s))
+            yield from _var_datablocks_(s, getattr(self.var, s))
 
     def _tree_skips_(self, attr):
         """The spec keys *attr* exempts, as a set, refusing what cannot be one.
@@ -7327,7 +7347,7 @@ class Datablock:
 
     @property
     def _redirected_paths_(self):
-        """Active redirection paths for this block, loaded from .redirection/paths.yaml or journal."""
+        """Active redirection paths for this datablock, loaded from .redirection/paths.yaml or journal."""
         if not getattr(self, 'redirect', False):
             return None
         if '__redirected_paths__' in self.__dict__:
@@ -7362,7 +7382,7 @@ class Datablock:
         """*paths*, re-keyed by *topic_map* -- which reads mine -> theirs.
 
         Topics line up by name to begin with, as they would with no map at all;
-        `{'out': 'output'}` then says this block's `out` is that entry's
+        `{'out': 'output'}` then says this datablock's `out` is that entry's
         `output`, so the entry's `output` path also comes back under `out`.
         Every topic the map does not mention is untouched.
 
@@ -7379,14 +7399,14 @@ class Datablock:
         # read as it would unredirected -- which `path` already does for a
         # topic with no redirected path. Without it a redirection takes over
         # every topic the other side happens to record, which is right when the
-        # other side IS this block elsewhere, and wrong when it is a narrower
-        # block this one has grown past.
+        # other side IS this datablock elsewhere, and wrong when it is a narrower
+        # datablock this one has grown past.
         if topics is not None:
             wanted = set(self._toplevel_topics_(topics))
             native_topics = [t for t in native_topics if t in wanted] or None
             if native_topics is None:
                 self.log.warning(
-                    f"redirection: topics={list(topics)!r} names none of this block's "
+                    f"redirection: topics={list(topics)!r} names none of this datablock's "
                     f"topics {self.topics()!r}; nothing is redirected"
                 )
                 return {}
@@ -7420,15 +7440,15 @@ class Datablock:
                 if mine not in native_topics:
                     self.log.warning(
                         f"redirection: topic_map specifies {mine!r} -> {theirs!r}, but {mine!r} "
-                        f"is not a topic of this block; ignoring it"
+                        f"is not a topic of this datablock; ignoring it"
                     )
         return mapped
 
     def _redirect_path_(self, *topicpath):
-        """The path this block's *topicpath* is redirected to, or None.
+        """The path this datablock's *topicpath* is redirected to, or None.
 
         None whenever there is no redirection, or it records nothing for this
-        topic -- which leaves `path` to answer with this block's own, so a
+        topic -- which leaves `path` to answer with this datablock's own, so a
         partial redirection redirects only what it names.
         """
         if len(topicpath) > 0 and str(topicpath[0]).startswith('.'):
@@ -7450,7 +7470,7 @@ class Datablock:
 
         A directory topic IS its path; a file topic's directory is the parent of
         the file it was redirected to -- which is what makes `ls`, `list`
-        and `size` describe the redirected-to data rather than this block's
+        and `size` describe the redirected-to data rather than this datablock's
         empty one, since all three resolve through here.
         """
         redirected = self._redirect_path_(*topicpath)
@@ -7464,8 +7484,8 @@ class Datablock:
             return redirected
         return os.path.dirname(redirected)
 
-    def _find_block_redirection_yaml_(self, topic: str, path: str) -> str | None:
-        """Find the .redirection/paths.yaml for the block owning *path*, or None."""
+    def _find_datablock_redirection_yaml_(self, topic: str, path: str) -> str | None:
+        """Find the .redirection/paths.yaml for the datablock owning *path*, or None."""
         parts = [p for p in str(topic).split('/') if p]
         max_levels = len(parts) + 1
         d = os.path.dirname(path)
@@ -7495,7 +7515,7 @@ class Datablock:
             visited = set()
             while curr_path and curr_path not in visited:
                 visited.add(curr_path)
-                red_yaml = self._find_block_redirection_yaml_(topic, curr_path)
+                red_yaml = self._find_datablock_redirection_yaml_(topic, curr_path)
                 if red_yaml is None:
                     break
                 try:
@@ -7612,11 +7632,11 @@ class Datablock:
         return a == b or a.startswith(b + '/') or b.startswith(a + '/')
 
     def _journal_hashdirpath_(self):
-        """The directory holding THIS block's journal entries, and no others."""
+        """The directory holding THIS datablock's journal entries, and no others."""
         return BuildJournal.dirpath(self, 'journal')
 
     def _recorded_redirection_(self, journal=None):
-        """The latest redirection recorded for this block's hash, or None.
+        """The latest redirection recorded for this datablock's hash, or None.
 
         Latest, because a redirection is a correction and the newest one is the
         one still meant.
@@ -7880,7 +7900,7 @@ class Datablock:
             self._UNSAFE_copy_fs_(src_path=src_path, dst_path=dst_path, recursive=False)
 
     def _worker_parallelization_(self) -> str | None:
-        """What this block's work off its devices runs on: *worker_parallelization*, else *parallelization*.
+        """What this datablock's work off its devices runs on: *worker_parallelization*, else *parallelization*.
 
         None when neither is given. The work on its devices -- a `Datastack`'s
         `devices` -- is *device_parallelization*'s; see `Datastack`.
@@ -8151,10 +8171,10 @@ class Datablock:
         return var
 
     def _adopt_(self, child, *, keyby: bool = False):
-        """Hand *child* what it should inherit from this block.
+        """Hand *child* what it should inherit from this datablock.
 
         Called by the framework AFTER the user's hook returns, so a subclass
-        that only overrides `__block__` never has to think about it.
+        that only overrides `__datablock__` never has to think about it.
         """
         kw = {'tree': self.tree, 'pipeline': self.pipeline}
         if keyby and self._keyby_given_():
@@ -8162,12 +8182,12 @@ class Datablock:
         return child.set(**kw)
 
     def _keyby_given_(self) -> bool:
-        """Whether this block's keyby is one it was given, rather than its class's KEYBY.
+        """Whether this datablock's keyby is one it was given, rather than its class's KEYBY.
 
-        What decides whether a stack hands its keyby to its blocks: a table at
+        What decides whether a stack hands its keyby to its datablocks: a table at
         its default leaves each tablet its own KEYBY, so a tablet's
         path is the same built by the table and read back by `tablet(i)`.
-        Judged by value, not by how the block was constructed, so a pickled
+        Judged by value, not by how the datablock was constructed, so a pickled
         or re-quoted stack, which always spells its keyby, says the same.
         """
         return self.keyby != type(self).KEYBY
@@ -8186,7 +8206,7 @@ class Datablock:
     def _identity_rootkwargs_(self):
         """The root kwargs as a LEGACY signature renders them -- spelled `url=`, as it always was.
 
-        A block built under LEGACY_SIGNATURE or LEGACY_NORM carries its root
+        A datablock built under LEGACY_SIGNATURE or LEGACY_NORM carries its root
         kwargs in its identity, so the text `url=...` is in its hash, and the
         rename to datalake may not reach it.
         """
@@ -8207,11 +8227,11 @@ class Datablock:
             # one into a recorded quote would have inst() rejoin a tree that is over.
             if k not in ['datalake', 'url', 'anchor', 'hash', 'spec', 'tree', 'pipeline',
                          '__redirected_paths__']
-            # None means "ask the class", which is what every block that never
+            # None means "ask the class", which is what every datablock that never
             # mentioned the feature says -- and saying it out loud in every
-            # quote() would move the recorded text of blocks that have nothing
+            # quote() would move the recorded text of datablocks that have nothing
             # to do with specializations.
-            and not (k in ('use_specializations', 'SPECIALIZATIONS', 'TABLET_SPECIALIZATIONS', 'BLOCK_SPECIALIZATIONS',
+            and not (k in ('use_specializations', 'SPECIALIZATIONS', 'TABLET_SPECIALIZATIONS', 'DATABLOCK_SPECIALIZATIONS',
                            'description') and v is None)
         }
         self.log.detailed(f"{self.anchor}: _tailkwargs_: {tailkwargs=}")
@@ -8262,7 +8282,7 @@ class Datablock:
     def _cite_chunks_(self, specline, indent):
         """Render a nested specline as indented implicit-concatenation chunks.
 
-        A nested block lives in the spec as a STRING, so putting real newlines
+        A nested datablock lives in the spec as a STRING, so putting real newlines
         in it only makes the outer repr() show `\\n` escapes -- unreadable in a
         different way from one 4000-character line. Python's implicit string
         concatenation escapes that bind: `('a' 'b')` is one string, so the
@@ -8294,7 +8314,7 @@ class Datablock:
     def _tag_first_(tailkwargs) -> dict:
         """`{'tag': tag}` from *tailkwargs* when it is set, else `{}`: what quote and cite render before `spec`.
 
-        A tag names the block for a reader -- `gigapath_deep_feature_clip` --
+        A tag names the datablock for a reader -- `gigapath_deep_feature_clip` --
         where its spec, often dozens of entries, says how it was made; ahead
         of the spec it is read first, rather than found under it. Unset, it is
         left where it was.
@@ -8302,11 +8322,77 @@ class Datablock:
         tag = tailkwargs.get('tag')
         return {'tag': tag} if tag is not None else {}
 
+    def _cite_container_(self,
+                         value,
+                         lead: str,
+                         indent: str,
+                         *,
+                         pretty: bool,
+                         tailkwargs: bool) -> list:
+        """The lines of `cite` for *value*, a container of datablocks: its bracket after *lead*, each element on a line of its own.
+
+        A datablock element is its cite block, indented a level deeper than
+        *indent*; a container holding datablocks is laid out the same way;
+        anything else is its repr. The closing bracket is back at *indent*.
+        """
+        IND = '    '
+        inner = indent + IND
+        opening, closing = {list: ('[', ']'), tuple: ('(', ')'), dict: ('{', '}')}[type(value)]
+        items = value.items() if isinstance(value, dict) else ((None, x) for x in value)
+        lines = [f"{lead}{opening}"]
+        for k, x in items:
+            head = f"{inner}{k!r}: " if k is not None else inner
+            if isinstance(x, Datablock):
+                rendered = x.cite(deslash=0, pretty=pretty, tailkwargs=tailkwargs, _indent=inner)
+                lines.append(f"{head}{rendered},")
+            elif self._container_term_(x, repr) is not None:
+                lines.extend(self._cite_container_(x, head, inner, pretty=pretty, tailkwargs=tailkwargs))
+            else:
+                lines.append(f"{head}{x!r},")
+        lines.append(f"{indent}{closing},")
+        return lines
+
+    @staticmethod
+    def _container_term_(value, render) -> 'str | None':
+        """*value*, a tuple, list or dict holding datablocks at any depth, as the text of that container -- or None.
+
+        Each datablock element is written as *render* writes it, `$fqcn(...)`,
+        sigil and all, every other element as its repr: `($X(...), $X(...))`.
+        `databits.quote_spec` reads such a container back with its datablock
+        elements as the speclines they are, which the datablock evaluates as
+        it evaluates any spec. Returned as a `_ContainerTerm_`, which
+        `_render_call_` writes as it stands.
+        """
+        def holds(v):
+            if isinstance(v, Datablock):
+                return True
+            if isinstance(v, (list, tuple)):
+                return any(holds(x) for x in v)
+            if isinstance(v, dict):
+                return any(holds(x) for x in v.values())
+            return False
+
+        def term(v):
+            if isinstance(v, Datablock):
+                return render(v)
+            if isinstance(v, (list, tuple)) and holds(v):
+                body = ', '.join(term(x) for x in v)
+                if isinstance(v, list):
+                    return f"[{body}]"
+                return f"({body},)" if len(v) == 1 else f"({body})"
+            if isinstance(v, dict) and holds(v):
+                return '{' + ', '.join(f"{k!r}: {term(x)}" for k, x in v.items()) + '}'
+            return repr(v)
+
+        if type(value) not in (list, tuple, dict) or not holds(value):
+            return None
+        return _ContainerTerm_(term(value))
+
     def _render_call_(self, kwargs, *, pretty: bool, deslash: int, dollar: bool) -> str:
         """`fqcn(k=v, ...)` for *kwargs*: the rendering `quote` and `repr` share.
 
         Evaluable (*dollar*), a spec value that is a `$` specline -- a nested
-        block's quote, or `$dbx.getenv('X')` -- is written bare,
+        datablock's quote, or `$dbx.getenv('X')` -- is written bare,
         `'upstream': X(...)`, not as a string (`databits.bare_specline`):
         held as a string, it is escaped once more at every level of nesting.
         `databits.eval` reads it back as the specline string it was.
@@ -8315,6 +8401,8 @@ class Datablock:
             return repr(x) if isinstance(x, str) else x
 
         def specval(v):
+            if isinstance(v, _ContainerTerm_):
+                return str(v)
             bare = databits.bare_specline(v) if dollar else None
             return bare if bare is not None else repr(v)
 
@@ -8339,7 +8427,7 @@ class Datablock:
             # Do NOT pformat the joined string: pformat(str) returns that
             # string's *repr*, which turns the whole argument list into one
             # quoted positional ("takes 1 positional argument but 2 were
-            # given"). Nested blocks are quoted NON-pretty (the defaults
+            # given"). Nested datablocks are quoted NON-pretty (the defaults
             # above), because a nested specline is stored as a string value and
             # the outer repr would escape its newlines to backslash-n -- which
             # `deslash` then strips to a bare "n", corrupting the specline.
@@ -8485,7 +8573,7 @@ class Datablock:
         `literal_eval` reconstructs it exactly -- an `int` comes back an
         `int`, not the substring `'256'`. This is the read-side
         counterpart for anything holding a rendered signature rather than the
-        block, such as a journal row.
+        datablock, such as a journal row.
 
         Falls back to `_structure_signatureval_` when the text does not parse,
         which is the legacy rendering and anything carrying a specline.
@@ -8513,11 +8601,66 @@ class Datablock:
             if parsed:
                 return {k: cls._structure_signatureval_(v) for k, v in parsed.items()}
             return value
+        held = cls._signature_datablocks_(text)
+        if held is not None:
+            return [cls._structure_signatureval_(item) for item in held]
+        spec = cls._signature_datablock_spec_(text)
+        if spec is not None:
+            return spec
         if cls._is_signaturestr_(text):
             parsed = Datablock._parse_signature_(text)
             if parsed:
                 return {k: cls._structure_signatureval_(v) for k, v in parsed.items()}
         return value
+
+    @classmethod
+    def _signature_datablocks_(cls, text: str):
+        """The items of *text*, a recorded tuple or list that holds a datablock, each as its own text; else None.
+
+        A tuple of datablocks was recorded as one string, `(fqcn(...),
+        fqcn(...))`, and reads as a signature -- nothing precedes its first
+        `(` -- so it used to be split at the first `=`, inside the first
+        element's `spec=`. Entered item by item instead, it lines up with the
+        list of specs the same field records now. A sequence of plain values
+        is left whole, as it reads whole.
+        """
+        try:
+            node = ast.parse(text.strip(), mode='eval').body
+        except (SyntaxError, ValueError, MemoryError, RecursionError):
+            return None
+        if not isinstance(node, (ast.Tuple, ast.List)):
+            return None
+        items = [ast.unparse(item) for item in node.elts]
+        return items if any(cls._signature_datablock_spec_(item) is not None for item in items) else None
+
+    @classmethod
+    def _signature_datablock_spec_(cls, text: str):
+        """The spec of *text*, a datablock as `Datablock.__repr__` writes it, structured; else None.
+
+        A nested datablock is its spec, and nothing else: its operational
+        keywords -- `tag`, `info`, `keyby`, `redirect`, the rest -- are not
+        part of what it is. `_REPR_KEYWORDS_` tells a repr from an ordinary
+        call, which is a signature and parsed as one. Every value a repr
+        holds is the REPR of that value, quoted once more than the same field
+        recorded as a spec is, so each is read back: else the two sides of a
+        difference read as differing when they do not.
+        """
+        try:
+            node = ast.parse(text.strip(), mode='eval').body
+        except (SyntaxError, ValueError, MemoryError, RecursionError):
+            return None
+        if not (isinstance(node, ast.Call) and _REPR_KEYWORDS_ <= {kw.arg for kw in node.keywords}):
+            return None
+        spec = next((kw.value for kw in node.keywords if kw.arg == 'spec'), None)
+        if not isinstance(spec, ast.Dict):
+            return None
+        out = {}
+        for key, value in zip(spec.keys, spec.values):
+            held = ast.unparse(value)
+            inner = cls._unquote_str_(held)
+            structured = cls._structure_signatureval_(inner if inner is not None else held)
+            out[cls._literal_(ast.unparse(key))] = cls._literal_(structured)
+        return out
 
 
     def _journal_entry_(self, journal: dict) -> 'BuildJournalEntry':
@@ -8549,14 +8692,14 @@ class Datablock:
         The structured counterpart of `_topics_signature_`: one entry per
         leaf, keyed by its `'/'`-joined path, valued by the text that follows
         the `=` in that leaf's segment -- `ABSENT` for a list-`TOPICS`
-        entry, whose segment has no `=` at all. None for a block that declares
+        entry, whose segment has no `=` at all. None for a datablock that declares
         no topics, which is the `topics:None` segment and NOT the same as the
         empty map of `TOPICS = {}`.
         """
         if isinstance(topics, dict):
             out = {}
             # The era of the declaration in hand, which for the other side of a
-            # difftopics() is not necessarily this block's own.
+            # difftopics() is not necessarily this datablock's own.
             modern = self._modern_topics_(topics)
 
             def walk(node, prefix):
@@ -8576,7 +8719,7 @@ class Datablock:
     def _other_topics_(self, other_topics, journal):
         """The other side of a `difftopics`, as `(segments, map)`.
 
-        Accepts a live block, a journal entry, a `TOPICS` declaration, or the
+        Accepts a live datablock, a journal entry, a `TOPICS` declaration, or the
         `str(dict)` a journal records one as.
         """
         if other_topics is ABSENT:
@@ -8586,9 +8729,9 @@ class Datablock:
         if isinstance(other_topics, Datablock):
             return other_topics._topics_signature_(), other_topics._topic_map_(getattr(other_topics, 'TOPICS', None))
         if isinstance(other_topics, BuildJournalEntry):
-            # A journal records a list-TOPICS block as a mapping of DIRTOPIC,
+            # A journal records a list-TOPICS datablock as a mapping of DIRTOPIC,
             # so the two render alike from an entry even though they do not from
-            # the blocks themselves. Compare two LIVE blocks to see that one.
+            # the datablocks themselves. Compare two LIVE datablocks to see that one.
             other_topics = other_topics.pretty.TOPICS
         elif isinstance(other_topics, str):
             other_topics = literal_topics(other_topics)
@@ -8605,9 +8748,9 @@ class Datablock:
     def _topics_signature_(self, topics=None, *, declared=None):
         """The topic segments of `signature`, in the order it joins them.
 
-        The one rendering of a block's topics into its identity: `signature`
+        The one rendering of a datablock's topics into its identity: `signature`
         and `supersignature` join what this returns, and `difftopics`
-        compares it. Two blocks whose signatures differ only in their topics are
+        compares it. Two datablocks whose signatures differ only in their topics are
         exactly the two whose `_topics_signature_()` differ -- which is what makes
         the diff answer the question the hash asks.
         """
@@ -8616,8 +8759,8 @@ class Datablock:
         if declared is not None:
             if isinstance(declared, (list, tuple)):
                 return tuple(f"topic:{topic}" for topic in declared)
-            # A narrower block's own declaration: ITS nodes, in ITS order, in ITS
-            # era -- a sentinel renders bare, as it did when that block was built.
+            # A narrower datablock's own declaration: ITS nodes, in ITS order, in ITS
+            # era -- a sentinel renders bare, as it did when that datablock was built.
             modern = self._modern_topics_(declared)
             return tuple(f"topic:{'/'.join(tp)}={self._topictext_(node, modern)}"
                          for tp, node in self._declared_leaves_(declared))
@@ -8650,7 +8793,7 @@ class Datablock:
         """The leaves of *topics*, in the order *topics* gives them.
 
         The order is the caller's, not this class's: a specialization names the
-        topics in the order the narrower block declared them, and that order is
+        topics in the order the narrower datablock declared them, and that order is
         in the identity being reconstructed. A group expands to its own leaves,
         in ITS declaration order, which is the only order it has.
 
@@ -8675,8 +8818,8 @@ class Datablock:
         """
         if isinstance(value, Datablock):
             return value._typed_specdict_()
-        if _var_blocks_(key, value):
-            return _map_var_blocks_(key, value, lambda _, block: block._typed_specdict_())
+        if _var_datablocks_(key, value):
+            return _map_var_datablocks_(key, value, lambda _, dblk: dblk._typed_specdict_())
         if self.is_specline(value):
             try:
                 evaluated = databits.eval(value)
@@ -8685,7 +8828,7 @@ class Datablock:
             return (evaluated._typed_specdict_()
                     if isinstance(evaluated, Datablock) else value)
         if '.' in key:
-            # An entry of a nested block's spec: compared as given, since the
+            # An entry of a nested datablock's spec: compared as given, since the
             # annotation it would be coerced toward is the nested class's.
             return value
         return self._coerce_to_annotation_(value, self.VAR.__dataclass_fields__[key].type)
@@ -8701,17 +8844,17 @@ class Datablock:
         return node
 
     def _specialization_topics_(self, specialization) -> 'Topics | tuple':
-        """The narrower block's TOPICS declaration: its own, or -- for `topics=SAME` -- this block's."""
+        """The narrower datablock's TOPICS declaration: its own, or -- for `topics=SAME` -- this datablock's."""
         return self.TOPICS if specialization.topics is SAME else specialization.topics
 
     def _specialization_mismatch_(self, specialization):
-        """Why *specialization* does not describe this block, or None if it does.
+        """Why *specialization* does not describe this datablock, or None if it does.
 
         A pin naming a field this class does not have, or a topic it reads that
         it does not declare, RAISES rather than reporting a mismatch: that is a
         mistake in the declaration, and a declaration that quietly never matches
         is the one failure this feature cannot afford. A topic the narrower
-        block declared and this one no longer does is named in its identity and
+        datablock declared and this one no longer does is named in its identity and
         never read -- left out of `redirect_topics` -- and is no mistake.
         """
         fields = self.VAR.__dataclass_fields__
@@ -8720,7 +8863,7 @@ class Datablock:
             raise ValueError(
                 f"{self.__class__.__name__}.SPECIALIZATIONS: {specialization!r} pins "
                 f"{unknown}, which {self.VAR.__name__} does not declare. A pin names a "
-                f"VAR field this class has and the narrower block did not."
+                f"VAR field this class has and the narrower datablock did not."
             )
         named = [f for k, by in (getattr(specialization, 'determined', None) or {}).items() for f in (k, *by)]
         unknown = [f for f in named if f.split('.')[0] not in fields]
@@ -8736,20 +8879,20 @@ class Datablock:
         for k, v in specialization.spec.items():
             mine, pinned = self._spec_entry_(typed, k), self._specialization_pin_(k, v)
             if mine is ABSENT:
-                # A dotted pin into a nested block this one does not hold --
-                # a collator left None, say: a different block, not a bad pin.
-                return (f"it pins {k}={pinned!r}, and this block's spec holds no {k!r}")
+                # A dotted pin into a nested datablock this one does not hold --
+                # a collator left None, say: a different datablock, not a bad pin.
+                return (f"it pins {k}={pinned!r}, and this datablock's spec holds no {k!r}")
             if repr(mine) != repr(pinned):
-                return (f"it is for {k}={pinned!r} and this block has {k}={mine!r}, "
-                        f"so it describes a different block -- which is what a pin is "
+                return (f"it is for {k}={pinned!r} and this datablock has {k}={mine!r}, "
+                        f"so it describes a different datablock -- which is what a pin is "
                         f"for, and not something to fix here")
         if (self.get_hash(specialization) == self.hash
                 and self._specialization_anchor_(specialization) == self.anchor
                 and not self._filed_elsewhere_(specialization)):
             # Under another anchor, or filed under a tag, the same identity is the point: the
-            # block as it was built before its class was renamed, or before it was filed as it is.
-            return ("it reconstructs this block's own identity -- it drops no field, "
-                    "no topic and no version, so there is no narrower block to read")
+            # datablock as it was built before its class was renamed, or before it was filed as it is.
+            return ("it reconstructs this datablock's own identity -- it drops no field, "
+                    "no topic and no version, so there is no narrower datablock to read")
         return None
 
     def _specialization_journal_(self, journal, specialization):
@@ -8771,7 +8914,7 @@ class Datablock:
         """`{topic: path}` for *specialization*, from the journal, or None.
 
         The entry is looked up by the reconstructed hash -- there is no other
-        handle on the narrower block -- and its recorded paths are taken, cut
+        handle on the narrower datablock -- and its recorded paths are taken, cut
         down to the topics the specialization names. None when no entry has
         that hash, or when the paths it records are not there any more: a
         specialization that resolves to missing data has not resolved, and the
@@ -8806,7 +8949,7 @@ class Datablock:
             return None
         if len(j) == 0:
             note(f"the journal under {anchor!r} holds no entry at all for hash {h}, "
-                 f"so the narrower block was never built "
+                 f"so the narrower datablock was never built "
                  f"{'here' if anchor == self.anchor else 'under that anchor'}")
             return None
         candidates = 0
@@ -8874,40 +9017,66 @@ class Datablock:
         _, _, skipped = note.partition(self._COPY_SKIPPED_)
         return set(recorded if isinstance(recorded, dict) else ()) - {t for t in skipped.split(', ') if t}
 
-    def _type_entries_(self, specialization=None, *, with_block: bool = True) -> dict:
-        """Entries of this block's type beyond its signature, version and topics: `{name: text}`.
+    @staticmethod
+    def _render_signature_(signature) -> str:
+        """*signature*, `signature()`'s dict, as `signaturestr` renders it: `(<root kwargs>, spec={...})`.
+
+        Text -- a LEGACY_TYPING signature, which `identity` keeps as its text -- is already rendered.
+        """
+        if isinstance(signature, str):
+            return signature
+        root = ''.join(f"{k}={v!r}, " for k, v in signature.items() if k != 'spec')
+        return f"({root}spec={signature['spec']!r})"
+
+    @classmethod
+    def _render_identity_(cls, identity, *, deslash: bool = False) -> str:
+        """*identity*, `identity()`'s dict, as the text `hash` is the sha256 of.
+
+        Its parts joined by `/`: the signature, then each of the class's entries
+        as `name=text` (a stack's `DATABLOCK=`), then `version=`, then the topics.
+        """
+        #CAUTION! Changing this code moves the hash of every datablock built.
+        entries = {k: v for k, v in identity.items() if k not in ('signature', 'version', 'topics')}
+        text = os.path.join(cls._render_signature_(identity['signature']),
+                            *(f"{k}={v}" for k, v in entries.items()),
+                            f"version={identity['version']}",
+                            *identity['topics'])
+        return text.replace('\\', '') if deslash else text
+
+    def _identity_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
+        """Entries of this datablock's type beyond its signature, version and topics: `{name: text}`.
 
         Rendered `name=text`, after the signature and before the version --
         so, like everything in the type, they are identity. None here; a
-        Datastack names its BLOCK, a Datatable its TABLET.
+        Datastack names its DATABLOCK, a Datatable its TABLET.
         """
         return {}
 
     def _specialization_anchor_(self, specialization):
-        """The anchor whose journal *specialization*'s narrower block is looked for in."""
+        """The anchor whose journal *specialization*'s narrower datablock is looked for in."""
         return self.anchor if specialization.anchor is SAME else specialization.anchor
 
     def _filed_elsewhere_(self, specialization) -> bool:
-        """Whether *specialization* names a tag its past was filed under that is not where this block is filed.
+        """Whether *specialization* names a tag its past was filed under that is not where this datablock is filed.
 
-        Another tag; or this block's own, when this block is not filed under its tag -- a
+        Another tag; or this datablock's own, when this datablock is not filed under its tag -- a
         tablet filed under its tag until its class came to be filed by hash.
         """
         tag = getattr(specialization, 'tag', None)
         return tag is not None and (tag != self.tag or self.keyby not in BuildJournal._TAG_KEYBYS_)
 
     def _specialization_tag_(self, specialization) -> str | None:
-        """The tag *specialization*'s narrower block was filed under: its own, when it names one, else this block's."""
+        """The tag *specialization*'s narrower datablock was filed under: its own, when it names one, else this datablock's."""
         tag = getattr(specialization, 'tag', None)
         return tag if tag is not None else self.tag
 
     def _hash_journal_(self, specialization, *, fallback: bool = True):
-        """*specialization*'s narrower block's journal entries, for a block with no journal handed down.
+        """*specialization*'s narrower datablock's journal entries, for a datablock with no journal handed down.
 
-        Read from that block's own directory -- `BuildJournal.read_hash` --
-        rather than the whole of its anchor's journal, every block's entries,
-        which is what one block resolving its specialization used to read. The
-        whole journal, read once per instance, when that block is not filed
+        Read from that datablock's own directory -- `BuildJournal.read_hash` --
+        rather than the whole of its anchor's journal, every datablock's entries,
+        which is what one datablock resolving its specialization used to read. The
+        whole journal, read once per instance, when that datablock is not filed
         where its tag and version say.
         """
         anchor = self._specialization_anchor_(specialization)
@@ -8920,9 +9089,9 @@ class Datablock:
         return self._journal_under_(anchor)
 
     def _past_recorded_(self, specialization) -> bool:
-        """Whether the journal holds any entry -- a build, an adoption -- for *specialization*'s identity of this block.
+        """Whether the journal holds any entry -- a build, an adoption -- for *specialization*'s identity of this datablock.
 
-        Read by hash alone (`BuildJournal.read_hash`): a nested block's pasts
+        Read by hash alone (`BuildJournal.read_hash`): a nested datablock's pasts
         are many, and the whole of an anchor's journal is not read for each.
         """
         anchor = self._specialization_anchor_(specialization)
@@ -8938,9 +9107,9 @@ class Datablock:
     def _journal_under_(self, anchor, journal=None, **filter_kwargs):
         """The entries journalled under *anchor*, from *journal* when it holds any.
 
-        A journal handed down is this block's anchor's -- unless a stack merged
-        the other anchors its blocks' specializations name into it, which is
-        what spares each block a read of its own. Otherwise *anchor*'s journal
+        A journal handed down is this datablock's anchor's -- unless a stack merged
+        the other anchors its datablocks' specializations name into it, which is
+        what spares each datablock a read of its own. Otherwise *anchor*'s journal
         is read here, once per instance: kept on it, never in its state.
         """
         if isinstance(journal, dict):
@@ -8968,25 +9137,25 @@ class Datablock:
         return [tp[0] if isinstance(tp, (tuple, list)) else tp for tp in topics]
 
     def _specializing_(self):
-        """Whether this block may consult its pasts at all: its `SPECIALIZATIONS`, or its nested blocks'."""
+        """Whether this datablock may consult its pasts at all: its `SPECIALIZATIONS`, or its nested datablocks'."""
         return bool(getattr(self, 'redirect', False)
                     and getattr(self, 'use_specializations', False)
                     and self._specialization_variants_())
 
     # The most compositions `_composed_` makes of one specialization with its
-    # nested blocks' pasts; past it, the rest are not tried, and that is said.
+    # nested datablocks' pasts; past it, the rest are not tried, and that is said.
     MAX_SPECIALIZATION_VARIANTS = 256
 
     def _specialization_variants_(self) -> list:
-        """Every specialization this block looks for its past through, in the order it tries them.
+        """Every specialization this datablock looks for its past through, in the order it tries them.
 
         Its declared `SPECIALIZATIONS` first, exactly as before -- then
-        each again with its nested blocks rendered as they were, and, when a
-        nested block has a past, this block's own fields as they are around
-        it. A nested block's past is ITS OWN business: its own specializations,
-        composed with its own nested blocks' in turn (`_nested_pasts_`). So a
+        each again with its nested datablocks rendered as they were, and, when a
+        nested datablock has a past, this datablock's own fields as they are around
+        it. A nested datablock's past is ITS OWN business: its own specializations,
+        composed with its own nested datablocks' in turn (`_nested_pasts_`). So a
         rename is declared once, by the class whose field it is, and every
-        block holding one of its instances can find what it built before.
+        datablock holding one of its instances can find what it built before.
         """
         cached = self.__dict__.get('_specialization_variants_cache_')
         if cached is not None:
@@ -9000,15 +9169,15 @@ class Datablock:
         self.__dict__['_specialization_variants_cache_'] = variants
         return variants
 
-    def _nested_var_blocks_(self) -> list:
-        """`(field, block)` for each VAR field holding a block -- itself, or a specline that denotes one -- and
-        `(path, block)` for each block in a list, tuple or dict a field holds, recursively (`_var_blocks_`)."""
+    def _nested_var_datablocks_(self) -> list:
+        """`(field, datablock)` for each VAR field holding a datablock -- itself, or a specline that denotes one -- and
+        `(path, datablock)` for each datablock in a list, tuple or dict a field holds, recursively (`_var_datablocks_`)."""
         out = []
         spec = self.spec if isinstance(getattr(self, 'spec', None), dict) else {}
         for k in self.VAR.__dataclass_fields__:
             value = getattr(self.var, k)
-            if _var_blocks_(k, value):
-                out.extend(_var_blocks_(k, value))
+            if _var_datablocks_(k, value):
+                out.extend(_var_datablocks_(k, value))
             elif self.is_specline(spec.get(k, value)):
                 try:
                     evaluated = databits.eval(spec.get(k, value))
@@ -9019,10 +9188,10 @@ class Datablock:
         return out
 
     def _pins_match_(self, specialization) -> bool:
-        """Whether *specialization*'s pins hold for this block -- what decides that a past was this block's.
+        """Whether *specialization*'s pins hold for this datablock -- what decides that a past was this datablock's.
 
-        Its determined fields, and what determines them, must be this block's fields too: a
-        claim about fields it does not have is about some other block.
+        Its determined fields, and what determines them, must be this datablock's fields too: a
+        claim about fields it does not have is about some other datablock.
         """
         fields, typed = self.VAR.__dataclass_fields__, self._typed_specdict_()
         for k, by in (getattr(specialization, 'determined', None) or {}).items():
@@ -9033,17 +9202,17 @@ class Datablock:
                    for k, v in specialization.spec.items())
 
     def _nested_pasts_(self, _memo=None) -> list:
-        """How this block rendered inside another before, besides as it is now: one Specialization each.
+        """How this datablock rendered inside another before, besides as it is now: one Specialization each.
 
         Its own specializations whose pins hold for it, each composed with its
-        nested blocks' pasts; and its own fields as they are, around a nested
-        block's past. Distinct renderings only, none the same as now -- a past
+        nested datablocks' pasts; and its own fields as they are, around a nested
+        datablock's past. Distinct renderings only, none the same as now -- a past
         differing only in version or topics renders the same here, since a
-        nested block renders as its spec alone.
+        nested datablock renders as its spec alone.
         """
         memo = {} if _memo is None else _memo
-        # By identity, not id(): the nested blocks asked are mostly evaluated
-        # from speclines and dropped, and a dropped block's id is soon another's.
+        # By identity, not id(): the nested datablocks asked are mostly evaluated
+        # from speclines and dropped, and a dropped datablock's id is soon another's.
         key = (self.anchor, self.hash)
         if key in memo:
             return memo[key]
@@ -9061,11 +9230,11 @@ class Datablock:
                 if text in seen:
                     continue
                 if self.topics() and not self._past_recorded_(variant):
-                    # A block that stores something was built, or adopted,
+                    # A datablock that stores something was built, or adopted,
                     # under each identity it ever rendered as: one with no
                     # entry is a combination of pasts that never was. Offered
                     # anyway, every such combination multiplies with every
-                    # other nested block's, and the cap cuts off the real one.
+                    # other nested datablock's, and the cap cuts off the real one.
                     continue
                 seen.add(text)
                 pasts.append(variant)
@@ -9073,7 +9242,7 @@ class Datablock:
         return pasts
 
     def _composed_(self, specialization, memo):
-        """*specialization* -- None for this block's own fields as they are -- with each choice of its nested blocks' pasts.
+        """*specialization* -- None for this datablock's own fields as they are -- with each choice of its nested datablocks' pasts.
 
         Yields None for "as it is now" with nothing nested changed.
         """
@@ -9082,7 +9251,7 @@ class Datablock:
             return
         # A field this specialization reaches into -- a dotted pin or move --
         # renders its own fields as they are now: the specialization spells them.
-        # The blocks nested in it may still render as they were: its pasts that
+        # The datablocks nested in it may still render as they were: its pasts that
         # rename and pin nothing, only nest -- a part's partition, moved out of its
         # map, as the partition rendered before its table's identity changed.
         reached = {p.split('.')[0] for p in [*(specialization.spec if specialization else ()),
@@ -9090,15 +9259,15 @@ class Datablock:
                    if '.' in p}
         only_nesting = lambda p: not p.spec and not p.redirect_vars and not p.determined
         choices = [(k, [None, *(p for p in b._nested_pasts_(memo) if _var_field_(k) not in reached or only_nesting(p))])
-                   for k, b in self._nested_var_blocks_()]
+                   for k, b in self._nested_var_datablocks_()]
         choices = [(k, c) for k, c in choices if len(c) > 1]
         names = [k for k, _ in choices]
         base = specialization if specialization is not None else self.Specialization(
-            spec={}, topics=SAME, note="this block as it is, its nested blocks as they were")
+            spec={}, topics=SAME, note="this datablock as it is, its nested datablocks as they were")
         for n, combo in enumerate(itertools.product(*[c for _, c in choices])):
             if n >= self.MAX_SPECIALIZATION_VARIANTS:
                 self.log.warning(f"{self.anchorkeypath}: more than {self.MAX_SPECIALIZATION_VARIANTS} compositions of "
-                                 f"{specialization!r} with its nested blocks' pasts; the rest are not tried")
+                                 f"{specialization!r} with its nested datablocks' pasts; the rest are not tried")
                 return
             nested = {k: p for k, p in zip(names, combo) if p is not None}
             yield replace(base, nested=nested) if nested else specialization
@@ -9109,21 +9278,21 @@ class Datablock:
         Its own: resolved through `__path__`, never `path()`, which consults
         the redirection this is deciding whether to install.
 
-        None rather than "not all", because a block with SOME of the named
-        topics built is a block mid-build or half-cleared, and taking the rest
-        from a narrower block would mix two computations' outputs under one
+        None rather than "not all", because a datablock with SOME of the named
+        topics built is a datablock mid-build or half-cleared, and taking the rest
+        from a narrower datablock would mix two computations' outputs under one
         hash.
 
         *topics* is what makes that question answerable for a PARTIAL
         specialization -- one that covers some topics and leaves the rest to
-        this block. Asked over all of them, such a block stops being "unbuilt"
+        this datablock. Asked over all of them, such a datablock stops being "unbuilt"
         the moment it builds the ones it owns, which is the first thing it does
         after installing the specialization: the topics the specialization
         covers are still absent from here, exactly as intended, and the answer
         flips anyway. Asked over the topics ONE specialization covers, it is
         the question that was always meant -- is there anything of MINE where
         this would have me read someone else's -- and it keeps the same answer
-        for the life of the block.
+        for the life of the datablock.
 
         In the usual case the difference is invisible, because a resolved
         specialization writes `.redirection` and later constructions read
@@ -9141,7 +9310,7 @@ class Datablock:
     def _specialization_candidates_by_recency_(self, journal=None, *, _memo=None) -> list:
         """`_specialization_candidates_`, the most recently recorded first; ties in declaration order.
 
-        A block may reach several of its pasts that are each recorded -- a build, and a
+        A datablock may reach several of its pasts that are each recorded -- a build, and a
         later adoption of it under another identity, redirecting to it. The adoption is
         the later word on that data, and what was last said is what is installed: not
         whichever past the variants happen to list first.
@@ -9174,7 +9343,7 @@ class Datablock:
             cov_topics = sp.redirect_topics if getattr(sp, 'redirect_topics', None) is not None else self._specialization_topics_(sp)
             if not self._unbuilt_(cov_topics):
                 self.log.detailed(
-                    f"specialization: {sp!r} does not apply: this block has data of "
+                    f"specialization: {sp!r} does not apply: this datablock has data of "
                     f"its own under {self._toplevel_topics_(cov_topics)!r}, which a "
                     f"build wrote here; reading the rest from elsewhere would mix two "
                     f"computations under one hash"
@@ -9184,7 +9353,7 @@ class Datablock:
             sp_j = self._specialization_journal_(memo.get('journal'), sp)
             if sp_j is None and (memo.get('journal') is None or by_hash):
                 # No journal handed down: this one specialization's entries,
-                # from the narrower block's own directory -- kept for the redirect.
+                # from the narrower datablock's own directory -- kept for the redirect.
                 key = ('hash_journal', sp.key)
                 if key not in memo:
                     try:
@@ -9193,7 +9362,7 @@ class Datablock:
                         memo[key] = None
                 sp_j = memo[key]
                 if sp_j is None and by_hash:
-                    # Filed nowhere its hash would be: a past this block never had.
+                    # Filed nowhere its hash would be: a past this datablock never had.
                     self.log.detailed(f"specialization: {sp!r}: no entry for hash {self.get_hash(sp)}")
                     continue
             resolved = self._specialization_paths_(sp, journal=sp_j)
@@ -9207,20 +9376,20 @@ class Datablock:
             yield sp, resolved
 
     def _install_specialization_(self, journal=None):
-        """Read a narrower block's data instead of having none, or None.
+        """Read a narrower datablock's data instead of having none, or None.
 
         What `find_specialization` finds, installed: candidates
         that resolve are installed to satisfy missing topics.
 
         Installing it is recorded, through `UNSAFE_redirect`: the journal
-        says this block read another's build and which specialization said it
+        says this datablock read another's build and which specialization said it
         could, and the hidden `.redirection` topic it writes is what every
         later construction reads INSTEAD of scanning the journal again -- so the
-        write happens once per block, not once per construction.
+        write happens once per datablock, not once per construction.
         `use_specializations='memory'` installs the paths on this instance and
         writes nothing, at the cost of resolving again next time.
         """
-        # If the block is not specializing or already valid, do not install a redirection.
+        # If the datablock is not specializing or already valid, do not install a redirection.
         if self.valid() or not self._specializing_():
             return None
         if getattr(journal, 'read_anchor', None) is not None:
@@ -9304,7 +9473,7 @@ class Datablock:
 
         def visit(dblk):
             skips = dblk._tree_skips_('TREE_SKIP_BUILDING') | dblk._tree_skips_('TREE_SKIP_VALIDATION')
-            for s, child in dblk._iter_var_blocks_():
+            for s, child in dblk._iter_var_datablocks_():
                 if _var_field_(s) in skips or child.anchorkeypath in seen:
                     continue
                 seen.add(child.anchorkeypath)
@@ -9385,11 +9554,11 @@ class Datablock:
 
     #LOG LEVEL: END
 
-def _shared_journal_(caller, block):
-    """The journal a stack read for its blocks, if *block* is one it was read for -- else None.
+def _shared_journal_(caller, dblk):
+    """The journal a stack read for its datablocks, if *datablock* is one it was read for -- else None.
 
-    Read under ONE anchor and ONE url, it holds the entries of the blocks
-    stored there and no others: a block of another anchor, or rooted
+    Read under ONE anchor and ONE url, it holds the entries of the datablocks
+    stored there and no others: a datablock of another anchor, or rooted
     elsewhere, reads its own.
     """
     if caller is None:
@@ -9398,7 +9567,7 @@ def _shared_journal_(caller, block):
         return caller
     if getattr(caller, 'read_anchor', None) is None:
         return None
-    if block.anchor != caller.read_anchor or (caller.read_datalake is not None and block.datalake != caller.read_datalake):
+    if dblk.anchor != caller.read_anchor or (caller.read_datalake is not None and dblk.datalake != caller.read_datalake):
         return None
     if caller.by_hash:
         return BY_HASH
@@ -9457,7 +9626,7 @@ def _fscopy_item_callable_(src_item, dst_item, storage_options):
                                 dst_fs.makedirs(remote_parent, exist_ok=True)
                             except Exception:
                                 pass
-                        # adlfs bug: commit_block_list doesn't pass overwrite=True,
+                        # adlfs bug: commit_datablock_list doesn't pass overwrite=True,
                         # so delete first to avoid ResourceExistsError on commit.
                         try:
                             dst_fs.rm(remote_f)
@@ -9467,7 +9636,7 @@ def _fscopy_item_callable_(src_item, dst_item, storage_options):
                             shutil.copyfileobj(lf, rf)
             else:
                 # Single file: stream directly to destination.
-                # adlfs bug: commit_block_list doesn't pass overwrite=True,
+                # adlfs bug: commit_datablock_list doesn't pass overwrite=True,
                 # so delete first to avoid ResourceExistsError on commit.
                 try:
                     dst_fs.rm(dst_item)
@@ -9483,4 +9652,4 @@ def _fscopy_item_callable_(src_item, dst_item, storage_options):
 # Datastack lives in dbx.datastacks, which imports from here; imported last,
 # so the cycle closes, it keeps `from dbx.datablocks import Datastack` and
 # pickles made before the move working.
-from .datastacks import Datastack, InvalidBlocksError  # noqa: E402,F401
+from .datastacks import Datastack, InvalidDatablocksError, InvalidBlocksError  # noqa: E402,F401

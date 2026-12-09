@@ -1,8 +1,8 @@
-"""keyby='version_shorthash', the default: a block's tag is a label, not a location -- except a tablet's.
+"""keyby='version_shorthash', the default: a datablock's tag is a label, not a location -- except a tablet's.
 
-Under the old default, 'tag_version_shorthash', a block's tag was in its path,
-so tagging a block that was already built moved it. 'version_shorthash' keys
-an untagged block exactly as that did, and a tagged one as if it were not
+Under the old default, 'tag_version_shorthash', a datablock's tag was in its path,
+so tagging a datablock that was already built moved it. 'version_shorthash' keys
+an untagged datablock exactly as that did, and a tagged one as if it were not
 tagged. A `Datatablet` keeps 'tag_version_shorthash' as its KEYBY: tables'
 tablets are built by the thousand under their tags, and none may move.
 """
@@ -14,7 +14,7 @@ import pytest
 
 import dbx
 from dbx.datablocks import DATAFILE, Datablock
-from dbx.journals import PipeJournal, Pretty as JournalBlock
+from dbx.journals import PipeJournal, Pretty as JournalDatablock
 from dbx.pipelines import pipeline
 from test_partition_coalesce import RowsTable, TABLETS, split  # noqa: E402
 from test_partition_methods import built_parts  # noqa: E402
@@ -50,7 +50,7 @@ def _keyed(path, tag):
 
 
 # ---------------------------------------------------------------------------
-# An untagged block is where it always was
+# An untagged datablock is where it always was
 # ---------------------------------------------------------------------------
 
 @pytest.mark.pinned
@@ -67,22 +67,22 @@ def test_an_untagged_blocks_path_is_the_old_defaults(tmp_path, cls):
 
 @pytest.mark.parametrize('cls', [Leaf, VersionedLeaf])
 def test_the_journal_reconstructs_the_key(tmp_path, cls):
-    block = cls(datalake=str(tmp_path), spec={'n': 3}, tag='X')
-    assert JournalBlock._key_from_('version_shorthash', block.hash, 'X', block.version) == block.key
+    dblk = cls(datalake=str(tmp_path), spec={'n': 3}, tag='X')
+    assert JournalDatablock._key_from_('version_shorthash', dblk.hash, 'X', dblk.version) == dblk.key
 
 
 def test_version_hash_still_spells_the_whole_hash_without_a_version(tmp_path):
-    block = Leaf(datalake=str(tmp_path), keyby='version_hash')
-    assert block.key == block.hash
+    dblk = Leaf(datalake=str(tmp_path), keyby='version_hash')
+    assert dblk.key == dblk.hash
 
 
 # ---------------------------------------------------------------------------
-# A tagged block: its tag is a label, unless it asks to be keyed by it
+# A tagged datablock: its tag is a label, unless it asks to be keyed by it
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize('cls', [Leaf, VersionedLeaf])
 def test_a_tag_moves_nothing_by_default(tmp_path, cls):
-    """The case this is for: tagging a block already built finds it built."""
+    """The case this is for: tagging a datablock already built finds it built."""
     cls(datalake=str(tmp_path), spec={'n': 3}).build()
     tagged = cls(datalake=str(tmp_path), spec={'n': 3}, tag='GIGAPATH_DEEP_CPTAC_602020_TEST')
     assert tagged.tag == 'GIGAPATH_DEEP_CPTAC_602020_TEST'
@@ -100,9 +100,9 @@ def test_an_explicit_tag_keyby_is_honoured(tmp_path, cls):
 
 
 def test_an_explicit_keyby_survives_quote_pickle_and_set(tmp_path):
-    block = Leaf(datalake=str(tmp_path), tag='X', keyby='hash')
-    for again in (dbx.eval(block.quote()), pickle.loads(pickle.dumps(block)), block.set(verbose=True)):
-        assert again.keyby == 'hash' and again.key == block.hash
+    dblk = Leaf(datalake=str(tmp_path), tag='X', keyby='hash')
+    for again in (dbx.eval(dblk.quote()), pickle.loads(pickle.dumps(dblk)), dblk.set(verbose=True)):
+        assert again.keyby == 'hash' and again.key == dblk.hash
     assert Leaf(datalake=str(tmp_path), tag='X').set(keyby=OLD).key.startswith('X/')
 
 
@@ -123,7 +123,7 @@ def test_the_default_moves_no_hash(tmp_path):
 
 
 def test_a_tag_keyed_narrower_build_is_found_by_its_directory(tmp_path):
-    """A specialization of a block at the new default finds what was built, tagged, under the old one."""
+    """A specialization of a datablock at the new default finds what was built, tagged, under the old one."""
     class Narrow(Leaf):
         pass
 

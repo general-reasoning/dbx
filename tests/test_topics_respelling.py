@@ -1,11 +1,11 @@
 """
-Every block respelled with the topic markers reconstructs the identity it had.
+Every datablock respelled with the topic markers reconstructs the identity it had.
 
 `DATAFILE('x')` names the same file as `'x'`, `DATADICT` the same file with its
 keys declared -- but they render differently, so each respelling is a new hash,
 and each respelled class declares a Specialization back to its old spelling.
-Here each class is put back into its old spelling IN PLACE -- a block's anchor
-is its fqcn, so a stand-in class would be a different block -- and the hash that
+Here each class is put back into its old spelling IN PLACE -- a datablock's anchor
+is its fqcn, so a stand-in class would be a different datablock -- and the hash that
 gives is what the current class's specialization must reconstruct.
 """
 import os
@@ -114,7 +114,7 @@ def test_topics_computed_per_instance_are_in_the_hash(tmp_path):
     """TOPICS set in __post_init__ are identity like any others.
 
     The logger's name used to take the hash, and cache it, in __setstate__ --
-    before __post_init__ ran -- so a block computing its TOPICS there had a
+    before __post_init__ ran -- so a datablock computing its TOPICS there had a
     `hash` that was not the sha256 of its own `typestr()`.
     """
     import hashlib
@@ -127,10 +127,10 @@ def test_topics_computed_per_instance_are_in_the_hash(tmp_path):
             super().__post_init__()
             self.TOPICS = {**type(self).TOPICS, 'extra': DATAFILE('extra.npz')}
 
-    block = PerInstance(datalake=str(tmp_path))
-    assert 'topic:extra' in block.typestr()
-    assert block.hash == hashlib.sha256(block.typestr().encode()).hexdigest()
-    assert block.hash[:8] in block.log.name
+    dblk = PerInstance(datalake=str(tmp_path))
+    assert 'topic:extra' in dblk.typestr()
+    assert dblk.hash == hashlib.sha256(dblk.typestr().encode()).hexdigest()
+    assert dblk.hash[:8] in dblk.log.name
 
 
 def test_the_stats_probe_hashes_its_per_column_topics(tmp_path):
@@ -149,7 +149,7 @@ def test_the_stats_probe_hashes_its_per_column_topics(tmp_path):
 def test_a_table_reaches_its_tablets_past_not_its_own():
     """A table's own topics are markers over its tablets, written again in a moment; its tablets are
     what is worth reaching, and each is, by its TABLET's specializations. A table declares its VAR
-    renames -- what a block holding it, a partition say, renders it as -- and a Featuretable
+    renames -- what a datablock holding it, a partition say, renders it as -- and a Featuretable
     those again as built while a table declared tabs and tab_paths, reading only `done`."""
     from dbx.datablocks import ABSENT, SAME
     from dbx.datatables import Datatable

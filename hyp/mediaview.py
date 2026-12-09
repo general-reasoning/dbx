@@ -1,0 +1,406 @@
+"""A datablock's pictures and videos viewed: one file of a DATADIR, drawn in a window of its own.
+
+`files` finds what a journal entry's DATADIRs hold -- a `{case}.jpg` per case, a `{case}.mp4` -- at the paths the
+entry recorded, so a window can offer them to pick from. `MediaViewer` shows the one picked, among a `Hyp`'s
+viewers as a `TextViewer` is: a picture scaled to the window, a video played in it.
+
+A video is decoded by ffmpeg, through `imageio-ffmpeg` (in the `hyp` extra), the only decoder here; without
+it the window says what to install. It plays at the file's own frame rate, Space pauses and plays it, Left and
+Right step a frame at a time, Home returns to its start, and the bar under it is dragged to scrub. There is no
+sound: ffmpeg's frames are pictures, and hyp has no mixer.
+"""
+import io
+import os
+import posixpath
+import time
+
+import numpy as np
+import pygame
+
+from .docview import DIM, EDGE, TEXT, WINDOW_BG
+
+# The suffixes a file of a DATADIR is offered under, each as what shows it.
+PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
+VIDEOS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
+# How many frames back or forward a scrub may seek by stepping, rather than by seeking the decoder anew.
+SEEK_STEPS = 24
+
+
+def kind(path):
+    """What *path* is viewed as -- 'picture', 'video' -- or None where it is neither."""
+    suffix = posixpath.splitext(str(path))[1].lower()
+    return "picture" if suffix in PICTURES else "video" if suffix in VIDEOS else None
+
+
+def topics(entry):
+    """`[(name, path)]`: the DATADIRs of *entry*'s TOPICS that hold pictures or videos, by what they declare -- nothing is listed.
+
+    A DATADIR declares the files under it -- `DATAFILE('{case}.jpg')` -- so
+    which topics are worth offering is read from the TOPICS, off no
+    filesystem; `files` lists one of them when it is picked. A DATADIR
+    declaring no file of its own is offered too: only a listing can say what
+    it holds.
+    """
+    from dbx.datablocks import DATADIR, DATAFILE, is_topicmarker
+
+    pretty = entry.pretty
+    out = []
+
+    def declared(node):
+        """Whether the DATADIR *node* declares a picture or a video, or declares no file at all."""
+        kinds = []
+
+        def walk(children):
+            for child in children:
+                if is_topicmarker(child, DATAFILE):
+                    kinds.append(kind(child.filename))
+                elif is_topicmarker(child, DATADIR):
+                    walk(child.__dict__.get('subdirs') or ())
+                elif isinstance(child, dict):
+                    for grandchildren in child.values():
+                        walk(grandchildren if isinstance(grandchildren, (list, tuple)) else (grandchildren,))
+
+        walk(node.__dict__.get('subdirs') or ())
+        return not kinds or any(k is not None for k in kinds)
+
+    def find(node, recorded, name):
+        if is_topicmarker(node, DATADIR):
+            if isinstance(recorded, str) and declared(node):
+                out.append((name, recorded))
+        elif isinstance(node, dict) and isinstance(recorded, dict):
+            for key, child in node.items():
+                find(child, recorded.get(key), f"{name}/{key}" if name else key)
+
+    find(pretty.TOPICS, pretty.paths(), "")
+    return out
+
+
+def files(entry, names=None):
+    """`{topic: [(name, path)]}`: the pictures and videos of each DATADIR *entry*'s TOPICS declare, at its recorded paths.
+
+    A topic is named as `topicview.datadicts` names one -- `viz`, `group/viz`
+    -- and a file by its path under that topic's directory, so a DATADIR of
+    directories reads as `front/0001.jpg`. Only the topics *names* names,
+    where it is given. A directory that cannot be listed -- not built, or
+    gone -- is left out, not raised: it is one topic of several.
+    """
+    from dbx.datablocks import DATADIR, is_topicmarker  # dbx, as hyp imports it: when a datablock is read
+
+    pretty = entry.pretty
+    fs = pretty._fs_(entry)
+    out = {}
+
+    def walk(node, recorded, name):
+        if is_topicmarker(node, DATADIR) and isinstance(recorded, str):
+            if names is None or name in names:
+                found = _listed_(fs, recorded)
+                if found:
+                    out[name] = found
+        elif isinstance(node, dict) and isinstance(recorded, dict):
+            for key, child in node.items():
+                walk(child, recorded.get(key), f"{name}/{key}" if name else key)
+
+    walk(pretty.TOPICS, pretty.paths(), "")
+    return out
+
+
+def _listed_(fs, dirpath):
+    """The pictures and videos under *dirpath*, `[(name under it, path)]`, by name; none where it cannot be listed."""
+    try:
+        found = fs.find(dirpath)
+    except Exception:
+        return []
+    out = []
+    for path in found:
+        if kind(path) is not None:
+            name = str(path)[len(str(dirpath)) :].lstrip("/") or posixpath.basename(str(path))
+            out.append((name, str(path)))
+    return sorted(out)
+
+
+def read(entry, path):
+    """What a `MediaViewer` is given for *path*: `('picture', its bytes)`, or `('video', a local copy's path)`.
+
+    ffmpeg reads a file, not a stream of bytes, and a datalake's may be
+    remote, so a video is copied to a temporary file first; the viewer
+    deletes it when it closes.
+    """
+    import tempfile
+
+    fs = entry.pretty._fs_(entry)
+    with fs.open(path, "rb") as f:
+        data = f.read()
+    if kind(path) == "picture":
+        return "picture", data
+    handle, local = tempfile.mkstemp(suffix=posixpath.splitext(str(path))[1])
+    with os.fdopen(handle, "wb") as f:
+        f.write(data)
+    return "video", local
+
+
+class Video:
+    """One video file, decoded frame by frame: `frame(i)` is a pygame surface, `n` its frames, `fps` its rate.
+
+    `imageio_ffmpeg.read_frames`, a generator of raw frames out of ffmpeg,
+    which reads forward cheaply and cannot go back: a step forward reads the
+    next frames, and a jump -- or any step back -- opens the file again at
+    that second (`-ss`). The last frame read is kept, since a paused window
+    draws it over and over.
+    """
+
+    def __init__(self, path):
+        import imageio_ffmpeg  # the hyp extra's: only a video needs it, and only this of it
+
+        self.read_frames = imageio_ffmpeg.read_frames
+        self.path = path
+        self.frames = None  # the generator open on it, at `at`
+        self.at = -1  # the frame `held` is of
+        self.held = None
+        self.fps = 24.0
+        meta = self._open_(0)
+        self.fps = float(meta.get("fps") or 24) or 24
+        self.size = tuple(meta.get("size") or (0, 0))
+        self.n = max(0, int(float(meta.get("duration") or 0) * self.fps))
+
+    def frame(self, i):
+        """Frame *i* as a surface, the last one read where it cannot be read; None where none has been."""
+        i = max(0, min(i, self.n - 1) if self.n else max(0, i))
+        if i == self.at and self.held is not None:
+            return self.held
+        if not self.at < i <= self.at + SEEK_STEPS:
+            self._open_(i)
+        try:
+            for _ in range(i - self.at):
+                data = next(self.frames)
+        except (StopIteration, RuntimeError, OSError):
+            return self.held
+        self.at = i
+        width, height = self.size
+        self.held = pygame.surfarray.make_surface(np.frombuffer(data, np.uint8).reshape(height, width, 3).swapaxes(0, 1))
+        return self.held
+
+    def close(self):
+        if self.frames is not None:
+            try:
+                self.frames.close()
+            except Exception:
+                pass
+            self.frames = None
+
+    def _open_(self, frame):
+        """Open the file at *frame*, by the second it is at, and return ffmpeg's metadata: the first thing the generator yields."""
+        self.close()
+        params = ["-ss", f"{frame / self.fps:.6f}"] if frame else []
+        self.frames = self.read_frames(self.path, input_params=params)
+        self.at = frame - 1
+        return next(self.frames)
+
+
+class MediaViewer:
+    """A picture or a video among a `Hyp`'s viewers, placed as a `TextViewer` is: below the header of the one it was opened over.
+
+    Opened empty, saying what is being read, and given what was read with
+    `set_picture`, `set_video` or `set_message`. A picture is scaled to the
+    window, never past its own size; a video plays at its own rate, with
+    Space, Left, Right, Home and the bar under it, as this module says.
+    """
+
+    def __init__(self, title, sub=""):
+        self.title = title
+        self.sub = sub
+        self.inset = 0
+        self.over = None
+        self.header_bottom = 0
+        self.rect = pygame.Rect(0, 0, 0, 0)
+        self.close = pygame.Rect(0, 0, 0, 0)
+        self.title_color = lambda: None
+        self.picture = None  # the picture shown, as a surface
+        self.video = None
+        self.local = None  # the video's temporary file, deleted when the window closes
+        self.message = sub or "reading …"
+        self.playing = False
+        self.at = 0.0  # the frame played to, which may be between two
+        self.since = None  # when the frame it is playing from was drawn
+        self.bar = pygame.Rect(0, 0, 0, 0)  # a video's scrub bar, as last drawn
+        self.scrubbing = False
+        self._scaled_ = (None, None)  # (what it was scaled from, the scaled surface): scaled once a size
+
+    # -- what it shows ---------------------------------------------------------
+
+    def set_picture(self, data):
+        """Show the picture *data*, the bytes of a jpg, png or the like."""
+        try:
+            picture = pygame.image.load(io.BytesIO(data))
+        except Exception as e:
+            return self.set_message(f"not shown: {type(e).__name__}: {e}")
+        try:
+            picture = picture.convert_alpha()  # drawn faster; not with no display set, as in the suite
+        except pygame.error:
+            pass
+        self.picture = picture
+        self.message = None
+        self._scaled_ = (None, None)
+
+    def set_video(self, local):
+        """Play the video at *local*, a file of this machine, deleted when the window closes."""
+        self.local = local
+        try:
+            self.video = Video(local)
+        except ImportError:
+            return self.set_message("no decoder: pip install imageio-ffmpeg -- the hyp extra's -- to play videos")
+        except Exception as e:
+            return self.set_message(f"not played: {type(e).__name__}: {e}")
+        self.message = None
+        self.at, self.playing, self.since = 0.0, True, time.monotonic()
+
+    def set_message(self, line):
+        """Say *line* instead: it could not be read, or there is nothing to show."""
+        self.message = line
+        self.picture = self.video = None
+
+    def animating(self):
+        return self.playing and self.video is not None
+
+    # -- the window ------------------------------------------------------------
+
+    def handle(self, ev):
+        """Returns "close" or None."""
+        if ev.type == pygame.KEYDOWN:
+            if ev.key == pygame.K_ESCAPE:
+                return self._closed_()
+            if self.video is not None:
+                if ev.key == pygame.K_SPACE:
+                    self.playing = not self.playing
+                    self.since = time.monotonic()
+                elif ev.key in (pygame.K_LEFT, pygame.K_RIGHT):
+                    self.playing = False
+                    self._seek_(self.at + (1 if ev.key == pygame.K_RIGHT else -1))
+                elif ev.key == pygame.K_HOME:
+                    self._seek_(0)
+        elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+            if self.close.collidepoint(ev.pos):
+                return self._closed_()
+            if self.video is not None and self.bar.inflate(0, 12).collidepoint(ev.pos):
+                self.playing, self.scrubbing = False, True
+                self._scrub_(ev.pos)
+        elif ev.type == pygame.MOUSEMOTION and self.scrubbing:
+            self._scrub_(ev.pos)
+        elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+            self.scrubbing = False
+        return None
+
+    def draw(self, surf, font, mono, numbers=False):
+        w, h = surf.get_size()
+        self.rect = pygame.Rect(0, 0, int(w * 0.8) - 2 * self.inset, int(h * 0.82) - 2 * self.inset)
+        self.rect.center = (w // 2, (h - 24) // 2)
+        if self.over is not None:
+            bottom = self.rect.bottom
+            self.rect.top = self.over.header_bottom + 6
+            self.rect.height = max(160, bottom - self.rect.top)
+        x, y, rw, rh = self.rect
+        pad = 14
+        pygame.draw.rect(surf, WINDOW_BG, self.rect, border_radius=8)
+        pygame.draw.rect(surf, EDGE, self.rect, 1, border_radius=8)
+        self.close = pygame.Rect(x + rw - 34, y + 8, 24, 24)
+        hot = self.close.collidepoint(pygame.mouse.get_pos())
+        if hot:
+            pygame.draw.rect(surf, (52, 60, 76), self.close, border_radius=4)
+        c = self.close.inflate(-12, -12)
+        for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
+            pygame.draw.line(surf, EDGE if hot else TEXT, a, b, 2)
+        title = _fit_(font, self.title, self.close.x - 12 - (x + pad))
+        surf.blit(font.render(title, True, self.title_color() or EDGE), (x + pad, y + pad))
+        self.header_bottom = y + pad + font.get_linesize() + 4
+
+        lh = font.get_linesize()
+        body = pygame.Rect(x + pad, self.header_bottom + 6, rw - 2 * pad, rh - (self.header_bottom - y) - pad - lh - 10)
+        self.bar = pygame.Rect(0, 0, 0, 0)
+        if self.video is not None:
+            body.height -= lh  # a row for the scrub bar
+            self._play_(body, surf)
+        elif self.picture is not None:
+            _blit_fit_(surf, self.picture, body, self._scaled_, self._keep_)
+        if self.message is not None:
+            surf.blit(font.render(_fit_(font, self.message, body.width), True, DIM), (body.x, body.y))
+        surf.blit(font.render(_fit_(font, self._hint_(), rw - 2 * pad), True, DIM), (x + pad, y + rh - pad - lh + 2))
+
+    # -- helpers ---------------------------------------------------------------
+
+    def _keep_(self, key, scaled):
+        self._scaled_ = (key, scaled)
+
+    def _closed_(self):
+        """Close it: its decoder and the temporary file it read from go with it."""
+        if self.video is not None:
+            self.video.close()
+        if self.local:
+            try:
+                os.unlink(self.local)
+            except OSError:
+                pass
+        self.local = None
+        return "close"
+
+    def _hint_(self):
+        if self.video is None:
+            return "Esc: close"
+        at = int(self.at)
+        where = f"frame {at + 1} of {self.video.n}" if self.video.n else f"frame {at + 1}"
+        return f"{where}   {'playing' if self.playing else 'paused'}   Space: play / pause   ←/→: a frame   Home: start   Esc: close"
+
+    def _seek_(self, frame):
+        self.at = max(0.0, min(float(frame), float(self.video.n - 1) if self.video.n else float(frame)))
+        self.since = time.monotonic()
+
+    def _scrub_(self, pos):
+        """Seek to where *pos* is along the scrub bar."""
+        if self.bar.width and self.video is not None and self.video.n:
+            self._seek_(round((pos[0] - self.bar.x) / self.bar.width * (self.video.n - 1)))
+
+    def _play_(self, body, surf):
+        """Draw the frame it has played to, and the bar under it; advance it where it is playing."""
+        now = time.monotonic()
+        if self.playing and self.since is not None:
+            # By the time gone by, not a frame a draw: a slow draw drops frames rather than playing it slowly.
+            self.at += (now - self.since) * self.video.fps
+            self.since = now
+            if self.video.n and self.at >= self.video.n - 1:
+                self.at, self.playing = float(self.video.n - 1), False
+        frame = self.video.frame(int(self.at))
+        if frame is not None:
+            _blit_fit_(surf, frame, body, self._scaled_, self._keep_)
+        self.bar = pygame.Rect(body.x, body.bottom + 8, body.width, 6)
+        pygame.draw.rect(surf, (40, 46, 58), self.bar, border_radius=3)
+        if self.video.n:
+            done = self.bar.copy()
+            done.width = max(4, round(self.bar.width * min(1.0, self.at / max(1, self.video.n - 1))))
+            pygame.draw.rect(surf, EDGE if self.scrubbing else DIM, done, border_radius=3)
+
+
+def _blit_fit_(surf, picture, body, scaled, keep):
+    """Draw *picture* in the middle of *body*, scaled to fit it -- up as well as down -- with its shape kept.
+
+    *scaled* is what was scaled last, `(key, surface)`, and *keep* is given
+    what this draw scales: one scaling a size, not one a frame.
+    """
+    pw, ph = picture.get_size()
+    if not (pw and ph and body.width > 0 and body.height > 0):
+        return
+    factor = min(body.width / pw, body.height / ph)
+    size = (max(1, int(pw * factor)), max(1, int(ph * factor)))
+    key = (id(picture), size)
+    if scaled[0] == key:
+        shown = scaled[1]
+    else:
+        shown = pygame.transform.smoothscale(picture, size) if size != (pw, ph) else picture
+        keep(key, shown)
+    surf.blit(shown, shown.get_rect(center=body.center))
+
+
+def _fit_(font, text, width):
+    """*text*, shortened with … until *font* renders it within *width*."""
+    if font.size(text)[0] <= width:
+        return text
+    while len(text) > 1 and font.size(text + "…")[0] > width:
+        text = text[:-1]
+    return text + "…"

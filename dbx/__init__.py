@@ -2,7 +2,7 @@
 
 The `dbx` package provides `Datablock` and
 `Datastack`, config-addressed building blocks for
-organising data pipelines.  Every block is identified by a deterministic
+organising data pipelines.  Every datablock is identified by a deterministic
 hash of its configuration; every build is journaled for full
 reproducibility.
 

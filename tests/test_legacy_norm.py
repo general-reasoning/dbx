@@ -31,7 +31,7 @@ def setup_env(monkeypatch):
 PIN_URL = '/tmp/dbx-legacy-norm-pin'
 
 
-class LegacyBlock(Datablock):
+class LegacyDatablock(Datablock):
     """Stands in for a subclass with artifacts already built and keyed."""
     LEGACY_NORM = True
     VERSION = 7
@@ -46,7 +46,7 @@ class LegacyBlock(Datablock):
         pass
 
 
-class ModernBlock(Datablock):
+class ModernDatablock(Datablock):
     """No LEGACY_NORM -- inherits the default False, so strings are quoted."""
     VERSION = 7
     TOPICS = {'output': 'output.txt'}
@@ -69,10 +69,10 @@ class TestDefault:
     def test_datablock_default_is_not_legacy(self):
         """New subclasses must get the corrected form without opting in."""
         assert Datablock.LEGACY_NORM is False
-        assert ModernBlock.LEGACY_NORM is False
+        assert ModernDatablock.LEGACY_NORM is False
 
     def test_legacy_is_opt_in_and_inherited(self):
-        class Child(LegacyBlock):
+        class Child(LegacyDatablock):
             pass
         assert Child.LEGACY_NORM is True
 
@@ -81,28 +81,28 @@ class TestLegacyNormIsByteStable:
 
     def test_pinned_hash(self):
         """Computed with dbx BEFORE string quoting existed. Do not update."""
-        assert _pin(LegacyBlock).hash == (
+        assert _pin(LegacyDatablock).hash == (
             '067daa07f7bc70c43d923133b42e018753a77a91d1de949abc199ad4b03f329f'
         )
 
     def test_url_is_not_quoted(self):
-        norm = _pin(LegacyBlock).normstr()
+        norm = _pin(LegacyDatablock).normstr()
         assert f"url={PIN_URL}" in norm
         assert f"url={PIN_URL!r}" not in norm
 
     def test_non_string_spec_value_is_repr_d_twice(self):
         """int 3 renders "'3'" -- the collision the legacy form is stuck with."""
-        assert "'size': '3'" in _pin(LegacyBlock).normstr()
+        assert "'size': '3'" in _pin(LegacyDatablock).normstr()
 
 
 class TestModernNormQuotesStrings:
 
     def test_url_is_omitted(self):
-        norm = _pin(ModernBlock).normstr()
+        norm = _pin(ModernDatablock).normstr()
         assert "datalake=" not in norm
 
     def test_non_string_spec_value_is_repr_d_once(self):
-        assert "'size': 3" in _pin(ModernBlock).normstr()
+        assert "'size': 3" in _pin(ModernDatablock).normstr()
 
     def test_identity_differs_from_legacy(self):
         """Same url, spec, version and topics -- only the flag differs.
@@ -110,31 +110,31 @@ class TestModernNormQuotesStrings:
         This is why every pre-existing subclass had to be marked: leaving one
         unmarked silently re-keys it.
         """
-        assert _pin(ModernBlock).hash != _pin(LegacyBlock).hash
-        assert _pin(ModernBlock).subhash != _pin(LegacyBlock).subhash
+        assert _pin(ModernDatablock).hash != _pin(LegacyDatablock).hash
+        assert _pin(ModernDatablock).subhash != _pin(LegacyDatablock).subhash
 
 
 class TestOptionalRootkwargs:
 
     def test_legacy_norm_includes_rootkwargs(self):
         """When LEGACY_NORM is True, _rootkwargs_ (url, etc.) is included in norm/signature."""
-        blk = _pin(LegacyBlock)
+        blk = _pin(LegacyDatablock)
         assert "url=" in blk.normstr()
 
     def test_modern_norm_omits_rootkwargs(self):
         """When LEGACY_NORM is False (default), _rootkwargs_ is omitted from norm/signature."""
-        blk = _pin(ModernBlock)
+        blk = _pin(ModernDatablock)
         assert "url=" not in blk.normstr()
 
     def test_legacy_override_controls_rootkwargs(self):
         """Passing legacy=True / legacy=False dynamically includes or omits _rootkwargs_."""
-        modern = _pin(ModernBlock)
-        legacy = _pin(LegacyBlock)
+        modern = _pin(ModernDatablock)
+        legacy = _pin(LegacyDatablock)
 
-        # Forcing legacy=True on modern block includes url=
+        # Forcing legacy=True on modern datablock includes url=
         assert "url=" in modern.normstr(legacy=True)
 
-        # Forcing legacy=False on legacy block omits url=
+        # Forcing legacy=False on legacy datablock omits url=
         assert "url=" not in legacy.normstr(legacy=False)
 
 
@@ -172,13 +172,13 @@ class TestSpecValueCollision:
 
 
 class TestReprAlwaysQuotes:
-    """__repr__ is not hashed, so it quotes for legacy blocks too."""
+    """__repr__ is not hashed, so it quotes for legacy datablocks too."""
 
-    @pytest.mark.parametrize('cls', [LegacyBlock, ModernBlock])
+    @pytest.mark.parametrize('cls', [LegacyDatablock, ModernDatablock])
     def test_url_is_quoted(self, cls):
         assert f"datalake={PIN_URL!r}" in repr(_pin(cls))
 
-    @pytest.mark.parametrize('cls', [LegacyBlock, ModernBlock])
+    @pytest.mark.parametrize('cls', [LegacyDatablock, ModernDatablock])
     def test_string_tailkwarg_is_quoted(self, cls):
         """`tag` is a tailkwarg, and __repr_from_kwargs__ receives those too --
         hence the flag is named quote_strs, not quote_rootkwargs."""
@@ -189,11 +189,11 @@ class TestQuoteStrsFlagIsOptIn:
     """The helper itself must default to the unquoted form."""
 
     def test_default_leaves_strings_bare(self):
-        b = _pin(LegacyBlock)
+        b = _pin(LegacyDatablock)
         assert b.__repr_from_kwargs__({'a': 'x'}, anchor=None) == '(a=x)'
 
     def test_flag_quotes_strings_only(self):
-        b = _pin(LegacyBlock)
+        b = _pin(LegacyDatablock)
         out = b.__repr_from_kwargs__({'a': 'x', 'n': 3}, anchor=None,
                                      quote_strs=True)
         assert out == "(a='x', n=3)"
@@ -202,43 +202,43 @@ class TestQuoteStrsFlagIsOptIn:
 class TestLegacyOverride:
     """`norm(legacy=...)` renders the other era WITHOUT touching identity.
 
-    `legacy=False` on a legacy block answers "what would this be if I dropped
+    `legacy=False` on a legacy datablock answers "what would this be if I dropped
     the marker", which is how typed values are read out of a diff for a class
     that still carries one. The override must NOT leak into `hash`, which
     is built from `norm()` with no override.
     """
 
     def test_none_is_byte_identical_to_no_argument(self):
-        for cls in (LegacyBlock, ModernBlock):
-            block = _pin(cls)
-            assert block.normstr(legacy=None) == block.normstr()
+        for cls in (LegacyDatablock, ModernDatablock):
+            dblk = _pin(cls)
+            assert dblk.normstr(legacy=None) == dblk.normstr()
 
-    def test_forcing_the_blocks_own_setting_is_a_no_op(self):
-        assert _pin(LegacyBlock).normstr(legacy=True) == _pin(LegacyBlock).normstr()
-        assert _pin(ModernBlock).normstr(legacy=False) == _pin(ModernBlock).normstr()
+    def test_forcing_the_datablocks_own_setting_is_a_no_op(self):
+        assert _pin(LegacyDatablock).normstr(legacy=True) == _pin(LegacyDatablock).normstr()
+        assert _pin(ModernDatablock).normstr(legacy=False) == _pin(ModernDatablock).normstr()
 
-    def test_legacy_false_on_a_legacy_block_matches_a_modern_block(self):
-        assert _pin(LegacyBlock).normstr(legacy=False) == _pin(ModernBlock).normstr()
+    def test_legacy_false_on_a_legacy_datablock_matches_a_modern_datablock(self):
+        assert _pin(LegacyDatablock).normstr(legacy=False) == _pin(ModernDatablock).normstr()
 
-    def test_legacy_true_on_a_modern_block_matches_a_legacy_block(self):
-        assert _pin(ModernBlock).normstr(legacy=True) == _pin(LegacyBlock).normstr()
+    def test_legacy_true_on_a_modern_datablock_matches_a_legacy_datablock(self):
+        assert _pin(ModernDatablock).normstr(legacy=True) == _pin(LegacyDatablock).normstr()
 
     def test_override_does_not_change_hash(self):
         """The load-bearing guard: identity must ignore the override."""
-        block = _pin(LegacyBlock)
-        before, subbefore = block.hash, block.subhash
-        block.normstr(legacy=False)
-        assert block.hash == before
-        assert block.subhash == subbefore
+        dblk = _pin(LegacyDatablock)
+        before, subbefore = dblk.hash, dblk.subhash
+        dblk.normstr(legacy=False)
+        assert dblk.hash == before
+        assert dblk.subhash == subbefore
         # ... and a freshly built instance still pins the pre-quoting hash.
-        assert _pin(LegacyBlock).hash == (
+        assert _pin(LegacyDatablock).hash == (
             '067daa07f7bc70c43d923133b42e018753a77a91d1de949abc199ad4b03f329f'
         )
 
     def test_signature_never_passes_an_override(self):
-        block = _pin(LegacyBlock)
-        assert block.normstr() in block.signaturestr()
-        assert block.normstr(legacy=False) not in block.signaturestr()
+        dblk = _pin(LegacyDatablock)
+        assert dblk.normstr() in dblk.signaturestr()
+        assert dblk.normstr(legacy=False) not in dblk.signaturestr()
 
 
 class TestLegacyOverridePropagates:
@@ -296,7 +296,7 @@ class TestDiffnormLegacyOverride:
             def __build__(self): pass
         return L
 
-    def test_two_live_legacy_blocks_diff_with_typed_leaves(self):
+    def test_two_live_legacy_datablocks_diff_with_typed_leaves(self):
         """The intended use: render BOTH sides modern to get real types."""
         L = self._cls()
         a = L(datalake=PIN_URL, spec=dict(ori_extent=20.0))

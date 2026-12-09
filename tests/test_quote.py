@@ -22,8 +22,8 @@ def setup_env(monkeypatch):
 # Sample Datablock subclasses
 # ---------------------------------------------------------------------------
 
-class SimpleBlock(Datablock):
-    """Minimal block with a single string spec field."""
+class SimpleDatablock(Datablock):
+    """Minimal datablock with a single string spec field."""
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -34,8 +34,8 @@ class SimpleBlock(Datablock):
         pass
 
 
-class IntSpecBlock(Datablock):
-    """Block with an integer spec field (non-string value)."""
+class IntSpecDatablock(Datablock):
+    """Datablock with an integer spec field (non-string value)."""
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -46,8 +46,8 @@ class IntSpecBlock(Datablock):
         pass
 
 
-class MixedSpecBlock(Datablock):
-    """Block with both string and non-string spec fields."""
+class MixedSpecDatablock(Datablock):
+    """Datablock with both string and non-string spec fields."""
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -63,7 +63,7 @@ class MixedSpecBlock(Datablock):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_block(cls, tmp_path, **kwargs):
+def _make_datablock(cls, tmp_path, **kwargs):
     return cls(datalake=str(tmp_path), **kwargs)
 
 
@@ -74,30 +74,30 @@ def _make_block(cls, tmp_path, **kwargs):
 class TestQuoteBasics:
 
     def test_quote_starts_with_dollar(self, tmp_path):
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote()
         assert q.startswith('$')
 
     def test_quote_uses_fqcn_not_anchor(self, tmp_path):
         """quote() should use the fully-qualified class name, not the anchor."""
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote()
-        # fqcn for SimpleBlock defined in this module
-        assert block.fqcn in q
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote()
+        # fqcn for SimpleDatablock defined in this module
+        assert dblk.fqcn in q
 
     def test_quote_uses_fqcn_even_with_custom_anchor(self, tmp_path):
         """When anchor differs from fqcn, quote() should still use fqcn."""
-        block = _make_block(SimpleBlock, tmp_path, anchor='my.custom.anchor')
-        q = block.quote()
-        assert block.fqcn in q
+        dblk = _make_datablock(SimpleDatablock, tmp_path, anchor='my.custom.anchor')
+        q = dblk.quote()
+        assert dblk.fqcn in q
         # anchor should NOT appear in the quote prefix (after $)
         # The anchor may appear as a kwarg value though
         prefix = q.split('(')[0]
-        assert prefix == f'${block.fqcn}'
+        assert prefix == f'${dblk.fqcn}'
 
     def test_quote_returns_string(self, tmp_path):
-        block = _make_block(SimpleBlock, tmp_path)
-        assert isinstance(block.quote(), str)
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        assert isinstance(dblk.quote(), str)
 
 
 # ---------------------------------------------------------------------------
@@ -109,31 +109,31 @@ class TestCiteInQuote:
     def test_string_spec_values_are_not_double_repr(self, tmp_path):
         """String values inside spec are kept as-is (not repr'd again)
         because __expand_spec__('quote') already returns the raw string."""
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote()
         # The spec value 'hello' (a string) should appear in the quote
         assert 'hello' in q
 
     def test_int_spec_value_in_spec_dict(self, tmp_path):
         """Spec values are always strings (VAR fields are str-typed),
         so they appear inside the quoted spec dict as strings."""
-        block = _make_block(IntSpecBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(IntSpecDatablock, tmp_path)
+        q = dblk.quote()
         # The spec dict value '42' is a string, so cite wraps it in repr
         assert "'count': '42'" in q
 
     def test_mixed_spec_values(self, tmp_path):
         """All spec values are strings in the spec dict."""
-        block = _make_block(MixedSpecBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(MixedSpecDatablock, tmp_path)
+        q = dblk.quote()
         # Both are strings in the spec dict
         assert "'count': '7'" in q
         assert "alice" in q
 
     def test_root_kwarg_is_cited_as_string(self, tmp_path):
         """Root is always a string and should be repr'd by cite() in quote."""
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote()
         root_str = str(tmp_path)
         # cite(root) should produce repr(root), i.e. quoted with apostrophes
         assert f"datalake='{root_str}'" in q
@@ -148,16 +148,16 @@ class TestCiteStringQuoting:
 
     def test_anchor_kwarg_is_repr_quoted(self, tmp_path):
         """When anchor is set, it's a string kwarg and cite() must repr-quote it."""
-        block = _make_block(SimpleBlock, tmp_path, anchor='my.anchor')
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path, anchor='my.anchor')
+        q = dblk.quote()
         # anchor='my.anchor' -> cite produces repr('my.anchor') = "'my.anchor'"
         assert "anchor='my.anchor'" in q
 
     def test_spec_dict_is_not_repr_quoted(self, tmp_path):
         """The spec value is a dict, so cite() should NOT repr-wrap it.
         It should appear as spec={...}, not spec='{...}'."""
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote()
         # spec= should be followed by { (the dict), not by ' (a quoted string)
         spec_idx = q.index('spec=')
         after_spec = q[spec_idx + len('spec=')]
@@ -167,21 +167,21 @@ class TestCiteStringQuoting:
         )
 
     def test_hash_cannot_be_pinned(self, tmp_path):
-        """A block's identity is sha256(type()) and nothing else.
+        """A datablock's identity is sha256(type()) and nothing else.
 
-        A pinned hash could disagree with the block it was attached to, so it
+        A pinned hash could disagree with the datablock it was attached to, so it
         is refused rather than silently deciding where artifacts are read from.
         """
         with pytest.raises(TypeError, match='hash= is gone'):
-            _make_block(SimpleBlock, tmp_path, hash='abc123')
+            _make_datablock(SimpleDatablock, tmp_path, hash='abc123')
 
     def test_quote_overall_format(self, tmp_path):
         """Verify the full format: $fqcn(datalake='...', spec={...})."""
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote()
         root_str = str(tmp_path)
         # Must start with $fqcn(
-        assert q.startswith(f"${block.fqcn}(")
+        assert q.startswith(f"${dblk.fqcn}(")
         # Must end with )
         assert q.endswith(')')
         # Must contain root= with a repr'd string value
@@ -191,8 +191,8 @@ class TestCiteStringQuoting:
 
     def test_quote_with_all_rootkwargs(self, tmp_path):
         """When url and anchor are set, both should be repr-quoted."""
-        block = _make_block(SimpleBlock, tmp_path, anchor='custom.anchor')
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path, anchor='custom.anchor')
+        q = dblk.quote()
         root_str = str(tmp_path)
         assert f"datalake='{root_str}'" in q
         assert "anchor='custom.anchor'" in q
@@ -212,37 +212,37 @@ class TestQuoteTailkwargs:
 
     def test_extra_kwargs_appear_in_quote(self, tmp_path):
         """Extra kwargs like batch_size should appear in quote() output."""
-        block = _make_block(SimpleBlock, tmp_path, batch_size=32, num_workers=4)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path, batch_size=32, num_workers=4)
+        q = dblk.quote()
         assert 'batch_size=32' in q
         assert 'num_workers=4' in q
 
     def test_string_extra_kwargs_are_cited(self, tmp_path):
         """String-valued extra kwargs should be repr-quoted by cite()."""
-        block = _make_block(SimpleBlock, tmp_path, device='cuda:0')
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path, device='cuda:0')
+        q = dblk.quote()
         assert "device='cuda:0'" in q
 
     def test_extra_kwargs_appear_after_spec(self, tmp_path):
         """Tailkwargs should appear after spec in the quote."""
-        block = _make_block(SimpleBlock, tmp_path, batch_size=32)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path, batch_size=32)
+        q = dblk.quote()
         spec_idx = q.index('spec=')
         batch_idx = q.index('batch_size=')
         assert batch_idx > spec_idx
 
     def test_quote_matches_repr_structure_for_tailkwargs(self, tmp_path):
         """quote() and __repr__() should both include tailkwargs."""
-        block = _make_block(SimpleBlock, tmp_path, batch_size=32)
-        q = block.quote()
-        r = repr(block)
+        dblk = _make_datablock(SimpleDatablock, tmp_path, batch_size=32)
+        q = dblk.quote()
+        r = repr(dblk)
         assert 'batch_size=32' in q
         assert 'batch_size=32' in r
 
     def test_no_extra_kwargs_no_tailkwargs(self, tmp_path):
         """When no extra kwargs are passed, no tailkwargs appear in quote."""
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote()
         # quote should end with spec={...})
         assert q.endswith(')')
         # No extra keys beyond root= and spec=
@@ -260,17 +260,17 @@ class TestQuoteTailkwargs:
 class TestQuoteDeslash:
 
     def test_deslash_removes_backslashes(self, tmp_path):
-        block = _make_block(SimpleBlock, tmp_path)
-        q_normal = block.quote(deslash=False)
-        q_deslash = block.quote(deslash=True)
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q_normal = dblk.quote(deslash=False)
+        q_deslash = dblk.quote(deslash=True)
         assert '\\' not in q_deslash
         # If original had no backslashes, they should be identical
         if '\\' not in q_normal:
             assert q_normal == q_deslash
 
     def test_deslash_false_preserves_backslashes(self, tmp_path):
-        block = _make_block(SimpleBlock, tmp_path)
-        q = block.quote(deslash=False)
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        q = dblk.quote(deslash=False)
         # Should be the raw quote, no backslash removal
         assert isinstance(q, str)
 
@@ -283,7 +283,7 @@ class TestStrUsesQuote:
 
     def test_str_matches_deslashed_quote(self, tmp_path):
         """__str__ should return quote() with backslashes removed."""
-        block = _make_block(SimpleBlock, tmp_path)
-        s = str(block)
-        q = block.quote()
+        dblk = _make_datablock(SimpleDatablock, tmp_path)
+        s = str(dblk)
+        q = dblk.quote()
         assert s == q.replace('\\', '')

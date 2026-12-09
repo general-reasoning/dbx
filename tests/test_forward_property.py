@@ -57,10 +57,10 @@ class Columns(Datablock):
         return {'rows': DATASLICE({c: 'int' for c in self.VAR_COLUMNS})}
 
 
-def test_a_block_declares_on_the_class_and_computes_on_the_instance(tmp_path):
+def test_a_datablock_declares_on_the_class_and_computes_on_the_instance(tmp_path):
     assert Columns.TOPICS == {'rows': DATASLICE}
-    block = Columns(datalake=str(tmp_path))
-    assert block.TOPICS['rows'].columns == {'a': 'int', 'b': 'int'}
+    dblk = Columns(datalake=str(tmp_path))
+    assert dblk.TOPICS['rows'].columns == {'a': 'int', 'b': 'int'}
     assert class_declaration(Columns, 'TOPICS') == {'rows': DATASLICE}
 
 
@@ -87,10 +87,10 @@ def test_a_partition_part_answers_on_the_class_with_a_dict():
 
 
 def test_a_partition_part_declares_its_tablet_forward():
-    """Every part's tablets are Datatablets; which one is the partitioned table's -- and so is its BLOCK."""
+    """Every part's tablets are Datatablets; which one is the partitioned table's -- and so is its DATABLOCK."""
     from dbx.datatables import Datatablet
     from dbx.dataparts import MappedDatatable
-    assert MappedDatatable.TABLET is Datatablet and MappedDatatable.BLOCK is Datatablet
+    assert MappedDatatable.TABLET is Datatablet and MappedDatatable.DATABLOCK is Datatablet
 
 
 class Promising(Datablock):

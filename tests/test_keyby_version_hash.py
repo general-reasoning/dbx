@@ -16,7 +16,7 @@ from dbx.datablocks import Datablock
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
 
-class VersionedBlock(Datablock):
+class VersionedDatablock(Datablock):
     """Datablock with a VERSION class attribute."""
     VERSION = "v3"
     TOPICS = {'out': 'out.txt'}
@@ -35,7 +35,7 @@ class VersionedBlock(Datablock):
             return f.read()
 
 
-class UnversionedBlock(Datablock):
+class UnversionedDatablock(Datablock):
     """Datablock without a VERSION — version property returns None."""
     TOPICS = {'out': 'out.txt'}
 
@@ -66,15 +66,15 @@ class TestKeybyVersionHash:
 
     def test_versioned_key_format(self, tmp_path):
         """When VERSION is set, key should be 'version={version}/{hash[:8]}'."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='version_hash')
-        assert block.key == f"version={block.version}/{block.hash[:8]}"
-        assert block.key.startswith("version=v3/")
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='version_hash')
+        assert dblk.key == f"version={dblk.version}/{dblk.hash[:8]}"
+        assert dblk.key.startswith("version=v3/")
 
     def test_unversioned_falls_back_to_hash(self, tmp_path):
         """When VERSION is absent, key should be just the hash."""
-        block = UnversionedBlock(datalake=str(tmp_path), keyby='version_hash')
-        assert block.version is None
-        assert block.key == block.hash
+        dblk = UnversionedDatablock(datalake=str(tmp_path), keyby='version_hash')
+        assert dblk.version is None
+        assert dblk.key == dblk.hash
 
     def test_key_changes_with_version(self, tmp_path):
         """Two subclasses with different VERSIONs produce different key prefixes."""
@@ -92,8 +92,8 @@ class TestKeybyVersionHash:
 
     def test_construction_succeeds(self, tmp_path):
         """keyby='version_hash' must not raise at construction time."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='version_hash')
-        assert block.keyby == 'version_hash'
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='version_hash')
+        assert dblk.keyby == 'version_hash'
 
     def test_invalid_keyby_still_rejected(self, tmp_path):
         """Unknown keyby values must still raise ValueError."""
@@ -101,26 +101,26 @@ class TestKeybyVersionHash:
             Datablock(datalake=str(tmp_path), keyby='nonexistent')
 
     def test_build_and_read(self, tmp_path):
-        """A version_hash block can be built and read normally."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='version_hash', spec=dict(x=42))
-        block.build()
-        assert block.valid()
-        assert block.read('out') == "x=42"
+        """A version_hash datablock can be built and read normally."""
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='version_hash', spec=dict(x=42))
+        dblk.build()
+        assert dblk.valid()
+        assert dblk.read('out') == "x=42"
 
     def test_pickle_roundtrip(self, tmp_path):
         """keyby='version_hash' survives pickle serialization."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='version_hash')
-        restored = pickle.loads(pickle.dumps(block))
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='version_hash')
+        restored = pickle.loads(pickle.dumps(dblk))
         assert restored.keyby == 'version_hash'
-        assert restored.key == block.key
+        assert restored.key == dblk.key
 
     def test_deepcopy_roundtrip(self, tmp_path):
         """keyby='version_hash' survives deepcopy."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='version_hash')
-        restored = copy.deepcopy(block)
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='version_hash')
+        restored = copy.deepcopy(dblk)
         assert restored.keyby == 'version_hash'
-        assert restored.key == block.key
-        assert restored.hash == block.hash
+        assert restored.key == dblk.key
+        assert restored.hash == dblk.hash
 
 
 # ===========================================================================
@@ -131,25 +131,25 @@ class TestKeybyTagHash:
 
     def test_tag_hash_matches_taghash(self, tmp_path):
         """tag_hash and taghash must produce identical keys."""
-        a = VersionedBlock(datalake=str(tmp_path), keyby='taghash', tag='mytag')
-        b = VersionedBlock(datalake=str(tmp_path), keyby='tag_hash', tag='mytag')
+        a = VersionedDatablock(datalake=str(tmp_path), keyby='taghash', tag='mytag')
+        b = VersionedDatablock(datalake=str(tmp_path), keyby='tag_hash', tag='mytag')
         assert a.key == b.key
 
     def test_tag_hash_without_tag_falls_back(self, tmp_path):
         """tag_hash without tag= falls back to hash, just like taghash."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_hash')
-        assert block.key == block.hash
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_hash')
+        assert dblk.key == dblk.hash
 
     def test_tag_hash_with_tag(self, tmp_path):
         """tag_hash with tag= produces '{tag}/{hash[:8]}'."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_hash', tag='run1')
-        assert block.key == f"run1/{block.hash[:8]}"
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_hash', tag='run1')
+        assert dblk.key == f"run1/{dblk.hash[:8]}"
 
     def test_tag_hash_pickle_roundtrip(self, tmp_path):
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_hash', tag='t')
-        restored = pickle.loads(pickle.dumps(block))
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_hash', tag='t')
+        restored = pickle.loads(pickle.dumps(dblk))
         assert restored.keyby == 'tag_hash'
-        assert restored.key == block.key
+        assert restored.key == dblk.key
 
 
 # ===========================================================================
@@ -160,43 +160,43 @@ class TestKeybyTagVersionHash:
 
     def test_tag_and_version(self, tmp_path):
         """Both tag and version present: '{tag}/version={version}/{hash}'."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_version_hash', tag='exp1')
-        expected = f"exp1/version=v3/{block.hash}"
-        assert block.key == expected
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_version_hash', tag='exp1')
+        expected = f"exp1/version=v3/{dblk.hash}"
+        assert dblk.key == expected
 
     def test_tag_only(self, tmp_path):
         """Tag present, no version: '{tag}/{hash}'."""
-        block = UnversionedBlock(datalake=str(tmp_path), keyby='tag_version_hash', tag='exp2')
-        assert block.version is None
-        expected = f"exp2/{block.hash}"
-        assert block.key == expected
+        dblk = UnversionedDatablock(datalake=str(tmp_path), keyby='tag_version_hash', tag='exp2')
+        assert dblk.version is None
+        expected = f"exp2/{dblk.hash}"
+        assert dblk.key == expected
 
     def test_version_only(self, tmp_path):
         """No tag, version present: 'version={version}/{hash}'."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_version_hash')
-        expected = f"version=v3/{block.hash}"
-        assert block.key == expected
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_version_hash')
+        expected = f"version=v3/{dblk.hash}"
+        assert dblk.key == expected
 
     def test_neither_tag_nor_version(self, tmp_path):
         """Neither tag nor version: falls back to full hash."""
-        block = UnversionedBlock(datalake=str(tmp_path), keyby='tag_version_hash')
-        assert block.version is None
-        assert block.key == block.hash
+        dblk = UnversionedDatablock(datalake=str(tmp_path), keyby='tag_version_hash')
+        assert dblk.version is None
+        assert dblk.key == dblk.hash
 
     def test_build_and_read(self, tmp_path):
-        """tag_version_hash block can build and read."""
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_version_hash', tag='b', spec=dict(x=7))
-        block.build()
-        assert block.valid()
-        assert block.read('out') == "x=7"
+        """tag_version_hash datablock can build and read."""
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_version_hash', tag='b', spec=dict(x=7))
+        dblk.build()
+        assert dblk.valid()
+        assert dblk.read('out') == "x=7"
 
     def test_pickle_roundtrip(self, tmp_path):
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_version_hash', tag='t')
-        restored = pickle.loads(pickle.dumps(block))
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_version_hash', tag='t')
+        restored = pickle.loads(pickle.dumps(dblk))
         assert restored.keyby == 'tag_version_hash'
-        assert restored.key == block.key
+        assert restored.key == dblk.key
 
     def test_deepcopy_roundtrip(self, tmp_path):
-        block = VersionedBlock(datalake=str(tmp_path), keyby='tag_version_hash', tag='t')
-        restored = copy.deepcopy(block)
-        assert restored.key == block.key
+        dblk = VersionedDatablock(datalake=str(tmp_path), keyby='tag_version_hash', tag='t')
+        restored = copy.deepcopy(dblk)
+        assert restored.key == dblk.key

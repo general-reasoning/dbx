@@ -57,7 +57,7 @@ class Quiet(Pipeline):
 
 class Broken(Pipeline):
     def __create__(self):
-        return 'not a block'
+        return 'not a datablock'
 
 
 @pytest.fixture
@@ -128,7 +128,7 @@ def test_entrypoint_is_synthetic(lake):
     assert p.valid()
 
 
-def test_create_must_return_a_block(lake):
+def test_create_must_return_a_datablock(lake):
     with pytest.raises(TypeError, match='not the Datablock'):
         Broken().create()
 
@@ -172,7 +172,7 @@ def test_an_id_is_per_instance_not_per_pipeline(lake):
     assert p.id != q.id
 
 
-def test_every_block_of_the_tree_built_names_the_pipeline(lake):
+def test_every_datablock_of_the_tree_built_names_the_pipeline(lake):
     p = Flat(spec={'n': 2, 'm': 3})
     p.entry.build_tree()
     for dblk in (Root(spec={'leaf': Leaf(spec={'n': 2}), 'm': 3}), Leaf(spec={'n': 2})):
@@ -190,7 +190,7 @@ def test_the_pipeline_is_not_in_the_entrys_identity_or_quote(lake):
     assert p.id not in p.entry.quote()
 
 
-def test_a_block_built_outside_any_pipeline_names_none(lake):
+def test_a_datablock_built_outside_any_pipeline_names_none(lake):
     Leaf(spec={'n': 5}).build()
     j = Leaf(spec={'n': 5}).buildjournal(event='build:end')
     assert BuildJournalEntry(j.iloc[0]).get('pipeline') is None
@@ -205,7 +205,7 @@ def test_pipelines_go_to_the_pipelines_own_datalake(lake, tmp_path_factory):
     assert list(PipeJournal.collect(datalake=elsewhere)['hash']) == [p.hash]
 
 
-def test_a_block_journal_is_where_it_was(lake):
+def test_a_datablock_journal_is_where_it_was(lake):
     leaf = Leaf()
     leaf.build()
     assert BuildJournal.dirpath(leaf).startswith(os.path.join(leaf.anchorkeypath, '.journal'))
@@ -390,7 +390,7 @@ def test_an_extra_event_matches_itself_and_what_follows_it_after_an_equals_or_a_
 
 
 def test_entrypoint_events_are_the_constructed_events():
-    """One notion of constructed: a pipeline's entry blocks count by the events a build journal's constructed() does."""
+    """One notion of constructed: a pipeline's entry datablocks count by the events a build journal's constructed() does."""
     from dbx.journals import CONSTRUCTED_EVENTS
 
     assert {f'^{e}$' for e in PipeJournal.ENTRYPOINT_EVENTS} == set(CONSTRUCTED_EVENTS)

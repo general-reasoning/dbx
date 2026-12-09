@@ -166,7 +166,7 @@ class Featuretablet(Layered, Datatablet):
                 note="respelled: the sentinel for DATASLICE, and the field names before"))),
         Datablock.Specialization(
             spec={}, topics=SAME, anchor=f'{__name__}.Featuretab',
-            note="this very block, stored as Featuretab until 2026-10-10"),
+            note="this very datablock, stored as Featuretab until 2026-10-10"),
     ]
 
     @dataclass
@@ -184,14 +184,14 @@ class Featuretablet(Layered, Datatablet):
         # The keys are the slice's declared columns.  A layer the evaluator
         # does not return is skipped at build time without complaint, so its
         # column is declared but never written.  Being VAR, it is part of the
-        # block's identity: tablets differing only here are different blocks.
+        # datablock's identity: tablets differing only here are different datablocks.
         feature_for_column: dict[str, str] | None = None
         shard_size_limit_bytes: int = 1 << 26  # 64 MiB default, in bytes
 
     # 1. Protocol and hooks ------------------------------------------------
 
     # TODO: carry `shared_upstream_column` through into the features slice at
-    # build time, so the cross-block alignment check has something to compare.
+    # build time, so the cross-datablock alignment check has something to compare.
     #
     # As it stands the features slice declares `feature_for_column`'s columns and
     # nothing else. A stock feature tablet
@@ -382,7 +382,7 @@ def _featuretable_pasts_(tablet) -> list:
 
 
 class Featuretable(Layered, Datatable):
-    """A table of `Featuretablet` blocks built across a `Datatable`."""
+    """A table of `Featuretablet` datablocks built across a `Datatable`."""
 
     TABLET = Featuretablet
     VERSION = 1
@@ -478,7 +478,7 @@ class Featuretable(Layered, Datatable):
 
         Each worker takes one of *devices*; one naming a GPU the job was not
         given fails as `CUDA error: invalid device ordinal` -- in a worker,
-        after the blocks are checked and the journal read, minutes in. Here --
+        after the datablocks are checked and the journal read, minutes in. Here --
         from `_build_executor_`, before any worker starts -- it fails saying how
         many devices there are.
 
@@ -515,7 +515,7 @@ class Featuretable(Layered, Datatable):
             shard_size_limit_bytes=self.spec.get('shard_size_limit_bytes', 1 << 26),
         )
         tablet_specs = (getattr(self, 'TABLET_SPECIALIZATIONS', None) or getattr(self, 'TABLET_SPECIALIZATION', None)
-                     or getattr(self, 'BLOCK_SPECIALIZATIONS', None) or getattr(self, 'BLOCK_SPECIALIZATION', None))
+                     or getattr(self, 'DATABLOCK_SPECIALIZATIONS', None) or getattr(self, 'DATABLOCK_SPECIALIZATION', None))
         return self.TABLET(
             datalake=self._datalake_,
             storage_options=self.storage_options,
@@ -532,7 +532,7 @@ class Featuretable(Layered, Datatable):
             tag=tag if tag is not None else upstream.tag,
         )
 
-    def __block__(self, idx: int, **kwargs) -> Featuretablet:
+    def __datablock__(self, idx: int, **kwargs) -> Featuretablet:
         return self.__tablet__(idx, **kwargs)
 
     # 2. Declared API ------------------------------------------------------
@@ -603,7 +603,7 @@ class BipolarFeaturetablet(Layered, Datatablet):
           for anchor in (SAME, f'{__name__}.BipolarFeaturetab')),
         Datablock.Specialization(
             spec={}, topics=SAME, anchor=f'{__name__}.BipolarFeaturetab',
-            note="this very block, stored as BipolarFeaturetab until 2026-10-10"),
+            note="this very datablock, stored as BipolarFeaturetab until 2026-10-10"),
     ]
 
     @forward_property({'bipolar': DATASLICE})
@@ -712,7 +712,7 @@ class BipolarFeaturetablet(Layered, Datatablet):
 
 
 class BipolarFeaturetable(Layered, Datatable):
-    """A table of `BipolarFeaturetablet` blocks built over a `Featuretable`.
+    """A table of `BipolarFeaturetablet` datablocks built over a `Featuretable`.
 
     Every tablet is calibrated by the one `stats_probe`: that is what makes the
     tablets' encodings comparable with each other.
@@ -749,7 +749,7 @@ class BipolarFeaturetable(Layered, Datatable):
     def __tablet__(self, idx: int, tag=None, **kwargs) -> BipolarFeaturetablet:
         upstream = self.var.upstream.tablet(idx)
         tablet_specs = (getattr(self, 'TABLET_SPECIALIZATIONS', None) or getattr(self, 'TABLET_SPECIALIZATION', None)
-                     or getattr(self, 'BLOCK_SPECIALIZATIONS', None) or getattr(self, 'BLOCK_SPECIALIZATION', None))
+                     or getattr(self, 'DATABLOCK_SPECIALIZATIONS', None) or getattr(self, 'DATABLOCK_SPECIALIZATION', None))
         return self.TABLET(
             datalake=self._datalake_,
             storage_options=self.storage_options,
@@ -766,7 +766,7 @@ class BipolarFeaturetable(Layered, Datatable):
             tag=tag if tag is not None else upstream.tag,
         )
 
-    def __block__(self, idx: int, **kwargs) -> BipolarFeaturetablet:
+    def __datablock__(self, idx: int, **kwargs) -> BipolarFeaturetablet:
         return self.__tablet__(idx, **kwargs)
 
     # 2. Accessors ---------------------------------------------------------
@@ -808,7 +808,7 @@ class TernaryFeaturetablet(Layered, Datatablet):
     0 marking a dimension where the tile does not speak for its bag.
 
     This is the June BitPath encoding (`bag_aggregation_threshold`, 0.5,
-    with its tiles ternarized), now a block of its own: the targets it gives a
+    with its tiles ternarized), now a datablock of its own: the targets it gives a
     still are an artifact with an identity, built once, rather than computed
     inside a dataset.
 
@@ -821,7 +821,7 @@ class TernaryFeaturetablet(Layered, Datatablet):
     VERSION = 1
     SPECIALIZATIONS = [Datablock.Specialization(
         spec={}, topics=SAME, anchor=f'{__name__}.TernaryFeaturetab',
-        note="this very block, stored as TernaryFeaturetab until 2026-10-10")]
+        note="this very datablock, stored as TernaryFeaturetab until 2026-10-10")]
 
     BAG_DATADICT = DATADICT('bag.npz', mean='ndarray', sign='ndarray', n_rows='ndarray')
 
@@ -901,7 +901,7 @@ class TernaryFeaturetablet(Layered, Datatablet):
 
 
 class TernaryFeaturetable(Layered, Datatable):
-    """A table of `TernaryFeaturetablet` blocks built over a `BipolarFeaturetable`, one threshold for all."""
+    """A table of `TernaryFeaturetablet` datablocks built over a `BipolarFeaturetable`, one threshold for all."""
 
     TABLET = TernaryFeaturetablet
     VERSION = 1
@@ -924,7 +924,7 @@ class TernaryFeaturetable(Layered, Datatable):
     def __tablet__(self, idx: int, tag=None, **kwargs) -> TernaryFeaturetablet:
         upstream = self.var.upstream.tablet(idx)
         tablet_specs = (getattr(self, 'TABLET_SPECIALIZATIONS', None) or getattr(self, 'TABLET_SPECIALIZATION', None)
-                     or getattr(self, 'BLOCK_SPECIALIZATIONS', None) or getattr(self, 'BLOCK_SPECIALIZATION', None))
+                     or getattr(self, 'DATABLOCK_SPECIALIZATIONS', None) or getattr(self, 'DATABLOCK_SPECIALIZATION', None))
         return self.TABLET(
             datalake=self._datalake_,
             storage_options=self.storage_options,
@@ -937,7 +937,7 @@ class TernaryFeaturetable(Layered, Datatable):
             tag=tag if tag is not None else upstream.tag,
         )
 
-    def __block__(self, idx: int, **kwargs) -> TernaryFeaturetablet:
+    def __datablock__(self, idx: int, **kwargs) -> TernaryFeaturetablet:
         return self.__tablet__(idx, **kwargs)
 
     # 3. Accessors ---------------------------------------------------------

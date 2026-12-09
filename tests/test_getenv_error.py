@@ -24,7 +24,7 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-class MinBlock(Datablock):
+class MinDatablock(Datablock):
     """Minimal Datablock for testing."""
     TOPICS = {'out': 'out.txt'}
 
@@ -85,11 +85,11 @@ class TestGetenvErrorPropagation:
         with pytest.raises(EnvironmentError, match='TOTALLY_MISSING_VAR'):
             dbx_eval(specline)
 
-    def test_block_init_with_missing_env_var(self):
+    def test_datablock_init_with_missing_env_var(self):
         """Constructing a Datablock with datalake=env('MISSING') should raise
         EnvironmentError with a meaningful message."""
         with pytest.raises(EnvironmentError, match='MISSING_ROOT_VAR'):
-            MinBlock(datalake=env('MISSING_ROOT_VAR'))
+            MinDatablock(datalake=env('MISSING_ROOT_VAR'))
 
 
 # ---------------------------------------------------------------------------
@@ -101,30 +101,30 @@ class TestUrlSuppliedVsResolved:
     def test_url_underscore_holds_raw_specline(self, monkeypatch):
         """self._url_ should be the raw specline string, as supplied."""
         monkeypatch.setenv('SWAP_ROOT', '/tmp/swap')
-        block = MinBlock(datalake=env('SWAP_ROOT'))
-        assert block._url_ == "$dbx.getenv('SWAP_ROOT')"
+        dblk = MinDatablock(datalake=env('SWAP_ROOT'))
+        assert dblk._url_ == "$dbx.getenv('SWAP_ROOT')"
 
     def test_url_holds_resolved_path(self, monkeypatch):
         """self.datalake should be the resolved filesystem path."""
         monkeypatch.setenv('SWAP_ROOT', '/tmp/swap')
-        block = MinBlock(datalake=env('SWAP_ROOT'))
-        assert block.datalake == '/tmp/swap'
+        dblk = MinDatablock(datalake=env('SWAP_ROOT'))
+        assert dblk.datalake == '/tmp/swap'
 
     def test_root_is_resolved(self, monkeypatch):
         """self.root should match the resolved path."""
         monkeypatch.setenv('SWAP_ROOT', '/tmp/swap')
-        block = MinBlock(datalake=env('SWAP_ROOT'))
-        assert block.root == '/tmp/swap'
+        dblk = MinDatablock(datalake=env('SWAP_ROOT'))
+        assert dblk.root == '/tmp/swap'
 
     def test_literal_url_stored_as_supplied(self):
         """When url is a plain string (not a specline), self._url_ = literal."""
-        block = MinBlock(datalake='/tmp/literal')
-        assert block._url_ == '/tmp/literal'
+        dblk = MinDatablock(datalake='/tmp/literal')
+        assert dblk._url_ == '/tmp/literal'
 
     def test_literal_url_resolved_same(self):
         """For a literal url, resolving is the identity: self.datalake == self._url_."""
-        block = MinBlock(datalake='/tmp/literal')
-        assert block.datalake == '/tmp/literal'
+        dblk = MinDatablock(datalake='/tmp/literal')
+        assert dblk.datalake == '/tmp/literal'
 
 
 # ---------------------------------------------------------------------------
@@ -136,60 +136,60 @@ class TestUrlSerializationRoundtrip:
     def test_getstate_serializes_specline(self, monkeypatch):
         """__getstate__['url'] should be the raw specline, not resolved."""
         monkeypatch.setenv('SER_ROOT', '/tmp/ser_a')
-        block = MinBlock(datalake=env('SER_ROOT'))
-        state = block.__getstate__()
+        dblk = MinDatablock(datalake=env('SER_ROOT'))
+        state = dblk.__getstate__()
         assert state['datalake'] == "$dbx.getenv('SER_ROOT')"
         assert state['datalake'] != '/tmp/ser_a'
 
     def test_pickle_preserves_specline(self, monkeypatch):
         """Pickle roundtrip must preserve the raw specline."""
         monkeypatch.setenv('SER_ROOT', '/tmp/ser_b')
-        block = MinBlock(datalake=env('SER_ROOT'))
-        restored = pickle.loads(pickle.dumps(block))
+        dblk = MinDatablock(datalake=env('SER_ROOT'))
+        restored = pickle.loads(pickle.dumps(dblk))
         assert restored._url_ == "$dbx.getenv('SER_ROOT')"
         assert restored.datalake == '/tmp/ser_b'
-        assert restored.hash == block.hash
+        assert restored.hash == dblk.hash
 
     def test_deepcopy_preserves_specline(self, monkeypatch):
         """deepcopy must preserve the raw specline."""
         monkeypatch.setenv('SER_ROOT', '/tmp/ser_c')
-        block = MinBlock(datalake=env('SER_ROOT'))
-        restored = copy.deepcopy(block)
+        dblk = MinDatablock(datalake=env('SER_ROOT'))
+        restored = copy.deepcopy(dblk)
         assert restored._url_ == "$dbx.getenv('SER_ROOT')"
         assert restored.datalake == '/tmp/ser_c'
-        assert restored.hash == block.hash
+        assert restored.hash == dblk.hash
 
     def test_setstate_roundtrip_preserves_specline(self, monkeypatch):
         """Manual __getstate__/__setstate__ preserves the specline."""
         monkeypatch.setenv('SER_ROOT', '/tmp/ser_d')
-        block = MinBlock(datalake=env('SER_ROOT'))
-        state = block.__getstate__()
-        restored = MinBlock.__new__(MinBlock)
+        dblk = MinDatablock(datalake=env('SER_ROOT'))
+        state = dblk.__getstate__()
+        restored = MinDatablock.__new__(MinDatablock)
         restored.__setstate__(state)
         assert restored._url_ == "$dbx.getenv('SER_ROOT')"
         assert restored.datalake == '/tmp/ser_d'
-        assert restored.hash == block.hash
+        assert restored.hash == dblk.hash
 
     def test_hash_stable_after_roundtrip(self, monkeypatch):
         """Hash must be the same before and after serialization."""
         monkeypatch.setenv('SER_ROOT', '/tmp/ser_e')
-        block = MinBlock(datalake=env('SER_ROOT'))
-        original_hash = block.hash
+        dblk = MinDatablock(datalake=env('SER_ROOT'))
+        original_hash = dblk.hash
 
         # Change the env value — hash should still match because
         # the specline (not the resolved path) is what's hashed.
         monkeypatch.setenv('SER_ROOT', '/tmp/different')
-        restored = pickle.loads(pickle.dumps(block))
+        restored = pickle.loads(pickle.dumps(dblk))
         assert restored.hash == original_hash
 
     def test_literal_url_survives_roundtrip(self):
         """Literal (non-specline) URLs should also survive roundtrips."""
-        block = MinBlock(datalake='/tmp/literal_rt')
-        state = block.__getstate__()
+        dblk = MinDatablock(datalake='/tmp/literal_rt')
+        state = dblk.__getstate__()
         assert state['datalake'] == '/tmp/literal_rt'
-        restored = pickle.loads(pickle.dumps(block))
+        restored = pickle.loads(pickle.dumps(dblk))
         assert restored._url_ == '/tmp/literal_rt'
-        assert restored.hash == block.hash
+        assert restored.hash == dblk.hash
 
 
 if __name__ == '__main__':

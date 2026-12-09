@@ -111,18 +111,18 @@ A `Datastack` manages a collection of child Datablocks and builds them in parall
 
 ```python
 class MyStack(Datastack):
-    BLOCK = MyDatablock                  # the class its datablocks are (a Datatable's TABLET is its BLOCK)
+    DATABLOCK = MyDatablock                  # the class its datablocks are (a Datatable's TABLET is its DATABLOCK)
 
     @dataclass
     class VAR(Datablock.VAR):
         n_items: int = 1000
-        block_size: int = 100
+        n_items_per_datablock: int = 100
 
     @property
-    def n_blocks(self):
-        return math.ceil(self.var.n_items / self.var.block_size)
+    def n_datablocks(self):
+        return math.ceil(self.var.n_items / self.var.n_items_per_datablock)
 
-    def __block__(self, idx):
+    def __datablock__(self, idx):
         return MyDatablock(url=self.root, spec=dict(idx=idx, ...))
 
 stack = MyStack(url='/data', spec=dict(n_items=1000),

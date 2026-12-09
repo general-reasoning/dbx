@@ -1,6 +1,6 @@
 """trueinst() from another machine: a Ray head on the datalake's host (SshRay), and what remote() and an entry need for it.
 
-The end-to-end path -- a head started over ssh, a block instantiated in a
+The end-to-end path -- a head started over ssh, a datablock instantiated in a
 pinned worker there, a proxy to it here -- needs a host to ssh to, and is not
 run here. These pin down the pieces it stands on.
 """
@@ -81,11 +81,11 @@ class TestRinstDatalake:
                 return 'PROXY'
 
         monkeypatch.setattr(journals_mod, 'remote', lambda **kw: calls.append(kw) or _Handle())
-        monkeypatch.setattr(BuildJournalEntry, 'read', lambda self, *a, **k: '$pkg.mod.Block()')
+        monkeypatch.setattr(BuildJournalEntry, 'read', lambda self, *a, **k: '$pkg.mod.Datablock()')
         return calls
 
     def entry(self, **columns):
-        return BuildJournalEntry(pd.Series({'anchor': 'pkg.mod.Block', 'hash': 'a' * 64,
+        return BuildJournalEntry(pd.Series({'anchor': 'pkg.mod.Datablock', 'hash': 'a' * 64,
                                            'revision': 'dbxsha:projsha', **columns}))
 
     def test_the_worker_gets_the_datalake_the_entry_recorded(self, captured):

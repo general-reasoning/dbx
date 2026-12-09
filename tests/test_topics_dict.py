@@ -16,10 +16,10 @@ from dbx.datablocks import Datablock
 
 
 # ---------------------------------------------------------------------------
-# Test blocks
+# Test datablocks
 # ---------------------------------------------------------------------------
 
-class DictTopicsFileBlock(Datablock):
+class DictTopicsFileDatablock(Datablock):
     """TOPICS as a dict, all values are filenames."""
     TOPICS = {
         'alpha': 'alpha.csv',
@@ -33,7 +33,7 @@ class DictTopicsFileBlock(Datablock):
                 f.write(f'data for {topic}')
 
 
-class DictTopicsMixedBlock(Datablock):
+class DictTopicsMixedDatablock(Datablock):
     """TOPICS as a dict with mixed file and directory values."""
     TOPICS = {
         'logs': 'train.log',
@@ -51,7 +51,7 @@ class DictTopicsMixedBlock(Datablock):
             f.write('checkpoint data')
 
 
-class DictTopicsDirOnlyBlock(Datablock):
+class DictTopicsDirOnlyDatablock(Datablock):
     """TOPICS as a dict where all values are None (all directory topics)."""
     TOPICS = {
         'images': None,
@@ -65,7 +65,7 @@ class DictTopicsDirOnlyBlock(Datablock):
                 f.write(f'{topic} data')
 
 
-class ListTopicsBlock(Datablock):
+class ListTopicsDatablock(Datablock):
     """TOPICS as a list — existing behavior, used for comparison."""
     TOPICS = ['part_a', 'part_b']
 
@@ -85,29 +85,29 @@ class TestDictTopicsPaths:
     def test_path_returns_filepath_for_str_value(self, tmp_path, monkeypatch):
         """path(topic) should return a file path when TOPICS[topic] is a string."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        p = block.path('alpha')
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        p = dblk.path('alpha')
         assert p.endswith('alpha.csv')
 
     def test_path_returns_dirpath_for_none_value(self, tmp_path, monkeypatch):
         """path(topic) should return dirpath when TOPICS[topic] is None."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsMixedBlock(datalake=str(tmp_path))
-        p = block.path('checkpoints')
-        assert p == block.dirpath('checkpoints')
+        dblk = DictTopicsMixedDatablock(datalake=str(tmp_path))
+        p = dblk.path('checkpoints')
+        assert p == dblk.dirpath('checkpoints')
 
     def test_dirpath_returns_directory(self, tmp_path, monkeypatch):
         """dirpath(topic) should return the topic directory."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        d = block.dirpath('alpha')
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        d = dblk.dirpath('alpha')
         assert d.endswith('/alpha')
 
     def test_topics_returns_keys(self, tmp_path, monkeypatch):
         """topics() should return the dict keys."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        assert set(block.topics()) == {'alpha', 'beta'}
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        assert set(dblk.topics()) == {'alpha', 'beta'}
 
 
 # ---------------------------------------------------------------------------
@@ -119,34 +119,34 @@ class TestDictTopicsBuildValid:
     def test_build_and_valid_file_topics(self, tmp_path, monkeypatch):
         """Build should create files and valid() should return True."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        block.build()
-        assert block.valid()
-        for topic in block.TOPICS:
-            assert block.validtopic(topic)
-            assert os.path.isfile(block.path(topic))
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        dblk.build()
+        assert dblk.valid()
+        for topic in dblk.TOPICS:
+            assert dblk.validtopic(topic)
+            assert os.path.isfile(dblk.path(topic))
 
     def test_build_and_valid_mixed_topics(self, tmp_path, monkeypatch):
         """Build should work with mixed file/dir topics."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsMixedBlock(datalake=str(tmp_path))
-        block.build()
-        assert block.valid()
+        dblk = DictTopicsMixedDatablock(datalake=str(tmp_path))
+        dblk.build()
+        assert dblk.valid()
         # File topic
-        assert block.validtopic('logs')
-        assert os.path.isfile(block.path('logs'))
+        assert dblk.validtopic('logs')
+        assert os.path.isfile(dblk.path('logs'))
         # Dir topic
-        assert block.validtopic('checkpoints')
-        assert os.path.isdir(block.dirpath('checkpoints'))
+        assert dblk.validtopic('checkpoints')
+        assert os.path.isdir(dblk.dirpath('checkpoints'))
 
     def test_build_and_valid_dir_only_topics(self, tmp_path, monkeypatch):
         """Build should work when all topics are directories."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsDirOnlyBlock(datalake=str(tmp_path))
-        block.build()
-        assert block.valid()
-        for topic in block.TOPICS:
-            assert block.validtopic(topic)
+        dblk = DictTopicsDirOnlyDatablock(datalake=str(tmp_path))
+        dblk.build()
+        assert dblk.valid()
+        for topic in dblk.TOPICS:
+            assert dblk.validtopic(topic)
 
 
 # ---------------------------------------------------------------------------
@@ -158,29 +158,29 @@ class TestDictTopicsClear:
     def test_clear_all_file_topics(self, tmp_path, monkeypatch):
         """UNSAFE_clear should remove all file-based topics."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        block.build()
-        assert block.valid()
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert not block.valid()
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        dblk.build()
+        assert dblk.valid()
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert not dblk.valid()
 
     def test_clear_specific_topic(self, tmp_path, monkeypatch):
         """UNSAFE_clear('alpha') should remove only that topic."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        block.build()
-        block.UNSAFE_clear('alpha', OVERRIDE=True)
-        assert not block.validtopic('alpha')
-        assert block.validtopic('beta')
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        dblk.build()
+        dblk.UNSAFE_clear('alpha', OVERRIDE=True)
+        assert not dblk.validtopic('alpha')
+        assert dblk.validtopic('beta')
 
     def test_clear_mixed_topics(self, tmp_path, monkeypatch):
         """UNSAFE_clear should handle mixed file/dir topics."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsMixedBlock(datalake=str(tmp_path))
-        block.build()
-        assert block.valid()
-        block.UNSAFE_clear(OVERRIDE=True)
-        assert not block.valid()
+        dblk = DictTopicsMixedDatablock(datalake=str(tmp_path))
+        dblk.build()
+        assert dblk.valid()
+        dblk.UNSAFE_clear(OVERRIDE=True)
+        assert not dblk.valid()
 
 
 # ---------------------------------------------------------------------------
@@ -193,20 +193,20 @@ class TestDictTopicsGet:
         """pulltopic(topic) should download a file topic straight to path."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path / 'store')
-        block = DictTopicsFileBlock(datalake=root)
-        block.build()
+        dblk = DictTopicsFileDatablock(datalake=root)
+        dblk.build()
         dest = str(tmp_path / 'download' / 'alpha.csv')
-        block.pulltopic('alpha', path=dest)
+        dblk.pulltopic('alpha', path=dest)
         assert os.path.isfile(dest)
 
     def test_get_dir_topic(self, tmp_path, monkeypatch):
         """pulltopic(topic) should download a directory topic."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
         root = str(tmp_path / 'store')
-        block = DictTopicsDirOnlyBlock(datalake=root)
-        block.build()
+        dblk = DictTopicsDirOnlyDatablock(datalake=root)
+        dblk.build()
         dest = str(tmp_path / 'download')
-        block.pulltopic('images', path=dest)
+        dblk.pulltopic('images', path=dest)
         # Should have downloaded the directory contents
         found = []
         for dirpath, _, filenames in os.walk(dest):
@@ -223,16 +223,16 @@ class TestDictTopicsHash:
     def test_dict_topics_hash_uses_topicfiles_format(self, tmp_path, monkeypatch):
         """Dict-TOPICS type should use topic:topic=file format."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        assert 'topic:alpha=alpha.csv' in block.typestr()
-        assert 'topic:beta=beta.csv' in block.typestr()
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        assert 'topic:alpha=alpha.csv' in dblk.typestr()
+        assert 'topic:beta=beta.csv' in dblk.typestr()
 
     def test_list_topics_hash_unchanged(self, tmp_path, monkeypatch):
         """List-TOPICS type should still use topic:topic format (no =)."""
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = ListTopicsBlock(datalake=str(tmp_path))
-        assert 'topic:part_a' in block.typestr()
-        assert '=' not in block.typestr().split('topic:part_a')[1].split('/')[0]
+        dblk = ListTopicsDatablock(datalake=str(tmp_path))
+        assert 'topic:part_a' in dblk.typestr()
+        assert '=' not in dblk.typestr().split('topic:part_a')[1].split('/')[0]
 
 
 # ---------------------------------------------------------------------------
@@ -243,20 +243,20 @@ class TestTopicsHelpers:
 
     def test_topics_is_list_true_for_list(self, tmp_path, monkeypatch):
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = ListTopicsBlock(datalake=str(tmp_path))
-        assert block._topics_is_list_ is True
+        dblk = ListTopicsDatablock(datalake=str(tmp_path))
+        assert dblk._topics_is_list_ is True
 
     def test_topics_is_list_false_for_dict(self, tmp_path, monkeypatch):
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        assert block._topics_is_list_ is False
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        assert dblk._topics_is_list_ is False
 
     def test_topicfiles_returns_dict_topics(self, tmp_path, monkeypatch):
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = DictTopicsFileBlock(datalake=str(tmp_path))
-        assert block._topicfiles_ is block.TOPICS
+        dblk = DictTopicsFileDatablock(datalake=str(tmp_path))
+        assert dblk._topicfiles_ is dblk.TOPICS
 
     def test_topicfiles_returns_none_for_list(self, tmp_path, monkeypatch):
         monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
-        block = ListTopicsBlock(datalake=str(tmp_path))
-        assert block._topicfiles_ is None
+        dblk = ListTopicsDatablock(datalake=str(tmp_path))
+        assert dblk._topicfiles_ is None

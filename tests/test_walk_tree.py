@@ -12,7 +12,7 @@ def setup_env(monkeypatch):
 
 
 def _labels(walk):
-    return [(path, block.var.label.strip("'")) for path, block in walk]
+    return [(path, dblk.var.label.strip("'")) for path, dblk in walk]
 
 
 def test_a_tree_is_walked_bottom_up_with_its_paths(tmp_path):
@@ -26,10 +26,10 @@ def test_a_skipped_subtree_is_not_walked_and_is_reported(tmp_path):
     skipped = []
     assert _labels(root.walk_tree(skip_callback=skipped.append)) == [((), 'R')]
     assert skipped == [('child',)]
-    assert len(list(root.walk_tree(None))) == 3, "skips=None: every block"
+    assert len(list(root.walk_tree(None))) == 3, "skips=None: every datablock"
 
 
-def test_a_block_reached_twice_is_walked_once(tmp_path):
+def test_a_datablock_reached_twice_is_walked_once(tmp_path):
     """Root -> N -> M -> L, and N's own label aside, M reached again is not walked again."""
     url = str(tmp_path)
     leaf = Leaf(datalake=url, spec=dict(label="'L'"))
@@ -39,26 +39,26 @@ def test_a_block_reached_twice_is_walked_once(tmp_path):
     assert [label for _, label in _labels(root.walk_tree())] == ['L', 'M', 'N', 'R']
     seen = set()
     walk = root.walk_tree()
-    for _, block in walk:
-        assert block.anchorkey not in seen
-        seen.add(block.anchorkey)
+    for _, dblk in walk:
+        assert dblk.anchorkey not in seen
+        seen.add(dblk.anchorkey)
 
 
 @pytest.mark.parametrize('method, event', [('update_tree', 'update'), ('touch_tree', 'touch')])
-def test_update_and_touch_tree_journal_every_block_under_one_tree(tmp_path, method, event):
+def test_update_and_touch_tree_journal_every_datablock_under_one_tree(tmp_path, method, event):
     root, mid, leaf = _make_tree(str(tmp_path))
     assert getattr(root, method)('re-recorded', inline=True) is root
-    for block in (leaf, mid, root):
-        entries = block.buildjournal(event=event)
+    for dblk in (leaf, mid, root):
+        entries = dblk.buildjournal(event=event)
         assert len(entries) == 1 and entries.iloc[0]['note'] == 're-recorded'
         assert entries.iloc[0]['tree'] == root.tree, "found together, as one run's"
     assert f'^{event}$' in CONSTRUCTED_EVENTS
 
 
-def _touched(block):
-    """Whether *block* has a touch entry -- a block with no journal at all has none."""
+def _touched(dblk):
+    """Whether *datablock* has a touch entry -- a datablock with no journal at all has none."""
     try:
-        df = block.buildjournal()
+        df = dblk.buildjournal()
     except FileNotFoundError:
         return False
     return bool(len(df)) and bool((df['event'] == 'touch').any())

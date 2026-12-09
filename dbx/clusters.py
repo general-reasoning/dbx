@@ -110,7 +110,7 @@ class Run:
     """A launched run: its `status`, `wait`, `logs`, `cancel`. `id` is None when nothing was launched (dry run, or `skipped`).
 
     *on* is what its submission is journaled on: the pipeline that launched it (in the `PipeJournal`),
-    or the datablock a bare command was given (`dbx.kube.KubeCluster.submit(..., block=)`); None for neither.
+    or the datablock a bare command was given (`dbx.kube.KubeCluster.submit(..., datablock=)`); None for neither.
 
     A kind implements `_status_` -- 'pending', 'running', 'complete', 'failed' -- `_logs_` and `_cancel_`.
     """
@@ -768,15 +768,15 @@ def run(pipeline, method: str, *args, **kwargs):
     return result
 
 
-def verify(block, hash: str) -> dict:
-    """What a `dry_run='cluster'` run reports: *block*, evaluated there, has *hash*; where it is, and whether it is valid there.
+def verify(dblk, hash: str) -> dict:
+    """What a `dry_run='cluster'` run reports: *datablock*, evaluated there, has *hash*; where it is, and whether it is valid there.
 
     Raises ValueError when the hash differs -- code or configuration there that is not here.
     """
-    if block.hash != hash:
-        raise ValueError(f"{type(block).__name__} evaluates to hash {block.hash} here, not {hash} as where it "
+    if dblk.hash != hash:
+        raise ValueError(f"{type(dblk).__name__} evaluates to hash {dblk.hash} here, not {hash} as where it "
                          f"was submitted from: the code or its configuration differs")
-    return dict(hash=block.hash, anchorkeypath=block.anchorkeypath, valid=block.valid(), dbx=os.path.dirname(os.path.abspath(__file__)))
+    return dict(hash=dblk.hash, anchorkeypath=dblk.anchorkeypath, valid=dblk.valid(), dbx=os.path.dirname(os.path.abspath(__file__)))
 
 
 # Helpers ------------------------------------------------------------------------------------------- #

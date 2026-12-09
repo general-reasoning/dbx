@@ -145,7 +145,7 @@ class TestDerivedFrames:
         assert isinstance(entry, ExecJournalEntry)
         assert len(entry.dataentries()) == 2
 
-    def test_a_block_journal_selection_is_not_read_again(self, ej, tmp_path):
+    def test_a_datablock_journal_selection_is_not_read_again(self, ej, tmp_path):
         frame = dbx.buildjournal(Built, datalake=str(tmp_path), storage_options={'k': 1})
         sub = frame[['anchor', 'hash']]
         assert type(sub) is BuildJournalFrame

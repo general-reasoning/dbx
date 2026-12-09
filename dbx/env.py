@@ -20,11 +20,11 @@ import types
 
 # Every variable dbx reads, and what it says.
 VARS = {
-    # Where blocks are.
-    'DBX_DATALAKE': "The datalake: the url blocks, journals and pipelines are under when none is passed.",
+    # Where datablocks are.
+    'DBX_DATALAKE': "The datalake: the url datablocks, journals and pipelines are under when none is passed.",
     'DBX_STORAGE_OPTIONS': "fsspec storage options for the datalake, as `parse_storage_options` decodes them.",
-    'DBX_LOCAL': "The local staging root of a block whose url is not local; `/tmp/dbx` by default.",
-    'DBX_CACHE': "A datatable's cache directory, where its block passes no `cache=`.",
+    'DBX_LOCAL': "The local staging root of a datablock whose url is not local; `/tmp/dbx` by default.",
+    'DBX_CACHE': "A datatable's cache directory, where its datablock passes no `cache=`.",
     # Which code runs.
     'DBX_GIT_REPO': "The dbx and project repos, `dbx_repo:project_repo`; else the repo the cwd is in.",
     'DBX_USE_WORK_REPO': "'True': run from a clean clone of the repos, not the working tree.",
@@ -41,7 +41,7 @@ VARS = {
     'DBX_CLUSTER': "The cluster a run was submitted to, journaled with what it does.",
     'DBX_RUN': "The run, journaled with what it does.",
     'DBX_SESSION': "The submitting command's session, which a run joins.",
-    'DBX_DB': "The Postgres url of the block-lock database; unset, blocks are not locked.",
+    'DBX_DB': "The Postgres url of the datablock-lock database; unset, datablocks are not locked.",
     'DBX_LOG_SELECTION': "Comma-separated names: `Datalog.selected()` is on for them alone.",
 }
 

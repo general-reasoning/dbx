@@ -1,9 +1,9 @@
-"""A block reads a narrower, already-built block's data instead of rebuilding it.
+"""A datablock reads a narrower, already-built datablock's data instead of rebuilding it.
 
-A class grows a VAR field and a topic. Every block of it re-keys, and the topics
+A class grows a VAR field and a topic. Every datablock of it re-keys, and the topics
 that did not change are rebuilt for nothing. A `Datablock.Specialization`
 says that at a given value of the new field, the topics it names ARE the topics
-of the block this class used to be -- whose identity is this one's with that
+of the datablock this class used to be -- whose identity is this one's with that
 field dropped and those topics alone, and whose hash is therefore reconstructible
 from here. The build is found in the journal by that hash and read in place.
 
@@ -104,10 +104,10 @@ def v3(url, **kw):
 
 
 def adopted(block):
-    """*block*, its specialization installed -- which construction never does.
+    """*datablock*, its specialization installed -- which construction never does.
 
     What `build()` does first, before building what it does not cover; this is
-    that half alone, for looking at a block that has adopted an older build but
+    that half alone, for looking at a datablock that has adopted an older build but
     not yet built the rest.
     """
     return block.specialize()
@@ -115,19 +115,19 @@ def adopted(block):
 
 @pytest.fixture
 def built(tmp_path):
-    """The narrower block, built."""
+    """The narrower datablock, built."""
     b = v1(tmp_path)
     b.build()
     return b
 
 
 class TestTheReconstructedIdentity:
-    """The hash of the narrower block, computed from the wider one."""
+    """The hash of the narrower datablock, computed from the wider one."""
 
-    def test_it_is_the_narrower_blocks_hash(self, tmp_path):
+    def test_it_is_the_narrower_datablocks_hash(self, tmp_path):
         assert v2(tmp_path).get_hash(V2.SPECIALIZATIONS[0]) == v1(tmp_path).hash
 
-    def test_it_is_not_this_blocks_own_hash(self, tmp_path):
+    def test_it_is_not_this_datablocks_own_hash(self, tmp_path):
         block = v2(tmp_path)
         assert block.get_hash(V2.SPECIALIZATIONS[0]) != block.hash
 
@@ -137,7 +137,7 @@ class TestTheReconstructedIdentity:
         assert 'phases' not in t
         assert t == v1(tmp_path).typestr()
 
-    def test_hash_is_cached_apart_from_the_blocks_own(self, tmp_path):
+    def test_hash_is_cached_apart_from_the_datablocks_own(self, tmp_path):
         block = v2(tmp_path)
         own, specialized = block.hash, block.get_hash(V2.SPECIALIZATIONS[0])
         assert block.hash == own            # not clobbered by the specialized one
@@ -171,10 +171,10 @@ class TestMatching:
         assert block.matching_specializations() == []
         why = block.specializations()[0]['why']
         assert "window='hann'" in why          # what the specialization is for
-        assert "window='hamming'" in why       # what this block is
+        assert "window='hamming'" in why       # what this datablock is
 
     def test_a_specialization_that_drops_nothing_is_refused(self, tmp_path):
-        """It reconstructs this block's own identity, so there is no other block."""
+        """It reconstructs this datablock's own identity, so there is no other datablock."""
         block = v2(tmp_path)
         why = block._specialization_mismatch_(
             Datablock.Specialization(spec={}, topics={'spectra': 'spectra.npy', 'phases': 'phases.npy'}))
@@ -183,13 +183,13 @@ class TestMatching:
 
 class TestReadingThroughIt:
 
-    def test_the_topic_resolves_to_the_narrower_blocks_path(self, tmp_path, built):
+    def test_the_topic_resolves_to_the_narrower_datablocks_path(self, tmp_path, built):
         assert adopted(v2(tmp_path)).path('spectra') == built.path('spectra')
 
     def test_and_reads_its_data(self, tmp_path, built):
         assert adopted(v2(tmp_path)).read('spectra') == 'spectra-16000'
 
-    def test_the_grown_topic_stays_this_blocks_own(self, tmp_path, built):
+    def test_the_grown_topic_stays_this_datablocks_own(self, tmp_path, built):
         block = v2(tmp_path)
         assert block.path('phases').startswith(block.anchorkeypath)
 
@@ -201,13 +201,13 @@ class TestReadingThroughIt:
         assert block.specialization is None
         assert block.redirected_topics() == []
 
-    def test_nothing_is_installed_when_the_block_has_its_own_data(self, tmp_path, built):
-        """A block built on its own terms has nothing to borrow."""
+    def test_nothing_is_installed_when_the_datablock_has_its_own_data(self, tmp_path, built):
+        """A datablock built on its own terms has nothing to borrow."""
         v2(tmp_path, use_specializations=False).build()
         assert v2(tmp_path).specialization is None
 
     def test_a_partial_build_does_not_undo_it(self, tmp_path, built):
-        """The built half is `phases`; `spectra` is still the narrower block's."""
+        """The built half is `phases`; `spectra` is still the narrower datablock's."""
         v2(tmp_path).build()
         later = v2(tmp_path)
         assert later.path('spectra') == built.path('spectra')
@@ -256,7 +256,7 @@ class TestBuildingTheRest:
         assert v2(tmp_path).path('spectra') is not None
 
 
-class TestItTravelsWithTheBlock:
+class TestItTravelsWithTheDatablock:
     """Resolving costs a journal scan, so it is resolved once."""
 
     def test_pickle(self, tmp_path, built):
@@ -267,7 +267,7 @@ class TestItTravelsWithTheBlock:
     def test_set_of_an_operational_parameter(self, tmp_path, built):
         block = adopted(v2(tmp_path))
         # verbose= moves nothing; a tag= would -- tag is in the key -- and a moved
-        # block installs for itself, in its own build.
+        # datablock installs for itself, in its own build.
         assert block.set(verbose=True).path('spectra') == block.path('spectra')
 
     def test_a_relocation_resolves_again(self, tmp_path, built):
@@ -282,7 +282,7 @@ class TestItTravelsWithTheBlock:
         assert '__redirected_paths__' not in q
         assert 'use_specializations' not in q
 
-    def test_a_block_that_never_heard_of_them_keeps_its_quote(self, tmp_path):
+    def test_a_datablock_that_never_heard_of_them_keeps_its_quote(self, tmp_path):
         assert 'use_specializations' not in v1(tmp_path).quote()
 
 
@@ -300,7 +300,7 @@ class TestRecordingIt:
         assert v2(tmp_path, use_specializations=False).redirected_topics() == []
 
     def test_the_record_is_what_later_constructions_read(self, tmp_path, built):
-        """So the journal is scanned once per block, not once per construction."""
+        """So the journal is scanned once per datablock, not once per construction."""
         adopted(v2(tmp_path))
         later = v2(tmp_path)
         assert later.redirected_topics() == ['spectra']
@@ -377,14 +377,14 @@ class TestPartialRedirectionOnItsOwn:
         later = v2(tmp_path, use_specializations=False)
         assert later.redirected_topics() == ['spectra']
 
-    def test_naming_no_topic_of_this_block_redirects_nothing(self, tmp_path, built):
+    def test_naming_no_topic_of_this_datablock_redirects_nothing(self, tmp_path, built):
         block = v2(tmp_path, use_specializations=False)
         assert block.UNSAFE_redirect(paths={'spectra': built.path('spectra')},
                                      topics=['nosuch'], OVERRIDE=True) is False
 
 
 class TestTheIdentityIsNotTheRedirection:
-    """Installing a redirection must not move the block it is installed on."""
+    """Installing a redirection must not move the datablock it is installed on."""
 
     def test_hash_is_the_same_before_and_after(self, tmp_path, built):
         block = v2(tmp_path, keyby='tag', tag='t', use_specializations=False)
@@ -550,7 +550,7 @@ class TestASpecializedTable:
         """The second failure, which was loud but total.
 
         `path(ensure_dirpath=True)` on a redirected topic raises -- correctly,
-        since it would be creating a directory inside another block's data --
+        since it would be creating a directory inside another datablock's data --
         and `Datatable.__split__` called exactly that on `tab_paths`
         before doing anything else. The tablet machinery was therefore not merely
         unnecessary for a specialized table, it was unreachable.
@@ -561,7 +561,7 @@ class TestASpecializedTable:
         table.build()                              # the split no longer calls it
         assert table.valid_topic('report')
 
-    def test_no_sentinel_is_written_into_the_other_blocks_tab_paths(
+    def test_no_sentinel_is_written_into_the_other_datablocks_tab_paths(
             self, tmp_path, built_table):
         """A redirection covering `tab_paths` can only be one that left the TABLET
         alone, so the sentinels already there name the same tablets. Ours would be
@@ -597,15 +597,15 @@ class TestASpecializedTable:
 class TestOwedTopics:
     """`owedtopics()` is empty for anything that is not partially redirected."""
 
-    def test_an_ordinary_unbuilt_block_owes_nothing(self, tmp_path):
+    def test_an_ordinary_unbuilt_datablock_owes_nothing(self, tmp_path):
         assert v2(tmp_path).owedtopics() == []
 
-    def test_an_ordinary_built_block_owes_nothing(self, tmp_path):
+    def test_an_ordinary_built_datablock_owes_nothing(self, tmp_path):
         block = v2(tmp_path, use_specializations=False)
         block.build()
         assert block.owedtopics() == []
 
-    def test_a_specialized_block_owes_what_it_did_not_redirect(self,
+    def test_a_specialized_datablock_owes_what_it_did_not_redirect(self,
                                                                tmp_path,
                                                                built):
         block = adopted(v2(tmp_path))
@@ -622,7 +622,7 @@ class TestASpecializationAcrossAVersionBump:
     specialization used to name only two of the three -- the version came from
     the class, so a bump moved the reconstruction onto an identity nobody had
     ever built and the only way to keep a specialization working was never to
-    bump. Naming all three describes the narrower block completely.
+    bump. Naming all three describes the narrower datablock completely.
     """
 
     SP = V3.SPECIALIZATIONS[0]
@@ -630,7 +630,7 @@ class TestASpecializationAcrossAVersionBump:
     def test_it_reconstructs_the_older_versions_hash(self, tmp_path):
         assert v3(tmp_path).get_hash(self.SP) == v1(tmp_path).hash
 
-    def test_the_bump_did_move_this_blocks_own_hash(self, tmp_path):
+    def test_the_bump_did_move_this_datablocks_own_hash(self, tmp_path):
         assert v3(tmp_path).hash != v2(tmp_path).hash
 
     def test_without_the_version_it_would_reconstruct_nothing_built(self, tmp_path):
@@ -667,8 +667,8 @@ class TestASpecializationAcrossAVersionBump:
         assert later.redirection.specialization == self.SP
         assert later.redirection.specialization.version is None
 
-    def test_a_version_is_not_matched_against_this_block(self, tmp_path):
-        """It states what the OTHER block was; it is not a condition on this
+    def test_a_version_is_not_matched_against_this_datablock(self, tmp_path):
+        """It states what the OTHER datablock was; it is not a condition on this
         one, so it can never be the reason a specialization does not apply."""
         assert v3(tmp_path)._specialization_mismatch_(self.SP) is None
 
@@ -676,7 +676,7 @@ class TestASpecializationAcrossAVersionBump:
 class TestTheOwnedOwedPair:
     """Two names one letter apart, so what separates them is worth pinning."""
 
-    def test_owned_is_what_this_block_must_produce(self, tmp_path, built):
+    def test_owned_is_what_this_datablock_must_produce(self, tmp_path, built):
         block = adopted(v2(tmp_path))
         assert block.ownedtopics() == ['phases']
 
@@ -770,7 +770,7 @@ class TestOneJournalReadForAWholeTable:
         [table.tablet(i) for i in range(self.N)]
         assert seen == []
 
-    def test_the_journal_is_not_part_of_the_block(self, tmp_path, monkeypatch):
+    def test_the_journal_is_not_part_of_the_datablock(self, tmp_path, monkeypatch):
         """It is transient: a frame of every build this anchor ever had has no
         business in `parameters`, in a specline, or in a pickle."""
         import pickle
@@ -853,7 +853,7 @@ class TestTheSpecializationRow:
         assert row['topics'] + row['builds'] == block.topics()
 
     def test_builds_is_this_rows_answer_not_the_installed_one(self, tmp_path):
-        """`ownedtopics()` answers for the redirection a block HAS; a row is
+        """`ownedtopics()` answers for the redirection a datablock HAS; a row is
         about one it may not have, so it computes its own complement."""
         block = v2(tmp_path, use_specializations=False)
         assert block.ownedtopics() == block.topics()      # nothing installed
@@ -880,7 +880,7 @@ class TestWhyItDidNotResolve:
         why = v2(tmp_path, spec={'sr': 16000, 'window': 'hamming'}
                  ).specializations()[0]['why']
         assert "window='hann'" in why        # what it is for
-        assert "window='hamming'" in why     # what this block is
+        assert "window='hamming'" in why     # what this datablock is
 
     def test_never_built_here_says_so(self, tmp_path, built):
         """Distinct from "built and then cleared": one means the hash is wrong
@@ -917,7 +917,7 @@ class Moved(V1):
 class TestACopyIsAdoptedLikeABuild:
     """A build brought from another lake with `UNSAFE_copy_from` lands in the
     dbx layout under its own anchor and key, journaled `UNSAFE_copy_from:END`:
-    it is that block's data, and a specialization adopts it as it would the
+    it is that datablock's data, and a specialization adopts it as it would the
     build itself."""
 
     @pytest.fixture
@@ -954,8 +954,8 @@ class TestACopyIsAdoptedLikeABuild:
 class TestTheGateIsPerSpecialization:
     """A partial specialization has to survive losing its memo.
 
-    `spectra` comes from the narrower block and `phases` is this block's own.
-    Once it builds `phases`, the block no longer "has nothing" -- and asking
+    `spectra` comes from the narrower datablock and `phases` is this datablock's own.
+    Once it builds `phases`, the datablock no longer "has nothing" -- and asking
     that question over ALL its topics is what makes the next construction
     decline the specialization it had been living on, go invalid for want of
     `spectra`, and rebuild what it had been reading.
@@ -967,7 +967,7 @@ class TestTheGateIsPerSpecialization:
     the gate is the only thing left, and it gives the wrong answer.
 
     The question it has to ask is narrower: none of the topics THIS
-    specialization covers. Whatever else is there is this block's own build of
+    specialization covers. Whatever else is there is this datablock's own build of
     its own topics, which is what it is supposed to have.
     """
 
@@ -996,7 +996,7 @@ class TestTheGateIsPerSpecialization:
         assert again.ownedtopics() == ['phases']
         assert again.valid()
 
-    def test_without_it_the_block_would_rebuild_what_it_reads(self, tmp_path):
+    def test_without_it_the_datablock_would_rebuild_what_it_reads(self, tmp_path):
         """What going invalid here costs: the whole narrower build, again."""
         self._partially_built(tmp_path)
         assert adopted(v2(tmp_path)).read('spectra') == 'spectra-16000'
@@ -1004,7 +1004,7 @@ class TestTheGateIsPerSpecialization:
     def test_half_of_a_specializations_topics_present_declines_it(self, tmp_path):
         """The mixing case the all-or-nothing rule was written for.
 
-        `spectra` present at this block's OWN path means a build wrote it
+        `spectra` present at this datablock's OWN path means a build wrote it
         here. Reading the specialization's copy for the rest would put two
         computations' output under one hash, so the specialization is off.
         """
@@ -1023,10 +1023,10 @@ class TestAFailedSpecializationIsNotRemembered:
     A resolution that succeeds writes `.redirection` and is never resolved
     again. A failure writes nothing, because the only thing that would make it
     permanent is a promise nobody can make -- that no later build will put the
-    narrower block in the journal.
+    narrower datablock in the journal.
     """
 
-    def test_the_block_is_invalid_and_build_builds_it(self, tmp_path):
+    def test_the_datablock_is_invalid_and_build_builds_it(self, tmp_path):
         """Claim one: nothing to specialize onto means an ordinary build."""
         block = v2(tmp_path)                       # V1 was never built
         assert block.matching_specializations()    # it applied
@@ -1069,8 +1069,8 @@ class TestSetIsAnOrdinaryConstruction:
     Nothing is carried in the state: a `.set()` of an operational parameter,
     a deepcopy or an unpickle in a worker recovers the redirection from the
     `.redirection` marker at its path, which costs no journal scan. But the
-    decision to redirect at all is made by asking what is at THIS block's own
-    path, so a `.set()` that MOVES the block has to ask again. Carrying there
+    decision to redirect at all is made by asking what is at THIS datablock's own
+    path, so a `.set()` that MOVES the datablock has to ask again. Carrying there
     is how a reel came to live on paths resolved for a path nothing was ever
     built at, with its `.redirection` memo written where no later construction
     would look.
@@ -1083,7 +1083,7 @@ class TestSetIsAnOrdinaryConstruction:
         return b
 
     def test_an_operational_parameter_carries_it(self, tmp_path):
-        """The case the carry exists for: same block, same path, no rescan."""
+        """The case the carry exists for: same datablock, same path, no rescan."""
         carried = self._redirected(tmp_path).set(verbose=True)
         assert carried._redirected_paths_ is not None       # off the .redirection marker
 
@@ -1114,14 +1114,14 @@ class TestSetIsAnOrdinaryConstruction:
 
     def test_a_move_to_empty_storage_comes_back_with_nothing(self, tmp_path):
         """No journal there, so nothing to resolve against -- rather than the
-        old block's absolute paths, which describe another lake entirely."""
+        old datablock's absolute paths, which describe another lake entirely."""
         moved = self._redirected(tmp_path).set(datalake=str(tmp_path / 'elsewhere'))
         assert moved._redirected_paths_ is None
 
     def test_a_move_that_still_qualifies_resolves_for_itself(self, tmp_path):
         """Asking again is the point, not getting a different answer.
 
-        The narrower block's hash is reconstructed from the SPEC, so a block
+        The narrower datablock's hash is reconstructed from the SPEC, so a datablock
         that moved but still has nothing of its own at the new path resolves
         to the same build -- by its own reasoning, not by inheritance.
         """
@@ -1130,11 +1130,11 @@ class TestSetIsAnOrdinaryConstruction:
 
 
 def test_specialization_reconstructs_legacy_build():
-    """A modern class (no LEGACY flags) can specialize back to a block built with legacy typing/signature."""
+    """A modern class (no LEGACY flags) can specialize back to a datablock built with legacy typing/signature."""
     from dataclasses import dataclass
     from dbx.datablocks import Datablock, DATAFILE
 
-    class LegacyBlock(Datablock):
+    class LegacyDatablock(Datablock):
         LEGACY_TYPING = True
         LEGACY_SIGNATURE = True
         TOPICS = {'data': 'data.txt'}
@@ -1143,7 +1143,7 @@ def test_specialization_reconstructs_legacy_build():
         class VAR(Datablock.VAR):
             x: int = 1
 
-    class ModernBlock(Datablock):
+    class ModernDatablock(Datablock):
         TOPICS = {'data': DATAFILE('data.txt')}
         SPECIALIZATIONS = [
             Datablock.Specialization(spec={}, topics={'data': 'data.txt'}, legacy=True)
@@ -1153,8 +1153,8 @@ def test_specialization_reconstructs_legacy_build():
         class VAR(Datablock.VAR):
             x: int = 1
 
-    old = LegacyBlock(datalake='/tmp/dummy')
-    new = ModernBlock(datalake='/tmp/dummy')
+    old = LegacyDatablock(datalake='/tmp/dummy')
+    new = ModernDatablock(datalake='/tmp/dummy')
     assert new.hash != old.hash
     assert old.hash in new.specialization_hashes()
 
@@ -1163,8 +1163,8 @@ def test_specialization_unsafe_redirect_all_topics(tmp_path):
     """UNSAFE_redirect_all_topics redirects all topics recorded in the matched build."""
     from dbx.datablocks import Datablock, DATAFILE
 
-    class HistoricalBlock(Datablock):
-        ANCHOR = 'TestBlock'
+    class HistoricalDatablock(Datablock):
+        ANCHOR = 'TestDatablock'
         TOPICS = {'a': 'a.txt'}
 
         def __build__(self):
@@ -1176,17 +1176,17 @@ def test_specialization_unsafe_redirect_all_topics(tmp_path):
                 f.write('B')
             return self
 
-    class ModernBlock(Datablock):
-        ANCHOR = 'TestBlock'
+    class ModernDatablock(Datablock):
+        ANCHOR = 'TestDatablock'
         TOPICS = {'a': DATAFILE('a.txt'), 'b': DATAFILE('b.txt')}
         SPECIALIZATIONS = [
             Datablock.Specialization(spec={}, topics={'a': 'a.txt'}, UNSAFE_redirect_all_topics=True)
         ]
 
-    hist = HistoricalBlock(datalake=str(tmp_path)).build()
+    hist = HistoricalDatablock(datalake=str(tmp_path)).build()
     assert hist.valid_path(hist.path('a'))
 
-    modern = ModernBlock(datalake=str(tmp_path))
+    modern = ModernDatablock(datalake=str(tmp_path))
     assert not modern.valid(), "constructing it adopts nothing"
     modern.build()
     assert modern.valid()
@@ -1197,12 +1197,12 @@ def test_specialization_reconstructs_legacy_list_topics():
     """A Specialization can declare topics as a list to reconstruct legacy list-form TOPICS."""
     from dbx.datablocks import Datablock, DATADIR
 
-    class LegacyListBlock(Datablock):
+    class LegacyListDatablock(Datablock):
         VERSION = 6
         LEGACY_NORM = True
         TOPICS = ['shards']
 
-    class ModernListBlock(Datablock):
+    class ModernListDatablock(Datablock):
         VERSION = 6
         TOPICS = {'shards': DATADIR}
         SPECIALIZATIONS = [
@@ -1214,9 +1214,9 @@ def test_specialization_reconstructs_legacy_list_topics():
             )
         ]
 
-    old = LegacyListBlock()
-    new = ModernListBlock()
-    assert old.hash == new.get_hash(ModernListBlock.SPECIALIZATIONS[0])
+    old = LegacyListDatablock()
+    new = ModernListDatablock()
+    assert old.hash == new.get_hash(ModernListDatablock.SPECIALIZATIONS[0])
     assert old.hash in new.specialization_hashes()
 
 

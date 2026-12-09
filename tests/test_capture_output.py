@@ -7,7 +7,7 @@ opened when the command starts and closed when it is over; every worker
 PROCESS a dbx executor sends its work to runs each callable inside a capture
 of its own, whose path comes home with the result. The exec journal records
 them all as `output_captures`, the master at index 0, and
-`ExecJournalEntry.output()` prints one. A block captures nothing: its
+`ExecJournalEntry.output()` prints one. A datablock captures nothing: its
 journal entry's `log` is the capture open around its build.
 """
 import functools
@@ -98,7 +98,7 @@ def _read(path):
 
 
 def _logs(row):
-    """The capture each block's build recorded: its build:end's, its build:start recording the same."""
+    """The capture each datablock's build recorded: its build:end's, its build:start recording the same."""
     j = row.buildjournal(index=None)
     return [str(v) for v in j[j['event'] == 'build:end']['log']]
 
@@ -146,7 +146,7 @@ class TestTheMasterCapture:
         assert len(masters) == 1
 
 
-class TestABlockRecordsTheCapture:
+class TestADatablockRecordsTheCapture:
 
     def test_its_log_is_the_capture_open_around_its_build(self, tmp_path):
         _exec("Loud(datalake=root, spec={'x': 1}).build()", capture_output=True,
@@ -166,7 +166,7 @@ class TestABlockRecordsTheCapture:
         assert 'capture_output' not in blk.dfn
         assert not hasattr(blk, 'capture_output')
 
-    def test_a_dfn_recorded_with_it_reconstructs_the_same_block(self, tmp_path):
+    def test_a_dfn_recorded_with_it_reconstructs_the_same_datablock(self, tmp_path):
         blk = Loud(datalake=str(tmp_path), spec={'x': 3})
         again = Loud(**{**blk.dfn, 'capture_output': False})
         assert again.dfn == blk.dfn and again.hash == blk.hash
@@ -185,7 +185,7 @@ class TestWorkerCaptures:
         assert all(os.path.basename(w).startswith('worker-') for w in workers)
         texts = [_read(w) for w in workers]
         assert sorted(x for x in range(3) for t in texts if f'PY x={x}' in t and f'FD x={x}' in t) == [0, 1, 2]
-        # Each block records the capture of the process that built it.
+        # Each datablock records the capture of the process that built it.
         assert sorted(_logs(row)) == sorted(workers)
 
     def test_a_worker_thread_writes_to_the_master(self, tmp_path):

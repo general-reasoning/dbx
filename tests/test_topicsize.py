@@ -22,7 +22,7 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-class SingleTopicBlock(Datablock):
+class SingleTopicDatablock(Datablock):
     TOPICS = {'output': 'output.txt'}
 
     @dataclass
@@ -35,7 +35,7 @@ class SingleTopicBlock(Datablock):
             f.write("0123456789")  # 10 bytes
 
 
-class DirTopicBlock(Datablock):
+class DirTopicDatablock(Datablock):
     """TOPICS[topic]=None — artifact is a directory with nested files."""
     TOPICS = {'images': None}
 
@@ -62,37 +62,37 @@ def _make(cls, tmp_path, **kwargs):
 class TestBeforeBuild:
 
     def test_list_empty(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        assert block.list('output') == []
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        assert dblk.list('output') == []
 
     def test_topicsize_zero(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        assert block.size('output') == 0
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        assert dblk.size('output') == 0
 
 
 class TestSingleFileTopic:
 
     def test_list_returns_the_file(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        block.build()
-        result = block.list('output')
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.list('output')
         assert len(result) == 1
         assert isinstance(result[0], dict)
         assert os.path.basename(result[0]['name']) == 'output.txt'
         assert os.path.isabs(result[0]['name'])
 
     def test_topicsize_matches_bytes(self, tmp_path):
-        block = _make(SingleTopicBlock, tmp_path)
-        block.build()
-        assert block.size('output') == 10
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        assert dblk.size('output') == 10
 
 
 class TestDirTopic:
 
     def test_list_recurses(self, tmp_path):
-        block = _make(DirTopicBlock, tmp_path)
-        block.__build__()
-        result = block.list('images')
+        dblk = _make(DirTopicDatablock, tmp_path)
+        dblk.__build__()
+        result = dblk.list('images')
         basenames = sorted(os.path.basename(e['name']) for e in result)
         # 3 top-level files + 1 nested file, no directory entries.
         assert basenames == ['deep.bin', 'file_0.bin', 'file_1.bin', 'file_2.bin']
@@ -101,18 +101,18 @@ class TestDirTopic:
             assert e.get('type') != 'directory'
 
     def test_topicsize_sums_all(self, tmp_path):
-        block = _make(DirTopicBlock, tmp_path)
-        block.__build__()
+        dblk = _make(DirTopicDatablock, tmp_path)
+        dblk.__build__()
         # 3 * 16 + 32 = 80
-        assert block.size('images') == 80
+        assert dblk.size('images') == 80
 
 
 class TestLocal:
 
     def test_list_and_size_local(self, tmp_path):
         """When url is local, local=True mirrors the default behavior."""
-        block = _make(SingleTopicBlock, tmp_path)
-        block.build()
-        result = block.list('output', local=True)
+        dblk = _make(SingleTopicDatablock, tmp_path)
+        dblk.build()
+        result = dblk.list('output', local=True)
         assert len(result) == 1
-        assert block.size('output', local=True) == 10
+        assert dblk.size('output', local=True) == 10

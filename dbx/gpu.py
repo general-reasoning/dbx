@@ -16,7 +16,7 @@ locations a project resolved here, say, for workers that would resolve them diff
 Anyscale, *working_dir* defaults to `dbx.anyscale.working_dir()`: without one, its runtime-env hook
 snapshots the current directory for every task. It is the connection's, as `dbx.Ray` makes it.
 
-This is the fan-out within one process's work -- a block's build across a node's GPUs -- where
+This is the fan-out within one process's work -- a datablock's build across a node's GPUs -- where
 `dbx.clusters` ships a whole call to another machine.
 """
 import contextlib

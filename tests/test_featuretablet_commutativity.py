@@ -1,4 +1,4 @@
-"""A Datatablet reached two ways from a Featuretable must be one block.
+"""A Datatablet reached two ways from a Featuretable must be one datablock.
 
 Every test here is `@pytest.mark.pinned`: each states an invariant rather than
 the shape the code currently has. If one fails, the code is wrong -- changing
@@ -14,8 +14,8 @@ tablet is reachable by two routes::
 
 They are separately constructed objects, and nothing makes them agree except
 that both are built from the same configuration. If the two ever diverge, a
-feature block reads its inputs from one place and the table believes they came
-from another -- silently, because both are valid blocks.
+feature datablock reads its inputs from one place and the table believes they came
+from another -- silently, because both are valid datablocks.
 
 `Featuretable.validate_tablet` checks the signature at build time. These tests
 pin the rest of the chain, because signature parity does not imply identity
@@ -57,7 +57,7 @@ class DummySampleTablet(Datatablet):
         # Carries a SPECLINE in the real pipelines -- a source path built from
         # the environment. var.source is the resolved value and spec['source']
         # the unexpanded text, so a route that rebuilds from one rather than
-        # the other changes the block's identity without changing the block.
+        # the other changes the datablock's identity without changing the datablock.
         source: str = None
 
     def __build__(self):

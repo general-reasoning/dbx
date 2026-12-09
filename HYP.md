@@ -218,8 +218,8 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
   that datablock's window;
 - **tree datablocks** -- in a datablock's window, those of its session that
   share its `tree` id, laid out as the tree they make: each under the one
-  whose spec nests it, found by the hash its passport names it by (or, in an
-  entry from before passports, by its anchor and spec); one nested in two
+  whose spec nests it, found by the hash its manifest names it by (or, in an
+  entry from before manifests, by its anchor and spec); one nested in two
   under both. Then, for two or more, their disk;
 - **diff entry datablocks** -- with two or more constructed: how they differ,
   in a diff window whose **hashes** menu picks each in or out;
@@ -240,10 +240,10 @@ then its topics and paths, under a title of tag, `VAR.name` and datetime.
 
 ### What an entry shows
 
-An entry's recorded texts come in this order: **cite**, **passport** (or,
+An entry's recorded texts come in this order: **cite**, **manifest** (or,
 before it was recorded, **spec**), **ops**,
 **quote** (laid out as the cite is, a keyword a line), **signature**,
-**manifest** (an entry's `type`, before 2026-12-08), **repr**, **env**. Then where it ran and was read from: a
+**identity** (an entry's `type` before 2026-12-08, its `manifest` on 2026-12-08), **repr**, **env**. Then where it ran and was read from: a
 pipeline's `cluster`, `run` and `log`; `python`
 and `host`, the interpreter and machine that wrote it; `gitrepo` and
 `wrkrepo`; and `journal_entry_path`, the journal file the entry was read
@@ -251,8 +251,8 @@ from (an `ssh://` url for a datalake on another host). Its `datalake` is
 shown as that url too, with the path its host recorded under it: on
 the datalake's host the datalake is a local path, which means nothing here.
 The status line starts with `DBX_DATALAKE=...`, the datalake hyp reads.
-An entry's **passport** -- anchor, hash, VERSION, TOPICS and the whole spec,
-each nested datablock as its own passport -- follows its cite, in place of
+An entry's **manifest** -- anchor, hash, VERSION, TOPICS and the whole spec,
+each nested datablock as its own manifest -- follows its cite, in place of
 its spec. An entry from before 2026-12-07 has none, and shows its spec, each
 nested datablock as its anchor and spec alone (that dump holds no TOPICS or
 VERSION), never its whole state.

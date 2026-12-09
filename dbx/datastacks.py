@@ -503,12 +503,12 @@ class Datastack(Datablock):
 
     @dataclass(frozen=True, repr=False, eq=False)   # the base's repr (note last) and equality
     class Specialization(Datablock.Specialization):
-        """A Datablock's Specialization, and the DATABLOCK the narrower stack's manifest names.
+        """A Datablock's Specialization, and the DATABLOCK the narrower stack's identity names.
 
         *DATABLOCK*: SAME for this stack's own; a string for another fqcn; None for
-        a stack built before a stack's manifest named its DATABLOCK at all. *BLOCK*
+        a stack built before a stack's identity named its DATABLOCK at all. *BLOCK*
         is its name until 2026-12-08, still taken. `legacy=['BLOCK']` names it as
-        a stack's manifest did until 2026-12-08, `BLOCK=<fqcn>`: what reaches a
+        a stack's identity did until 2026-12-08, `BLOCK=<fqcn>`: what reaches a
         stack built before then.
         """
         DATABLOCK: str | SAME | None = SAME
@@ -530,21 +530,21 @@ class Datastack(Datablock):
         def _datablock_(self):
             return self.DATABLOCK
 
-    def _manifest_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
+    def _identity_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
         """`{'DATABLOCK': fqcn}`: the datablock class is part of what a stack IS -- a Datatable calls it TABLET.
 
         Without it a stack's hash disregarded its DATABLOCK -- an identity names no
         class, and a marker-spelled table carries none of its TABLET's topics --
         so editing the DATABLOCK, or pointing it at another class, moved every
         datablock and left the stack valid over them. *with_datablock* False, or a
-        *specialization* whose DATABLOCK is None, computes the manifest under the rules
+        *specialization* whose DATABLOCK is None, computes the identity under the rules
         from before: no entry. A specialization's DATABLOCK string names another.
 
         Named `BLOCK` until 2026-12-08, which moved the hash of every stack but a
         table; a *specialization* with `legacy=['BLOCK']` names it so, and reaches
         what was built before.
         """
-        entries = super()._manifest_entries_(specialization, with_datablock=with_datablock)
+        entries = super()._identity_entries_(specialization, with_datablock=with_datablock)
         dblk_cls = self._datablock_class_()
         if specialization is not None and specialization._datablock_ is not SAME:
             dblk_cls = specialization._datablock_

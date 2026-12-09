@@ -1213,7 +1213,7 @@ class Datatable(_Database_, Datastack):
 
     The TABLET is part of the table's identity: its type names it, `TABLET=<fqcn>`,
     after the spec -- so `TABLET =` another class is another table. See
-    `Datastack._manifest_entries_`; `with_datablock=False` gives the type under the
+    `Datastack._identity_entries_`; `with_datablock=False` gives the type under the
     rules from before, as a `Datatable.Specialization`'s `TABLET=None` does.
 
     KNOWN GAP -- THE TABLET IS NAMED BY ITS FQCN, NOT ITS CONTENTS
@@ -1357,9 +1357,9 @@ class Datatable(_Database_, Datastack):
         else:
             cls.DATABLOCK = tablet
 
-    def _manifest_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
+    def _identity_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
         """A stack's entries, its DATABLOCK named for what a table's is: `TABLET=<fqcn>`."""
-        entries = super()._manifest_entries_(specialization, with_datablock=with_datablock)
+        entries = super()._identity_entries_(specialization, with_datablock=with_datablock)
         return {('TAB' if k in ('DATABLOCK', 'BLOCK') else k): v for k, v in entries.items()}
 
     def __init__(self,
@@ -1412,7 +1412,7 @@ class Datatable(_Database_, Datastack):
 
     def __split__(self, *args, **kwargs):
         # A table that declares `tab_paths` in its own TOPICS -- the table
-        # topic from before the manifest -- gets the directory, empty: a topic declared and never
+        # topic from before the identity -- gets the directory, empty: a topic declared and never
         # there would read, to anything resolving a specialization of this
         # table later, as a build that has been cleared. Only when it is THIS
         # table's: under a redirection covering it, `path(ensure_dirpath=True)`

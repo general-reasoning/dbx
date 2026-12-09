@@ -39,7 +39,7 @@ class TestBuildJournalEntryMethods:
         assert entry.pretty.signaturestr() == 'test.Anchor(spec={})'
         assert entry.pretty.sigstr() == "{'spec': {}}"
         assert entry.pretty.typestr() == 'test.Anchor(spec={})/version=1.0'
-        assert entry.pretty.tpstr() == "{'paths': None, 'signature': {'spec': {}}, 'topics': (), 'version': '1.0'}"
+        assert entry.pretty.identity() == {'signature': {'spec': {}}, 'version': '1.0', 'topics': ()}
 
         # The DATABLOCK: Datablock-shaped, so these are calls, not properties.
         assert entry.pretty.signaturestr() == 'test.Anchor(spec={})'
@@ -53,7 +53,6 @@ class TestBuildJournalEntryMethods:
         assert entry.pretty.signaturestr() is None
         assert entry.pretty.sigstr() is None
         assert entry.pretty.typestr() is None
-        assert entry.pretty.tpstr() is None
         assert entry.pretty.signaturestr() is None
         assert entry.pretty.typestr() is None
 

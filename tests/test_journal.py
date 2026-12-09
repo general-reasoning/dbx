@@ -599,7 +599,7 @@ class TestDatablockJournalArgThreading:
         assert block.signaturestr() == b.signaturestr()
         assert block.sigstr() == b.sigstr()
         assert block.typestr() == b.typestr()
-        assert block.tpstr() == b.tpstr()
+        assert block.identity() == b.identity()
         assert block.paths() == b.paths()
         assert block.topics(short=True) == b.topics()   # names; topics() lays out the declaration
 
@@ -613,7 +613,7 @@ class TestDatablockJournalArgThreading:
         assert block.topics(short=True) == ['output']      # parsed, Datablock-shaped
 
         assert isinstance(block.to_dict(), dict)
-        assert 'signature' in block.fields() and 'manifest' in block.fields()
+        assert 'signature' in block.fields() and 'identity' in block.fields()
         assert 'subhash' not in block.fields() and 'subsignature' not in block.fields()
 
     def test_datablock_refuses_to_re_render(self, tmp_path, monkeypatch):

@@ -217,29 +217,31 @@ The columns that matter most:
 | `session`, `tree`, `pipeline` | the command, the build tree within it, and the pipeline's `create` entry |
 | `cluster`, `run` | where it ran: a cluster and a Kube Job |
 | `topics`, `paths` | `{topic: file}` and `{topic: path}` |
-| `passport`, `spec`, `ops`, `quote`, `cite`, `signature`, `manifest`, `repr`, `note` | **paths** to these renderings; `entry.read(name)` reads one |
+| `manifest`, `spec`, `ops`, `quote`, `cite`, `signature`, `identity`, `repr`, `note` | **paths** to these renderings; `entry.read(name)` reads one |
 | `log` | the output capture open while it was built |
 
 `spec` and `ops` are the datablock's identity and how it was built: see
 [DATABLOCKS.md](DATABLOCKS.md#identity-and-operation-spec-vs-ops).
-`manifest` is the text a datablock's hash is the sha256 of
-(`Datablock.manifeststr`; `Datablock.manifest` is it as a dict): its
-signature, a stack's `DATABLOCK` or a table's `TABLET`, its version, its own
-paths and its topics. Entries written before 2026-12-08 record it as `type`,
-and before 2026-08-27 as `signature` or `hashstr`; it reads as `manifest`
-from all of them.
+`identity` is the text a datablock's hash is the sha256 of, and nothing
+else: its signature (its spec), its version, its topics and, for a stack or
+a table, its `DATABLOCK` or `TABLET`. The chain is one way:
+`Datablock.identity()` is that as a dict, `identitystr()` renders the
+dict, and `hash` is the sha256 of the text. Where a datablock is read from
+-- a redirection's paths -- is not in it. Entries written before 2026-12-08 record it as `type`,
+before 2026-08-27 as `signature` or `hashstr`, and on 2026-12-08 as
+`manifest`; it reads as `identity` from all of them.
 
-`passport`, since 2026-12-07, is who the datablock is, what it is and what
-it is made of: its manifest unpacked, with its anchor and hash
-(`dbx.journals.passport`, `entry.pretty.passport`):
+`manifest`, since 2026-12-07, is who the datablock is, what it is and what
+it is made of: its identity unpacked, with its anchor and hash
+(`dbx.journals.manifest`, `entry.pretty.manifest`):
 
 ```
 anchor: sctx.dbx.datablocks.SCVQATrain
 hash: 9b1fd03e...
 VERSION: '12'
 TOPICS: {...}            # each topic's declaration, as text
-spec:                    # every VAR field, defaults included, as the manifest has them
-  clips:                 # a nested datablock: its own passport
+spec:                    # every VAR field, defaults included, as the identity has them
+  clips:                 # a nested datablock: its own manifest
     anchor: sctx.dbx.datablocks.SCClips
     hash: ...
     VERSION: ...
@@ -248,13 +250,14 @@ spec:                    # every VAR field, defaults included, as the manifest h
   views: front3
 ```
 
-It holds everything the manifest does -- a stack's `DATABLOCK` or a table's
-`TABLET`, and a datablock's own `paths`, after `TOPICS` where it has them --
+It holds everything the identity does -- a stack's `DATABLOCK` or a table's
+`TABLET` after `TOPICS`, where it has one --
 and the anchor and hash, of the datablock and of each nested one: a parent
 names each child by its hash. Nothing operational. `spec` is the spec as
-given, each nested datablock in it as its passport too. Entries written
-on 2026-12-07 record it as `manifest`, and read as `passport`; those written
-before have none, and their `spec` holds yaml's dump of a
+given, each nested datablock in it as its manifest too. Entries written
+on 2026-12-08 record it as `passport`, and their identity as `manifest`: a
+recorded `manifest` is whichever it reads as, a manifest starting with its
+`anchor:`. Those written before 2026-12-07 have none, and their `spec` holds yaml's dump of a
 nested datablock object -- every kwarg, `SPECIALIZATIONS`, `storage_options`
 -- which `entry.read('spec')` makes again.
 
@@ -530,7 +533,7 @@ reconstruct, and ignored.
   `progress=`, called as `progress(desc, done, total)`; `total` is None while
   listing. If it raises, the reads not yet started are cancelled and the
   exception reaches the caller: that is how a reader is interrupted.
-- **Older rows** have their `manifest` and `signature` resolved per row, so a
+- **Older rows** have their `identity` and `signature` resolved per row, so a
   filter means the same on every row. `unnormalized=True` gives the columns as
   recorded. An entry's renamed or missing column reads as None through
   `BuildJournalEntry.column(entry, name)`; an older entry's `kwargs` reads as

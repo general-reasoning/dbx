@@ -1088,11 +1088,11 @@ class Nesting(Datablock):
             f.write('nesting')
 
 
-class TestAnEntryRecordsItsDatablocksPassport:
-    """Since 2026-12-07 an entry records its datablock's passport -- anchor, hash, VERSION, TOPICS, spec -- and its
-    spec records each nested datablock as that datablock's passport: never its whole state."""
+class TestAnEntryRecordsItsDatablocksManifest:
+    """Since 2026-12-07 an entry records its datablock's manifest -- anchor, hash, VERSION, TOPICS, spec -- and its
+    spec records each nested datablock as that datablock's manifest: never its whole state."""
 
-    def test_the_passport_and_the_spec_name_a_nested_datablock_by_its_passport(self, tmp_path):
+    def test_the_manifest_and_the_spec_name_a_nested_datablock_by_its_manifest(self, tmp_path):
         up = Built(datalake=str(tmp_path), spec={'x': 5}, tag='t', n_viz_workers=3)
         up.build()
         b = Nesting(datalake=str(tmp_path), spec={'up': up, 'n': 3})
@@ -1101,31 +1101,31 @@ class TestAnEntryRecordsItsDatablocksPassport:
         child = {'anchor': up.anchor, 'hash': up.hash, 'VERSION': up.version, 'TOPICS': {'output': 'output.txt'},
                  'spec': {'x': 5}}
         assert e.read('spec') == {'n': 3, 'up': child}
-        assert e.pretty.passport == {'anchor': b.anchor, 'hash': b.hash, 'VERSION': b.version,
+        assert e.pretty.manifest == {'anchor': b.anchor, 'hash': b.hash, 'VERSION': b.version,
                                      'TOPICS': {'output': 'output.txt'}, 'spec': {'n': 3, 'up': child}}
-        assert list(e.pretty.passport) == ['anchor', 'hash', 'VERSION', 'TOPICS', 'spec'], "in its own order"
-        assert e.pretty.passport == dbx.journals.passport(b)
-        for column in ('spec', 'passport'):
+        assert list(e.pretty.manifest) == ['anchor', 'hash', 'VERSION', 'TOPICS', 'spec'], "in its own order"
+        assert e.pretty.manifest == dbx.journals.manifest(b)
+        for column in ('spec', 'manifest'):
             assert not [w for w in ('!!python', 'n_viz_workers', 'storage_options', 'SPECIALIZATIONS') if w in e[column]]
 
-    def test_the_passport_holds_what_the_manifest_does_defaults_included(self, tmp_path):
+    def test_the_manifest_holds_what_the_identity_does_defaults_included(self, tmp_path):
         up = Built(datalake=str(tmp_path), spec={})
         b = Nesting(datalake=str(tmp_path), spec={'up': up})
-        m = dbx.journals.passport(b)
-        assert m['spec'] == {'n': 2, 'up': {**dbx.journals.passport(up), 'spec': {'x': 1}}}, "every VAR field, as the manifest"
-        assert b.manifest()['signature']['spec'] == {'n': 2, 'up': {'x': 1}}
+        m = dbx.journals.manifest(b)
+        assert m['spec'] == {'n': 2, 'up': {**dbx.journals.manifest(up), 'spec': {'x': 1}}}, "every VAR field, as the identity"
+        assert b.identity()['signature']['spec'] == {'n': 2, 'up': {'x': 1}}
         assert m['VERSION'] == b.version and m['hash'] == b.hash
 
-    def test_a_stacks_passport_names_its_datablock_class(self, tmp_path):
-        m = dbx.journals.passport(Stack(datalake=str(tmp_path), spec={'n': 2}))
+    def test_a_stacks_manifest_names_its_datablock_class(self, tmp_path):
+        m = dbx.journals.manifest(Stack(datalake=str(tmp_path), spec={'n': 2}))
         assert list(m) == ['anchor', 'hash', 'VERSION', 'TOPICS', 'DATABLOCK', 'spec'] and m['DATABLOCK'] == Built.fqcn
 
-    def test_an_entry_from_before_has_no_passport(self, tmp_path):
+    def test_an_entry_from_before_has_no_manifest(self, tmp_path):
         b = block(tmp_path)
         b.build()
         e = b.buildjournal(iloc=0)
-        e['passport'] = None
-        assert e.pretty.passport is None
+        e['manifest'] = None
+        assert e.pretty.manifest is None
 
     def test_a_spec_without_one_is_recorded_as_it_is(self):
         assert dbx.journals.recorded_spec({'x': 1, 'ys': [1, (2, 3)], 'line': '$pkg.f()'}) == {'x': 1, 'ys': [1, (2, 3)],
@@ -1141,11 +1141,11 @@ class TestAnEntryRecordsTheDatablockInItself:
         b.build()
         e = b.buildjournal(iloc=0)
         assert (e['quote'], e['cite'], e['repr']) == (b.quote(), b.cite(), b.repr())
-        assert (e['signature'], e['manifest']) == (b.signaturestr(), b.manifeststr())
+        assert (e['signature'], e['identity']) == (b.signaturestr(), b.identitystr())
         assert e.read('spec') == b.spec and e.read('ops') == b.ops
         assert e.pretty.spec == b.spec and e.pretty.ops == b.ops and e.pretty.to_dict()['ops'] == b.ops
         assert e.pretty.quote(pretty=False) == b.quote() and e.pretty.signaturestr() == b.signaturestr()
-        sides = ('spec', 'ops', 'kwargs', 'quote', 'cite', 'repr', 'signature', 'type', 'manifest')
+        sides = ('spec', 'ops', 'kwargs', 'quote', 'cite', 'repr', 'signature', 'type', 'identity')
         assert not [d for d, _, _ in os.walk(tmp_path) if os.path.basename(os.path.dirname(d)) in sides]
 
     def test_its_environment_with_its_secrets_withheld(self, tmp_path, monkeypatch):

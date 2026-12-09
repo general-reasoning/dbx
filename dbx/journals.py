@@ -1516,27 +1516,29 @@ class CallableStr(str):
 
 
 def normalize_journal_frame(df: pd.DataFrame) -> pd.DataFrame:
-    """Canonical `manifest`, `signature` and `passport` columns, decided per ROW.
+    """Canonical `identity`, `signature` and `manifest` columns, decided per ROW.
 
     The names have meant different things at different times:
 
-        <= 2026-08-03          manifest is 'hashstr',   signature is 'norm'
-        2026-08-03 .. 08-27    manifest is 'signature', signature is 'subsignature'/'norm'
-        2026-08-27 .. 12-07    manifest is 'type',      signature is 'signature'
-        2026-12-07             manifest is 'type',      passport is 'manifest'
-        >= 2026-12-08          manifest is 'manifest',  passport is 'passport'
+        <= 2026-08-03          identity is 'hashstr',   signature is 'norm'
+        2026-08-03 .. 08-27    identity is 'signature', signature is 'subsignature'/'norm'
+        2026-08-27 .. 12-07    identity is 'type',      signature is 'signature'
+        2026-12-07             identity is 'type',      manifest is 'manifest'
+        2026-12-08             identity is 'manifest',  manifest is 'passport'
+        later                  identity is 'identity',  manifest is 'manifest'
 
     So a column literally named `signature` holds today's TYPE in the middle
     era. A journal frame concatenates rows from every era and a column is
     frame-wide, so no rename can sort that out: `df['signature']` would still
     mean one thing on some rows and another on the rest. Deciding it per row
-    can, and the discriminator is in the data -- a row carrying a `manifest`
-    or `type` value is a modern one, and a `manifest` that is a passport
-    (`_is_recorded_passport_`) is a 2026-12-07 one.
+    can, and the discriminator is in the data -- a row carrying an `identity`
+    or `type` value is a modern one, and a recorded `manifest` is a manifest
+    if it reads as one (`_is_recorded_manifest_`), else the identity an entry
+    of 2026-12-08 recorded under that name.
 
     `BuildJournalEntry.COLUMN_CHAINS` resolves the same thing lazily, per
     access, which is why the ACCESSORS are right either way. This is for the
-    frame itself, so that filtering on `manifest` or reading `df['signature']`
+    frame itself, so that filtering on `identity` or reading `df['signature']`
     means what it says -- most of the point of a journal being a DataFrame.
     """
     if hasattr(df, 'journal'):
@@ -1550,31 +1552,33 @@ def normalize_journal_frame(df: pd.DataFrame) -> pd.DataFrame:
     # Vectorised, not row-wise: a journal runs to thousands of rows and this
     # happens on every read.
     recorded = col('manifest')
-    in_manifest = recorded.astype('string').str.startswith(_PASSPORT_START_).fillna(False).astype(bool)
-    manifest_col = recorded.where(recorded.notna() & ~in_manifest, col('type'))
-    modern = manifest_col.notna()
+    is_manifest = recorded.astype('string').str.startswith(_MANIFEST_START_).fillna(False).astype(bool)
+    identity_col = col('identity')
+    identity_col = identity_col.where(identity_col.notna(), recorded.where(~is_manifest))
+    identity_col = identity_col.where(identity_col.notna(), col('type'))
+    modern = identity_col.notna()
     middle = ~modern & col('signature').notna()
-    manifest_col = manifest_col.where(modern, col('signature').where(middle, col('hashstr')))
+    identity_col = identity_col.where(modern, col('signature').where(middle, col('hashstr')))
     # where(), not fillna(): fillna on an object column warns that its downcast will change.
     middle_signature = col('subsignature')
     sig_col = col('signature').where(
         modern, middle_signature.where(middle_signature.notna(), col('norm')).where(middle, col('norm')))
 
     df = df.copy()
-    df['manifest'] = manifest_col
+    df['identity'] = identity_col
     df['signature'] = sig_col
-    if in_manifest.any():
-        df['passport'] = col('passport').where(col('passport').notna(), recorded.where(in_manifest))
+    if 'manifest' in df.columns or 'passport' in df.columns:
+        df['manifest'] = recorded.where(is_manifest, col('passport'))
     return df
 
 
-# How a recorded passport starts -- its anchor first -- as no manifest does: a manifest starts with `(`.
-_PASSPORT_START_ = 'anchor:'
+# How a recorded manifest starts -- its anchor first -- as no identity does: an identity starts with `(`.
+_MANIFEST_START_ = 'anchor:'
 
 
-def _is_recorded_passport_(value) -> bool:
-    """Whether the recorded *value* is a passport: what entries written on 2026-12-07 recorded as `manifest`."""
-    return isinstance(value, str) and value.startswith(_PASSPORT_START_)
+def _is_recorded_manifest_(value) -> bool:
+    """Whether the recorded *value* is a manifest, not an identity: entries of 2026-12-08 recorded their identity as `manifest`."""
+    return isinstance(value, str) and value.startswith(_MANIFEST_START_)
 
 
 def buildjournal(cls_anchor_or_df, loc=None, *, iloc=None, datalake=None, storage_options=None, log=None, n_workers=8, index: 'str | None' = ..., unnormalized: bool = False, **filter_kwargs):
@@ -1684,8 +1688,8 @@ def _datalakes_seen_(recorded, read_from):
 
 
 # An entry's columns recorded in it as dicts -- the yaml their side files held -- and as text.
-RECORDED_DICTS = ('passport', 'spec', 'ops', 'env')
-RECORDED_TEXTS = ('quote', 'cite', 'repr', 'signature', 'manifest')
+RECORDED_DICTS = ('manifest', 'spec', 'ops', 'env')
+RECORDED_TEXTS = ('quote', 'cite', 'repr', 'signature', 'identity')
 
 
 def side_file(value):
@@ -1737,42 +1741,40 @@ def recorded_env(environ=None):
             for k, v in sorted(environ.items())}
 
 
-def passport(dblk) -> dict:
+def manifest(dblk) -> dict:
     """Who *dblk* is, what it is and what it is made of: `{'anchor', 'hash', 'VERSION', 'TOPICS', ..., 'spec'}`, in that order.
 
-    Its `manifest`, unpacked, with its anchor and hash: its spec is the manifest's -- every VAR field, defaults
+    Its `identity`, unpacked, with its anchor and hash: its spec is the identity's -- every VAR field, defaults
     included, each value its declared type, a specline standing for something else as its line -- but for each
-    nested datablock, which is its own passport: so a datablock's record and its record in a parent read the same,
+    nested datablock, which is its own manifest: so a datablock's record and its record in a parent read the same,
     and a parent names each child by its hash. TOPICS are each topic's declaration as text; a stack's or table's
-    DATABLOCK or TABLET, and a datablock's own `paths`, follow them where it has them. Nothing operational: its ops,
-    SPECIALIZATIONS and storage_options are its entry's to record. An entry records it as `passport`, since
-    2026-12-08; as `manifest` on 2026-12-07 (`_is_recorded_passport_`).
+    DATABLOCK or TABLET follows them where it has one. Nothing operational: its ops, SPECIALIZATIONS,
+    storage_options and where it is read from -- a redirection's paths -- are its entry's to record. An entry records it as `manifest`; as
+    `passport` on 2026-12-08, when `manifest` held its identity (`_is_recorded_manifest_`).
     """
     out = {'anchor': dblk.anchor,
            'hash': dblk.hash,
            'VERSION': dblk.version,
            'TOPICS': _recorded_topics_(getattr(dblk, 'TOPICS', None)),
-           **dblk._manifest_entries_()}
-    if getattr(dblk, '_paths_', None) is not None:
-        out['paths'] = dblk._paths_
+           **dblk._identity_entries_()}
     spec = dblk._typed_specdict_(legacy=False)
     for k in spec:
         value = getattr(dblk.var, k)  # a specline standing for a datablock, evaluated
         if isinstance(value, datablocks.Datablock):
-            spec[k] = passport(value)
+            spec[k] = manifest(value)
     out['spec'] = spec
     return out
 
 
 def recorded_spec(value):
-    """*value* -- a datablock's spec, or anything in it -- as an entry records it: as given, but for each nested datablock, its `passport`.
+    """*value* -- a datablock's spec, or anything in it -- as an entry records it: as given, but for each nested datablock, its `manifest`.
 
     Never yaml's dump of the object -- its whole state, its every kwarg, SPECIALIZATIONS and storage_options -- which
     is what entries written before 2026-12-07 recorded. A dict's keys are sorted, as yaml's dump of a spec sorted
-    them; everything else is as it is. The spec as given: the passport's is the whole VAR.
+    them; everything else is as it is. The spec as given: the manifest's is the whole VAR.
     """
     if isinstance(value, datablocks.Datablock):
-        return passport(value)
+        return manifest(value)
     if isinstance(value, dict):
         items = sorted(value.items()) if all(isinstance(k, str) for k in value) else value.items()
         return {k: recorded_spec(v) for k, v in items}
@@ -1942,86 +1944,8 @@ class CallableSig(CallableStr):
         return s
 
 
-class CallableType(CallableStr):
-    def __new__(cls, val='', dblk=None):
-        instance = super().__new__(cls, val)
-        instance._datablock = dblk
-        return instance
-
-    def __call__(self, *, deslash: bool = False, pretty: bool = False, **kwargs):
-        if pretty:
-            try:
-                t_str = str(self)
-                parts = t_str.split(os.sep) if os.sep in t_str else t_str.split('/')
-                topics = []
-                paths = None
-                version = self._datablock.version if self._datablock is not None else None
-                sig_part = str(self._datablock.signaturestr()) if self._datablock is not None else ''
-                for p in parts:
-                    if p.startswith('topic:'):
-                        topics.append(p)
-                    elif p.startswith('_paths_='):
-                        paths = p[len('_paths_='):]
-                    elif p.startswith('version='):
-                        ver_str = p[len('version='):]
-                        version = None if ver_str == 'None' else ver_str
-
-                sig_dict = datablocks.Datablock._parse_signature_(sig_part)
-                sig_dict = {k: datablocks.Datablock._structure_from_signature_text_(v) for k, v in sig_dict.items()}
-                d = {
-                    'paths': paths,
-                    'signature': sig_dict,
-                    'topics': tuple(topics),
-                    'version': version,
-                }
-                return pformat(d, indent=2, width=120)
-            except Exception:
-                pass
-        t = str(self)
-        if deslash:
-            t = t.replace('\\', '')
-        return t
-
-
-class CallableTp(CallableStr):
-    def __new__(cls, val='', dblk=None):
-        instance = super().__new__(cls, val)
-        instance._datablock = dblk
-        return instance
-
-    def __call__(self, *, deslash: bool = False, pretty: bool = True, **kwargs):
-        if pretty:
-            try:
-                t_str = str(self)
-                parts = t_str.split(os.sep) if os.sep in t_str else t_str.split('/')
-                topics = []
-                paths = None
-                version = self._datablock.version if self._datablock is not None else None
-                sig_part = str(self._datablock.signaturestr()) if self._datablock is not None else ''
-                for p in parts:
-                    if p.startswith('topic:'):
-                        topics.append(p)
-                    elif p.startswith('_paths_='):
-                        paths = p[len('_paths_='):]
-                    elif p.startswith('version='):
-                        ver_str = p[len('version='):]
-                        version = None if ver_str == 'None' else ver_str
-
-                sig_dict = datablocks.Datablock._parse_signature_(sig_part)
-                sig_dict = {k: datablocks.Datablock._structure_from_signature_text_(v) for k, v in sig_dict.items()}
-                d = {
-                    'paths': paths,
-                    'signature': sig_dict,
-                    'topics': tuple(topics),
-                    'version': version,
-                }
-                return pformat(d, indent=2, width=120)
-            except Exception:
-                pass
-        t = str(self)
-        if deslash:
-            t = t.replace('\\', '')
-        return t
+# The keywords `Datablock.__repr__` always writes, operational all: a call that has them is a datablock's repr.
+REPR_KEYWORDS = frozenset({'info', 'keyby'})
 
 
 def cite_specline(text: str, *, deslash: bool = True) -> str:
@@ -2037,14 +1961,21 @@ def cite_specline(text: str, *, deslash: bool = True) -> str:
     """
     IND = '    '
 
+    def is_repr(node):
+        """Whether the call *node* is a datablock as `Datablock.__repr__` writes it: its operational keywords spelled out."""
+        return isinstance(node, ast.Call) and REPR_KEYWORDS <= {kw.arg for kw in node.keywords}
+
     def call_of(value):
-        if not (isinstance(value, str) and value.startswith('$')):
+        if not isinstance(value, str):
             return None
+        dollar = value.startswith('$')
         try:
-            node = ast.parse(value[1:].strip(), mode='eval').body
+            node = ast.parse(value[1:].strip() if dollar else value.strip(), mode='eval').body
         except SyntaxError:
             return None
-        return node if isinstance(node, ast.Call) and node.keywords else None
+        if not (isinstance(node, ast.Call) and node.keywords):
+            return None
+        return node if dollar or is_repr(node) else None
 
     def datablock_of(node):
         """The call *node* holds when it is a nested datablock: a string holding one, or one written bare."""
@@ -2059,7 +1990,26 @@ def cite_specline(text: str, *, deslash: bool = True) -> str:
         inner = indent + IND
         return '\n'.join(f"{inner}{k}{v}," for k, v in pairs)
 
+    def unquoted(node):
+        """A `__repr__`'s spec value, a string holding the repr of the value: the value, where it parses back."""
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            return node
+        try:
+            parsed = ast.parse(node.value.strip(), mode='eval').body
+        except SyntaxError:
+            return node
+        if holds_a_datablock(parsed):
+            return parsed
+        try:
+            ast.literal_eval(parsed)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return node
+        return parsed
+
     def value(node, indent):
+        held = unquoted(node)
+        if held is not node and any(is_repr(n) for n in ast.walk(held)):
+            node = held  # a string holding datablocks as their `__repr__` writes them: laid out as they are
         if datablock_of(node) is not None:
             return call(datablock_of(node), indent)
         if isinstance(node, ast.Dict) and holds_a_datablock(node):
@@ -2070,13 +2020,28 @@ def cite_specline(text: str, *, deslash: bool = True) -> str:
             return opening + '\n' + entries([('', value(e, indent + IND)) for e in node.elts], indent) + f'\n{indent}{closing}'
         return ast.unparse(node)
 
+    def spec_entry(kw, indent, cited):
+        inner = indent + IND
+        spec = [(f"{ast.unparse(k)}: ", value(unquoted(v) if cited else v, inner + IND)) for k, v in zip(kw.value.keys, kw.value.values)]
+        return ('spec=', '{\n' + entries(spec, inner) + f'\n{inner}}}')
+
     def call(node, indent):
+        if is_repr(node):
+            # As cited: its tag, when it has one, and its spec, each value the value its string is the repr of.
+            pairs = []
+            for kw in node.keywords:
+                if kw.arg == 'tag' and not (isinstance(kw.value, ast.Constant) and kw.value.value is None):
+                    pairs.append(('tag=', ast.unparse(kw.value)))
+            for kw in node.keywords:
+                if kw.arg == 'spec' and isinstance(kw.value, ast.Dict) and kw.value.keys:
+                    pairs.append(spec_entry(kw, indent, cited=True))
+            if not pairs:
+                return f"${ast.unparse(node.func)}()"
+            return f"${ast.unparse(node.func)}(\n" + entries(pairs, indent) + f"\n{indent})"
         pairs = [('', value(a, indent + IND)) for a in node.args]
         for kw in node.keywords:
             if kw.arg == 'spec' and isinstance(kw.value, ast.Dict) and kw.value.keys:
-                inner = indent + IND
-                spec = [(f"{ast.unparse(k)}: ", value(v, inner + IND)) for k, v in zip(kw.value.keys, kw.value.values)]
-                pairs.append(('spec=', '{\n' + entries(spec, inner) + f'\n{inner}}}'))
+                pairs.append(spec_entry(kw, indent, cited=False))
             else:
                 pairs.append((f"{kw.arg}=" if kw.arg else '**', value(kw.value, indent + IND)))
         return f"${ast.unparse(node.func)}(\n" + entries(pairs, indent) + f"\n{indent})"
@@ -2153,15 +2118,11 @@ class Pretty:
         val = self._signature_text_(self._entry)
         return CallableSig(val)(deslash=deslash, pretty=pretty) if val else None
 
-    def manifeststr(self, *, deslash: bool = False, **kwargs):
-        """The recorded manifest TEXT."""
-        self._reject_rendering_choice_('manifeststr', kwargs)
-        val = self._manifest_text_(self._entry)
+    def identitystr(self, *, deslash: bool = False, **kwargs):
+        """The recorded identity TEXT."""
+        self._reject_rendering_choice_('identitystr', kwargs)
+        val = self._identity_text_(self._entry)
         return val.replace('\\', '') if (deslash and val) else val
-
-    def tpstr(self, *, deslash: bool = False, pretty: bool = True, **kwargs):
-        val = self._manifest_text_(self._entry)
-        return CallableTp(val, dblk=self)(deslash=deslash, pretty=pretty) if val else None
 
     def signature(self, *, deslash: bool = False, **kwargs) -> dict:
         """As `Datablock.signature`, over the signature this row records."""
@@ -2175,32 +2136,29 @@ class Pretty:
     def sig(self, *, deslash: bool = False, **kwargs) -> dict:
         return self.signature(deslash=deslash, **kwargs)
 
-    def manifest(self, *, deslash: bool = False, **kwargs) -> dict:
-        self._reject_rendering_choice_('manifest', kwargs)
+    def identity(self, *, deslash: bool = False, **kwargs) -> dict:
+        self._reject_rendering_choice_('identity', kwargs)
         version, paths, topics, entries = self.version, None, [], {}
-        for part in self._manifest_parts_(self._manifest_text_(self._entry) or ''):
+        for part in self._identity_parts_(self._identity_text_(self._entry) or ''):
             if part.startswith('TAB='):
-                entries['TAB'] = part[len('TAB='):]      # see Datatable._manifest_entries_
+                entries['TAB'] = part[len('TAB='):]      # see Datatable._identity_entries_
             elif part.startswith('topic:'):
                 topics.append(part)
             elif part.startswith('_paths_='):
                 paths = part[len('_paths_='):]
             elif part.startswith('version='):
                 version = self._as_version_(part[len('version='):])
-        return {
-            'paths': paths,
-            'signature': self.signature(deslash=deslash),
-            **entries,
-            'topics': tuple(topics),
-            'version': version,
-        }
+        # As `Datablock.identity` has it; `paths` only where the recorded text has them -- a redirection was
+        # in the identity once, and in the hash of what was built then.
+        return {'signature': self.signature(deslash=deslash),
+                'version': version,
+                'topics': tuple(topics),
+                **entries,
+                **({'paths': paths} if paths is not None else {})}
 
-    def tp(self, *, deslash: bool = False, **kwargs) -> dict:
-        return self.manifest(deslash=deslash, **kwargs)
-
-    # The names from before `type` was `manifest` (2026-12-08).
-    type = manifest
-    typestr = manifeststr
+    # The names from before `type` was `identity`.
+    type = identity
+    typestr = identitystr
 
     def paths(self) -> dict:
         """Recorded `{topic: path}` mapping.
@@ -2316,7 +2274,7 @@ class Pretty:
         d['spec'], d['ops'] = self.spec, self.ops
         # The TEXT of each rendering, not the path of the file it was written to.
         d['signature'] = self.signaturestr()
-        d['manifest'] = self.manifeststr()
+        d['identity'] = self.identitystr()
         d['quote'] = self.quote(pretty=False)     # the record: the evaluable text
         d['cite'] = self.cite()
         d['repr'] = self.repr()
@@ -2338,9 +2296,9 @@ class Pretty:
     # 3. Accessors ---------------------------------------------------------
 
     @property
-    def passport(self) -> 'dict | None':
-        """The recorded passport -- `dbx.journals.passport` -- or None for an entry from before 2026-12-07."""
-        return self._entry.read('passport') if BuildJournalEntry.column(self._entry, 'passport') is not None else None
+    def manifest(self) -> 'dict | None':
+        """The recorded manifest -- `dbx.journals.manifest` -- or None for an entry from before 2026-12-07."""
+        return self._entry.read('manifest') if BuildJournalEntry.column(self._entry, 'manifest') is not None else None
 
     @property
     def spec(self) -> dict:
@@ -2560,12 +2518,12 @@ class Pretty:
         return str(raw) if raw is not None else None
 
     @staticmethod
-    def _manifest_text_(entry):
-        """The manifest TEXT, read through the column when it holds a path."""
-        val = entry.read('manifest', safe=True)
+    def _identity_text_(entry):
+        """The identity TEXT, read through the column when it holds a path."""
+        val = entry.read('identity', safe=True)
         if val:
             return val
-        raw = BuildJournalEntry.column(entry, 'manifest')
+        raw = BuildJournalEntry.column(entry, 'identity')
         return str(raw) if raw is not None else None
 
     @staticmethod
@@ -2638,7 +2596,7 @@ class Pretty:
         return (parse or ast.literal_eval)(raw)
 
     @staticmethod
-    def _manifest_parts_(text):
+    def _identity_parts_(text):
         return text.split(os.sep) if os.sep in text else text.split('/')
 
     @staticmethod
@@ -2730,8 +2688,8 @@ class BuildJournalEntry(pd.Series):
     COLUMN_CHAINS = {
         'note': ('note', 'message'),
         'signature': ('signature', 'subsignature', 'norm'),
-        'manifest': ('manifest', 'type', 'signature', 'hashstr'),
-        'passport': ('passport', 'manifest'),
+        'identity': ('identity', 'manifest', 'type', 'signature', 'hashstr'),
+        'manifest': ('manifest', 'passport'),
         'tree': ('tree', 'session', 'uuid'),
         'datalake': ('datalake', 'url'),
     }
@@ -2968,8 +2926,8 @@ class BuildJournalEntry(pd.Series):
             value = entry.get(candidate)
             if value is None or (isinstance(value, float) and pd.isna(value)):
                 continue
-            # A `manifest` recorded on 2026-12-07 is a passport: never a manifest, and the only passport there is.
-            if candidate == 'manifest' and _is_recorded_passport_(value) != (name == 'passport'):
+            # A recorded `manifest` is the identity on 2026-12-08, the manifest otherwise: whichever it reads as.
+            if candidate == 'manifest' and _is_recorded_manifest_(value) != (name == 'manifest'):
                 continue
             return value
         return None
@@ -3031,7 +2989,7 @@ class BuildJournalFrame(pd.DataFrame):
         if df is None:
             df = pd.DataFrame()
 
-        # Before filtering: a filter on 'manifest' or 'signature' should mean the
+        # Before filtering: a filter on 'identity' or 'signature' should mean the
         # same thing on every row, which is what normalising decides.
         if not unnormalized:
             df = normalize_journal_frame(df)
@@ -3083,7 +3041,7 @@ class BuildJournalFrame(pd.DataFrame):
             entry = entry.dropna()
         return BuildJournalEntry(entry, storage_options=self.storage_options)
 
-    def diff(self, hashes=None, *args, mode: str = 'signature', **kwargs) -> pd.DataFrame:
+    def diff(self, hashes=None, *args, mode: str = 'signature', differing: bool = True, **kwargs) -> pd.DataFrame:
         """How the datablocks *hashes* of this journal differ, as a frame: a column per hash, a row per difference.
 
         The first rows are each hash's `tag`, `VERSION` and `TOPICS` --
@@ -3097,6 +3055,9 @@ class BuildJournalFrame(pd.DataFrame):
                          each its declaration as recorded: its marker, file, columns or
                          schema, children, `over=` and `doc=`. A topic one hash lacks
                          is `DIFF_NA` there; the TOPICS header names them all
+
+        With *differing* False every leaf is a row, whether or not the hashes
+        agree on it: what they share, read beside what they do not.
 
         A hash lacking a row's key holds `DIFF_NA`. Values are compared by
         their `repr`, so `1` and `'1'` differ, as they do in a signature. The
@@ -3138,11 +3099,11 @@ class BuildJournalFrame(pd.DataFrame):
                               'TOPICS': tuple(entry.pretty.topics(short=True) or ())}
             leaves[given] = self._diff_leaves_(entry, mode)
         keys = list(dict.fromkeys(key for values in leaves.values() for key in values))
-        differing = [key for key in keys
-                     if len({repr(values.get(key, self.DIFF_NA)) for values in leaves.values()}) > 1]
-        index = list(headers[hashes[0]]) + differing
+        shown = [key for key in keys
+                 if not differing or len({repr(values.get(key, self.DIFF_NA)) for values in leaves.values()}) > 1]
+        index = list(headers[hashes[0]]) + shown
         return pd.DataFrame({given: list(headers[given].values())
-                                    + [leaves[given].get(key, self.DIFF_NA) for key in differing]
+                                    + [leaves[given].get(key, self.DIFF_NA) for key in shown]
                              for given in hashes},
                             index=pd.Index(index, name=mode), dtype=object)
 
@@ -3634,15 +3595,16 @@ class BuildJournal:
              hashes,
              mode: str = 'signature',
              *,
+             differing: bool = True,
              anchor,
              datalake=None,
              storage_options=None,
              log=None,
              n_workers=None) -> pd.DataFrame:
-        """`BuildJournalFrame.diff` of *anchor*'s whole journal: how the datablocks *hashes* differ in *mode*."""
+        """`BuildJournalFrame.diff` of *anchor*'s whole journal: how the datablocks *hashes* differ in *mode*, every field with *differing* False."""
         frame = cls.read(anchor, datalake=datalake, storage_options=storage_options, log=log,
                          n_workers=n_workers, index=None)
-        return frame.diff(list(hashes), mode=mode)
+        return frame.diff(list(hashes), mode=mode, differing=differing)
 
     @classmethod
     def read_frame(cls,
@@ -3915,8 +3877,8 @@ class BuildJournal:
                                          'log': capture.path if capture is not None else None,
                                          'event': event,
                                          'redirection': redirection_value,
-                                         **{k: record[k] for k in ('passport', 'spec', 'ops', 'quote', 'cite', 'signature',
-                                                              'manifest', 'repr')},
+                                         **{k: record[k] for k in ('manifest', 'spec', 'ops', 'quote', 'cite', 'signature',
+                                                              'identity', 'repr')},
                                          'env': dj._env_(getattr(dblk, 'datalake', None),
                                                          getattr(dblk, 'storage_options', None)),
                                          'note': note_val,
@@ -4280,7 +4242,7 @@ class BuildJournal:
     # `write_as` copies from an entry to the next one it writes.
     _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'hash', 'keyby', 'key',
                            'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
-                           'slices', 'passport', 'spec', 'ops', 'quote', 'cite', 'signature', 'manifest', 'repr')
+                           'slices', 'manifest', 'spec', 'ops', 'quote', 'cite', 'signature', 'identity', 'repr')
     # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
     # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
     _MAX_KEY_DEPTH_ = 5
@@ -4382,13 +4344,13 @@ class BuildJournal:
                 'topics': datablocks.render_topics(topics, doc=True),
                 'paths': str(dblk.paths()),
                 'slices': str(slices) if slices is not None else None,
-                'passport': _yaml_text_(passport(dblk), sort_keys=False),  # in its own order: who, then of what
+                'manifest': _yaml_text_(manifest(dblk), sort_keys=False),  # in its own order: who, then of what
                 'spec': _yaml_text_(recorded_spec(dblk.spec)),
                 'ops': _yaml_text_(dblk.ops),
                 'quote': dblk.quote(),
                 'cite': dblk.cite(),
                 'signature': dblk.signaturestr(),
-                'manifest': dblk.manifeststr(),
+                'identity': dblk.identitystr(),
                 'repr': dblk.repr()}
 
     @classmethod

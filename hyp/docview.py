@@ -1120,6 +1120,7 @@ class DocWindow:
         self.header_reserve = 0  # pixels kept free at the title row's right, by the zoom: a button of the window's own there
         self.title_color = lambda: None
         self.press = None
+        self.bar = None  # a scrollbar's thumb dragged: (axis, where pressed, the scroll then)
         self._size = (1, 1)  # the content's, as last laid out
         self._laid_ = None  # the layout as last drawn: what a press is placed on
         self.anchor = self.cursor = None  # the selection's two ends, as (run, character) of the layout; None for none
@@ -1206,12 +1207,26 @@ class DocWindow:
                 self.sy = self._size[1]
             self._clamp_()
         elif ev.type == pygame.MOUSEWHEEL:
-            dx, dy = getattr(ev, "precise_x", ev.x), getattr(ev, "precise_y", ev.y)
-            if pygame.key.get_mods() & pygame.KMOD_SHIFT:
-                dx, dy = dy, 0
+            dx, dy = app._wheel_(ev)
             self.sx += dx * SCROLL_PX
             self.sy -= dy * SCROLL_PX
             self._clamp_()
+        elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self._bar_at_(ev.pos) is not None:
+            axis = self._bar_at_(ev.pos)
+            track, thumb, most = self._bars_()[axis]
+            at = ev.pos[0] if axis == "x" else ev.pos[1]
+            if not thumb.collidepoint(ev.pos):  # the track: the thumb jumps there, and is dragged on from it
+                start, length, size = (track.x, track.w, thumb.w) if axis == "x" else (track.y, track.h, thumb.h)
+                setattr(self, "s" + axis, most * min(max(0, at - start - size / 2), length - size) / max(1, length - size))
+            self.bar = (axis, at, getattr(self, "s" + axis))
+        elif ev.type == pygame.MOUSEMOTION and self.bar is not None:
+            axis, at0, s0 = self.bar
+            track, thumb, most = self._bars_()[axis]
+            moved, length, size = ((ev.pos[0] - at0, track.w, thumb.w) if axis == "x" else (ev.pos[1] - at0, track.h, thumb.h))
+            setattr(self, "s" + axis, s0 + moved * most / max(1, length - size))
+            self._clamp_()
+        elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.bar is not None:
+            self.bar = None
         elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.body.collidepoint(ev.pos):
             if not self._press_text_(ev.pos):
                 self.anchor = self.cursor = None
@@ -1321,16 +1336,35 @@ class DocWindow:
                 shade.fill(self.SELECTION)
                 surf.blit(shade, (ox + r.x + a, oy + r.y))
 
-    def _scrollbars_(self, surf):
+    def _bars_(self):
+        """The scrollbars the content needs, `{axis: (track, thumb, how far it scrolls)}`: "y" down the right of the body,
+        "x" along its bottom."""
         (cw, ch), b = self._size, self.body
+        out = {}
         if ch > b.height:
             th = max(20, b.height * b.height // ch)
             ty = b.y + (b.height - th) * self.sy / max(1, ch - b.height)
-            pygame.draw.rect(surf, BAR, (b.right - 6, ty, 4, th), border_radius=2)
+            out["y"] = (pygame.Rect(b.right - 8, b.y, 8, b.height), pygame.Rect(b.right - 8, ty, 8, th), ch - b.height)
         if cw > b.width:
             tw = max(20, b.width * b.width // cw)
             tx = b.x + (b.width - tw) * self.sx / max(1, cw - b.width)
-            pygame.draw.rect(surf, BAR, (tx, b.bottom - 6, tw, 4), border_radius=2)
+            out["x"] = (pygame.Rect(b.x, b.bottom - 8, b.width, 8), pygame.Rect(tx, b.bottom - 8, tw, 8), cw - b.width)
+        return out
+
+    def _bar_at_(self, pos):
+        """The axis of the scrollbar at *pos* -- its track, a little wider than drawn, for an easy grab -- or None."""
+        for axis, (track, _, _) in self._bars_().items():
+            if track.inflate(6, 6).collidepoint(pos):
+                return axis
+        return None
+
+    def _scrollbars_(self, surf):
+        mouse = pygame.mouse.get_pos()
+        for axis, (track, thumb, _) in self._bars_().items():
+            hot = (self.bar is not None and self.bar[0] == axis) or track.inflate(6, 6).collidepoint(mouse)
+            if hot:
+                pygame.draw.rect(surf, (40, 46, 58), track, border_radius=3)
+            pygame.draw.rect(surf, EDGE if hot else BAR, thumb if hot else thumb.inflate(-2, -2), border_radius=3)
 
 
 

@@ -143,7 +143,7 @@ class TestASpecializationSaysWhichRules:
 
 
 class TestItsNameUntil20261208:
-    """A stack's manifest named its DATABLOCK `BLOCK` until 2026-12-08: `legacy=['BLOCK']` reaches what was built then."""
+    """A stack's identity named its DATABLOCK `BLOCK` until 2026-12-08: `legacy=['BLOCK']` reaches what was built then."""
 
     def test_a_legacy_BLOCK_specialization_has_the_hash_the_stack_had(self, tmp_path):
         import hashlib
@@ -152,15 +152,15 @@ class TestItsNameUntil20261208:
             TOPICS = {'done': DATAFILE('done.txt')}
         stack = _made(Topical, tmp_path)
         sp = Datastack.Specialization(spec={}, topics=dict(Topical.TOPICS), legacy=['BLOCK'])
-        before = stack.manifeststr().replace(f"/DATABLOCK={Leaf.fqcn}/", f"/BLOCK={Leaf.fqcn}/")
-        assert stack.get_manifeststr(sp) == before
+        before = stack.identitystr().replace(f"/DATABLOCK={Leaf.fqcn}/", f"/BLOCK={Leaf.fqcn}/")
+        assert stack.get_identitystr(sp) == before
         assert stack.get_hash(sp) == hashlib.sha256(before.encode()).hexdigest() != stack.hash
 
     def test_BLOCK_is_kept_with_all_and_a_table_names_neither(self, tmp_path):
         sp = Datastack.Specialization(spec={}, topics=SAME, legacy=['all', 'BLOCK'])
         assert sp.legacy == ('all', 'BLOCK')
         table = _made(TableA, tmp_path)
-        assert f"TAB={TabletA.fqcn}" in table.manifeststr() and 'BLOCK=' not in table.manifeststr()
+        assert f"TAB={TabletA.fqcn}" in table.identitystr() and 'BLOCK=' not in table.identitystr()
 
     def test_its_field_and_its_keywords_are_taken_under_their_old_names(self, tmp_path):
         assert Datastack.Specialization(spec={}, topics={}, BLOCK=None).DATABLOCK is None

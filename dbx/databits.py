@@ -533,9 +533,76 @@ def quote_spec(text: str) -> 'dict | None':
         try:
             spec[key] = ast.literal_eval(value)
         except (ValueError, SyntaxError, TypeError):
+            container = _container_spec_(value)
+            if container is not None:
+                spec[key] = container
+                continue
             # A value with its sigil already -- as a cite writes a nested datablock -- is a specline as it stands: never $$.
             spec[key] = value if value.startswith('$') else '$' + value
     return spec
+
+
+def _container_spec_(text: str):
+    """*text*, a tuple, list or dict whose every element is a literal or a `$` specline, as that container -- or None.
+
+    What a quote writes for a spec value that is a container of datablocks
+    (`Datablock._container_term_`): `($X(...), $X(...))` reads as
+    `(X(...), X(...))`: each `$` element evaluated, here and now, to the
+    datablock it names -- a spec holding datablocks in a container holds the
+    datablocks themselves, as the one quoted did; held as speclines they would
+    stay strings, and hash as strings. A parenthesized expression with no top-level comma is
+    no tuple, and anything else -- an element that is neither -- is None.
+    """
+    text = text.strip()
+    if len(text) < 2 or (text[0], text[-1]) not in (('(', ')'), ('[', ']'), ('{', '}')):
+        return None
+    items = split_top_level_items(text[1:-1])
+    if text[0] == '(' and len(items) < 2 and not text[1:-1].rstrip().endswith(','):
+        return None
+    if items and not items[-1].strip():
+        items = items[:-1]
+
+    def element(item):
+        item = item.strip()
+        if not item:
+            raise ValueError
+        try:
+            return ast.literal_eval(item)
+        except (ValueError, SyntaxError, TypeError):
+            pass
+        if item.startswith('$'):
+            return eval(item)
+        nested = _container_spec_(item)
+        if nested is None:
+            raise ValueError
+        return nested
+
+    try:
+        if text[0] == '{':
+            out = {}
+            for item in items:
+                key, *rest = split_top_level_items(item, sep=':')
+                if not rest:
+                    return None
+                out[ast.literal_eval(key.strip())] = element(':'.join(rest))
+            return out if _holds_datablock_(out) else None
+        elements = [element(item) for item in items]
+    except (ValueError, SyntaxError, TypeError):
+        return None
+    if not any(_holds_datablock_(e) for e in elements):
+        return None
+    return tuple(elements) if text[0] == '(' else elements
+
+
+def _holds_datablock_(value) -> bool:
+    from .datablocks import Datablock  # circular: datablocks imports databits
+    if isinstance(value, Datablock):
+        return True
+    if isinstance(value, (list, tuple)):
+        return any(_holds_datablock_(v) for v in value)
+    if isinstance(value, dict):
+        return any(_holds_datablock_(v) for v in value.values())
+    return False
 
 
 @functools.lru_cache(maxsize=1024)

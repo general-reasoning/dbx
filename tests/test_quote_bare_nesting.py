@@ -115,3 +115,35 @@ def test_cite_specline_lays_out_a_bare_nested_datablock(tmp_path):
 ])
 def test_bare_specline(value, bare):
     assert bare_specline(value) == bare
+
+
+def test_cite_specline_lays_out_a_repr_as_cited():
+    from dbx.journals import cite_specline
+
+    ops = ("info=True, verbose=False, debug=False, detailed=False, revision=None, keyby='version_shorthash', "
+           "uuid16=False, redirect=True, SPECIALIZATIONS=[], validate_vars=True, storage_options={}, local=None, "
+           "local_must_exist=False")
+    inner = f"pkg.B(spec={{'n': '3', 'name': \"'b'\"}}, tag=None, {ops})"
+    outer = f"pkg.A(spec={{'adapter': 'None', 'b': {inner!r}}}, tag='t', {ops})"
+    text = cite_specline(f"$pkg.Top(spec={{'parts': ({outer},)}})")
+    assert text == (
+        "$pkg.Top(\n"
+        "    spec={\n"
+        "        'parts': (\n"
+        "            $pkg.A(\n"
+        "                tag='t',\n"
+        "                spec={\n"
+        "                    'adapter': None,\n"
+        "                    'b': $pkg.B(\n"
+        "                        spec={\n"
+        "                            'n': 3,\n"
+        "                            'name': 'b',\n"
+        "                        },\n"
+        "                    ),\n"
+        "                },\n"
+        "            ),\n"
+        "        ),\n"
+        "    },\n"
+        ")"
+    )
+    assert cite_specline("$pkg.A(spec={'x': '3'})") == "$pkg.A(\n    spec={\n        'x': '3',\n    },\n)", "not a repr: as before"

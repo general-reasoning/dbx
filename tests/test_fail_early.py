@@ -30,7 +30,7 @@ def setup_env(monkeypatch):
     monkeypatch.setenv('DBX_DIRTY_REPO_OK', '1')
 
 
-class TestTheManifest:
+class TestTheRoll:
 
     def test_tablets_that_moved_are_not_vouched_for(self, grown):
         # Built, with its roll; then every tablet re-keyed.

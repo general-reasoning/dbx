@@ -264,7 +264,7 @@ def test_an_entry_recording_itself_reads_as_one_with_side_files(tmp_path, monkey
     [new] = dbxpipelines.pipelines(quiet)
     assert new.extra["name"] == old.extra["name"] == "gigapath clip"
     assert new.embed == old.embed
-    for shown in ("── cite ──\ncite 0", "── manifest ──\nSig(lr)", "'lr': 0.1"):  # a signature alone is read as from August: a manifest
+    for shown in ("── cite ──\ncite 0", "── identity ──\nSig(lr)", "'lr': 0.1"):  # a signature alone is read as from August: a identity
         assert shown in new.text and shown in old.text
 
 
@@ -1364,7 +1364,8 @@ def test_the_diff_window_compares_what_is_picked(pipelines_app, diffed):
     app.viewers = [SimpleNamespace(row=row)]
     app._open_diff_(row, diffed)
     window = app.viewers[-1]
-    mode, scope, picks = window.menus
+    mode, layout, scope, fields, picks = window.menus
+    layout.select("list")                              # a block per field, as these read it
     assert picks.label == "hashes · 3 of 3" and "spec.seed" in window.text and "hdddd" not in window.text
 
     scope.on_click()                                   # the whole anchor
@@ -1397,13 +1398,14 @@ def test_a_pipeline_window_diffs_against_a_second_hash_picked_from_its_menu(pipe
 
     menu.select("hdddd")                               # under another tag: the pair, across the anchor
     window = app.viewers[-1]
-    mode, scope, picks = window.menus
+    mode, layout, scope, fields, picks = window.menus
+    layout.select("list")                              # a block per field, as these read it
     assert picks.label == "hashes · 2 of 4" and scope.label.startswith("[ ]")
     assert "spec.lr\n    hdddd   0.4\n    haaaa   0.1" in window.text
 
     app.viewers = [viewer]
     menu.select(dbxpipelines.DIFF_SEVERAL)             # the tag's every hash, as the window opened before
-    assert app.viewers[-1].menus[2].label == "hashes · 3 of 3"
+    assert app.viewers[-1].menus[4].label == "hashes · 3 of 3"
 
 
 def test_a_datablock_window_diffs_against_its_anchors_build_journal(pipelines_app, diffed):
@@ -1417,6 +1419,9 @@ def test_a_datablock_window_diffs_against_its_anchors_build_journal(pipelines_ap
     menu = app._datablock_diff_menu_(window)
     assert [h for _, h in menu.current()] == ["hcccc", "haaaa", "hdddd", dbxpipelines.DIFF_SEVERAL]
     menu.select("haaaa")
+    table = app.viewers[-1].text
+    assert table.split("\n")[0].split("│")[-1].strip() == "spec.seed", "a table, by default: a column per field"
+    app.viewers[-1].menus[1].select("list")
     assert "spec.seed\n    hbbbb   1\n    haaaa   0" in app.viewers[-1].text
 
 
@@ -1609,14 +1614,16 @@ def test_a_filter_keeps_the_journals_corpus_open_and_reads_only_the_journal(swit
     assert opened[-1] == "ssh://host/lake/.hyp" and read == [1], "another journal: its own corpus"
 
 
-def test_a_window_shows_cite_spec_ops_quote_signature_manifest_repr_in_that_order():
+def test_a_window_shows_cite_spec_ops_quote_signature_identity_repr_in_that_order():
     row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-08T09-00-00",
-           **{c: f"{c} text" for c in ("repr", "manifest", "signature", "ops", "spec", "quote", "cite")}}
+           **{c: f"{c} text" for c in ("repr", "identity", "signature", "ops", "spec", "quote", "cite")}}
     text = dbxpipelines.entry(row).text
     heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
-    assert heads == ["cite", "spec", "ops", "quote", "signature", "manifest", "repr"]
-    old = dbxpipelines.entry({**{k: v for k, v in row.items() if k != "manifest"}, "type": "manifest text"}).text
-    assert "── manifest ──\nmanifest text" in old and "── type ──" not in old, "type, as entries before 2026-12-08 name it"
+    assert heads == ["cite", "spec", "ops", "quote", "signature", "identity", "repr"]
+    old = dbxpipelines.entry({**{k: v for k, v in row.items() if k != "identity"}, "type": "identity text"}).text
+    assert "── identity ──\nidentity text" in old and "── type ──" not in old, "type, as entries before 2026-12-08 name it"
+    then = dbxpipelines.entry({**{k: v for k, v in row.items() if k != "identity"}, "manifest": "(spec=x)version=1"}).text
+    assert "── identity ──\n(spec=x)version=1" in then and "── manifest ──" not in then, "manifest, as entries of 2026-12-08 name it"
 
 
 def test_a_window_shows_cluster_run_and_log_at_the_bottom_just_above_python():
@@ -1792,7 +1799,8 @@ def test_a_pipeline_window_diffs_its_entry_datablocks_each_picked_in_or_out(pipe
     button.on_click()
     assert read == [["/lake/pkg.Model/v1", "/lake/pkg.Model/v2"]]
     window = app.viewers[-1]
-    mode, scope, picks = window.menus
+    mode, layout, scope, fields, picks = window.menus
+    layout.select("list")                              # a block per field, as these read it
     assert window.title.startswith("diff · 4 entry datablocks") and not scope.visible()
     assert picks.label == "hashes · 4 of 4", "every one picked, whatever its anchor"
     picks.select("hbbbb")
@@ -1868,8 +1876,85 @@ def test_a_redirection_is_laid_out_a_key_a_line_to_fold():
 
     row = {"anchor": "pkg.A", "redirection": "{'filter': {'hash': 'abc'}, 'topics': ['a', 'b'], 'specialization': {'spec': {'n': 1}}}"}
     viewer = TextViewer("t", dbxpipelines.entry(row).text)
-    i = next(i for i, line in enumerate(viewer.paras) if line.startswith("redirection"))
+    i = viewer.paras.index("── redirection ──") + 1
     assert viewer.foldable(i) and len([p for p in viewer.paras if p.startswith(" ")]) >= 7
+
+
+def _repr_of_(fqcn, spec, tag=None):
+    """A datablock as `Datablock.__repr__` writes it: every spec value the string of its repr, every operational kwarg."""
+    spec = {k: v if isinstance(v, str) and v.startswith("sctx.") else repr(v) for k, v in spec.items()}
+    return (f"{fqcn}(spec={spec!r}, tag={tag!r}, info=True, verbose=False, debug=False, detailed=False, revision=None, "
+            "keyby='version_shorthash', uuid16=False, redirect=True, SPECIALIZATIONS=[], validate_vars=True, "
+            "storage_options={}, local=None, local_must_exist=False)")
+
+
+def _repr_evals_():
+    clips = _repr_of_("sctx.dbx.datablocks.SCClips", {"root": "/data", "n_frames": 6.0})
+    ev = _repr_of_("sctx.dbx.datablocks.SCVQAEval", {"adapter": None, "adapter_ckpt": "last", "as_video": False, "clips": clips},
+                   tag="t1")
+    return ev
+
+
+def _assert_cited_(text):
+    for bad in ("info=", "storage_options=", "keyby=", "'None'", "\"'last'\"", "'6.0'"):
+        assert bad not in text, bad
+    lines = text.split("\n")
+    assert any(line.startswith("            $sctx.dbx.datablocks.SCVQAEval(") for line in lines), "an element of the tuple"
+    assert "                    'adapter': None," in lines and "                    'adapter_ckpt': 'last'," in lines
+    assert "                    'clips': $sctx.dbx.datablocks.SCClips(" in lines, "nested two deep"
+    assert "                            'root': '/data'," in lines and "                            'n_frames': 6.0," in lines
+    assert "                tag='t1'," in lines
+
+
+def test_a_recorded_cite_and_quote_of_reprs_read_as_the_spec():
+    ev = _repr_evals_()
+    cite = f"$sctx.dbx.datablocks.SCVQAComparison(tag='cmp', spec={{'evals': ({ev}, {ev})}})"
+    quote = f"$sctx.dbx.datablocks.SCVQAComparison(spec={{'evals': {repr('(' + ev + ', ' + ev + ')')}}})"
+    text = dbxpipelines.entry({"anchor": "pkg.A", "cite": cite, "quote": quote}).text
+    _assert_cited_(text.split("── quote ──")[0])
+    _assert_cited_(text.split("── quote ──")[1])
+
+
+def test_a_cite_that_does_not_parse_is_shown_as_recorded():
+    text = dbxpipelines.entry({"anchor": "pkg.A", "cite": "not (a call"}).text
+    assert "── cite ──\nnot (a call" in text
+
+
+def test_redirection_is_shown_after_the_quote():
+    row = {"anchor": "pkg.A", "cite": "$pkg.A(spec={'n': 1})", "quote": "$pkg.A(spec={'n': 1})", "dfn": "x",
+           "redirection": "{'filter': {'hash': 'abc'}}", "topics": "{'a': DATAFILE('a')}"}
+    text = dbxpipelines.entry(row).text
+    heads = [line for line in text.split("\n") if line.startswith("── ")]
+    assert heads == ["── cite ──", "── quote ──", "── redirection ──", "── dfn ──"]
+    assert not any(line.startswith("redirection") for line in text.split("\n")), "not in the table"
+    without = dbxpipelines.entry({k: v for k, v in row.items() if k != "quote"}).text
+    assert [line for line in without.split("\n") if line.startswith("── ")] == ["── cite ──", "── redirection ──", "── dfn ──"]
+
+
+def test_topics_lay_out_a_long_marker_call_an_argument_a_line():
+    topics = ("{'summary': DATADICT('summary.yaml', kind='str', questionnaire='int', clips='int', models='list', "
+              "extra=dict(hash='str', path='str')), 'viz': DATADIR(DATAFILE('{scene}_{end}.mp4'), "
+              "over={'scene': 'one scene of the split', 'end': 'the last frame of the clip'}), 'x': DATAFILE('x.npz')}")
+    assert dbxpipelines.topic_lines(topics) == [
+        "{",
+        "    'summary': DATADICT('summary.yaml',",
+        "        kind='str',",
+        "        questionnaire='int',",
+        "        clips='int',",
+        "        models='list',",
+        "        extra=dict(hash='str', path='str'),",
+        "    ),",
+        "    'viz': DATADIR(",
+        "        DATAFILE('{scene}_{end}.mp4'),",
+        "        over={",
+        "            'scene': 'one scene of the split',",
+        "            'end': 'the last frame of the clip',",
+        "        },",
+        "    ),",
+        "    'x': DATAFILE('x.npz')",
+        "}",
+    ]
+    assert dbxpipelines.topic_lines("{'a': <object>}") == dbxpipelines.dict_lines("{'a': <object>}"), "unparsed: as before"
 
 
 def test_a_sessions_pipeline_refs_are_left_out_unread():
@@ -1928,12 +2013,12 @@ def test_the_tree_menu_lists_the_trees_datablocks_each_under_the_one_nesting_it_
     reads = {"/lake/pkg.A/a1": {"anchor": "pkg.A", "hash": "a", "spec": "n: 1\n"},
              "/lake/pkg.B/b1": {"anchor": "pkg.B", "hash": "b", "spec": "up: !!python/object:pkg.A\n  anchor: null\n  debug: false\n  spec:\n    n: 1\n"},
              "/lake/pkg.C/c1": {"anchor": "pkg.C", "hash": "c",
-                                "manifest": "anchor: pkg.C\nhash: c\nspec:\n  b:\n    anchor: pkg.B\n    hash: b\n    spec: {}\n"}}
+                                "passport": "anchor: pkg.C\nhash: c\nspec:\n  b:\n    anchor: pkg.B\n    hash: b\n    spec: {}\n"}}
     monkeypatch.setattr(dbxpipelines, "entrypoint_entries",
                         lambda paths, r, n: [SimpleNamespace(extra={"read": {**reads[p], "anchorkeypath": p}}) for p in paths])
     assert app._tree_items_(viewer, row) == [
-        ("pkg.C/c1   UNSAFE_redirect", "/lake/pkg.C/c1"),       # its passport, recorded as manifest, names B by its hash
-        ("└─ pkg.B/b1   build:end", "/lake/pkg.B/b1"),          # B's spec, from before passports, nests A's
+        ("pkg.C/c1   UNSAFE_redirect", "/lake/pkg.C/c1"),       # its manifest, recorded as passport, names B by its hash
+        ("└─ pkg.B/b1   build:end", "/lake/pkg.B/b1"),          # B's spec, from before manifests, nests A's
         ("    └─ pkg.A/a1   build:end", "/lake/pkg.A/a1"),
         ("── on a disk: this tree's 3 …", dbxpipelines.SESSION_DISKS["tree"]),
     ]
@@ -2051,18 +2136,144 @@ def test_a_spec_recorded_before_shows_a_nested_datablock_by_its_anchor_and_spec_
     assert "storage_options" in compact, "embedded as recorded: no point moves"
 
 
-def test_an_entrys_passport_follows_its_cite_in_place_of_its_spec():
+def test_an_entrys_manifest_follows_its_cite_in_place_of_its_spec():
     import yaml
 
-    passport = {"anchor": "pkg.T", "hash": "h", "VERSION": "2", "TOPICS": {"out": "DATAFILE('out.txt')"},
+    manifest = {"anchor": "pkg.T", "hash": "h", "VERSION": "2", "TOPICS": {"out": "DATAFILE('out.txt')"},
                 "spec": {"n": 1, "up": {"anchor": "pkg.U", "hash": "u", "VERSION": None, "TOPICS": {}, "spec": {"x": 5}}}}
     row = {"anchor": "pkg.T", "hash": "h", "datetime": "2026-12-07T09-00-00", "cite": "c", "spec": "n: 1\n",
-           "passport": yaml.dump(passport, sort_keys=False), "ops": "{}\n"}
+           "manifest": yaml.dump(manifest, sort_keys=False), "ops": "{}\n"}
     text = dbxpipelines.entry(row).text
     heads = [line[3:-3] for line in text.split("\n") if line.startswith("── ")]
-    assert heads == ["cite", "passport", "ops"], "the spec is the passport's"
-    body = text.split("── passport ──\n", 1)[1]
+    assert heads == ["cite", "manifest", "ops"], "the spec is the manifest's"
+    body = text.split("── manifest ──\n", 1)[1]
     assert [line.strip().split(":")[0] for line in body.split("\n")[1:6]] == ["'anchor'", "'hash'", "'VERSION'", "'TOPICS'", "'out'"]
-    assert "── spec ──" in dbxpipelines.entry({k: v for k, v in row.items() if k != "passport"}).text, "an entry from before"
-    as_recorded = {**{k: v for k, v in row.items() if k != "passport"}, "manifest": row["passport"]}
-    assert dbxpipelines.entry(as_recorded).text == text, "a passport recorded as manifest, on 2026-12-07"
+    assert "── spec ──" in dbxpipelines.entry({k: v for k, v in row.items() if k != "manifest"}).text, "an entry from before"
+    as_recorded = {**{k: v for k, v in row.items() if k != "manifest"}, "passport": row["manifest"]}
+    assert dbxpipelines.entry(as_recorded).text == text, "a manifest recorded as passport, on 2026-12-08"
+
+
+def test_a_diff_table_has_a_row_per_hash_and_a_column_per_field_that_differs():
+    import pandas as pd
+
+    na = dbxpipelines._dbx_().BuildJournalFrame.DIFF_NA
+    frame = pd.DataFrame({"aaaa1111": ["pkg:t", "1", ("out",), None, 1],
+                          "bbbb2222": ["pkg:t", "2", ("out",), na, 2]},
+                         index=["tag", "VERSION", "TOPICS", "spec.runs[0].adapter", "spec.runs[0].n"], dtype=object)
+    text, frozen = dbxpipelines.diff_table(frame, {"aaaa1111": "aaaa1111 *", "bbbb2222": "bbbb2222"}, "signature")
+    head, rule, a, b = text.split("\n")
+    assert [c.strip() for c in head.split("│")] == ["hash", "VERSION", "spec.runs[0].adapter", "spec.runs[0].n"], \
+        "tag and TOPICS are the same in both: no columns"
+    assert [c.strip() for c in a.split("│")] == ["aaaa1111 *", "'1'", "None", "1"], "None as None, not as nan"
+    assert [c.strip() for c in b.split("│")] == ["bbbb2222", "'2'", "N/A", "2"]
+    assert a[:frozen].rstrip(" │") == "aaaa1111 *", "the hash column is the one kept in view"
+
+
+def test_a_diff_table_with_nothing_differing_says_so():
+    import pandas as pd
+
+    frame = pd.DataFrame({"a": ["t", "1", ()], "b": ["t", "1", ()]}, index=["tag", "VERSION", "TOPICS"], dtype=object)
+    assert dbxpipelines.diff_table(frame, {}, "ops") == ("no difference in ops among these 2", 0)
+
+
+def test_a_diff_windows_mode_menu_picks_a_mode_not_its_description():
+    items = [(said, m) for m, said in dbxpipelines.DIFF_MODES]
+    assert [value for _, value in items] == ["signature", "ops", "topics"]
+
+
+SPEC_DUMP = """
+evals: !!python/object:sctx.dbx.datablocks.SCVQAEval
+  anchor: sctx.dbx.datablocks.SCVQAEval
+  spec:
+    adapter: null
+    clips: !!python/object:sctx.dbx.datablocks.SCClips
+      anchor: sctx.dbx.datablocks.SCClips
+      spec:
+        cameras: !!python/tuple [front, front_left]
+        clip_s: 6.0
+      SPECIALIZATIONS: []
+      storage_options: {}
+    views: all5
+  keyby: version_shorthash
+  SPECIALIZATIONS: []
+stride_s: 3.0
+"""
+
+
+def test_a_cite_is_laid_out_from_the_spec_the_entry_records():
+    """What the entry records as a cite holds each nested datablock as its whole `__repr__`; the spec it records is the same datablocks as data."""
+    row = {"anchor": "pkg.Cmp", "tag": "pkg.pipelines.cmp:preset", "spec": SPEC_DUMP,
+           "cite": "$pkg.Cmp(tag='pkg.pipelines.cmp:preset', spec={'evals': 'sctx...SCVQAEval(spec={...}, info=True)'})"}
+    cited = dbxpipelines.entry(row).text.split("── cite ──")[1].split("── ")[0]
+    lines = cited.split("\n")
+    assert "$pkg.Cmp(" in lines and "    tag='pkg.pipelines.cmp:preset'," in lines and "    spec={" in lines
+    assert "        'evals': {" in lines and "            'anchor': 'sctx.dbx.datablocks.SCVQAEval'," in lines
+    assert "                'clips': {" in lines, "a nested datablock, a level deeper"
+    assert "                        'cameras': ('front', 'front_left')," in lines
+    assert "        'stride_s': 3.0" in lines
+    for operational in ("info=", "keyby=", "SPECIALIZATIONS", "storage_options"):
+        assert operational not in cited, operational
+
+
+def test_a_cite_of_an_entry_recording_no_spec_is_laid_out_from_its_own_text():
+    row = {"anchor": "pkg.A", "cite": "$pkg.A(tag='t', spec={'n': '1'})"}
+    cited = dbxpipelines.entry(row).text.split("── cite ──")[1]
+    assert "$pkg.A(" in cited and "    tag='t'," in cited and "        'n': '1'," in cited
+
+
+def test_a_diff_of_every_field_keeps_those_the_hashes_agree_on(diffed):
+    frame = dbxpipelines.diff_frame(diffed, ["hcccc", "hbbbb"], "signature", differing=False)
+    assert list(frame.index) == ["tag", "VERSION", "TOPICS", "spec.lr", "spec.seed"]
+    assert list(frame.loc["spec.lr"]) == [0.2, 0.2], "the same in both, and a row all the same"
+
+
+def test_a_diff_table_of_every_field_keeps_the_headers_too():
+    import pandas as pd
+
+    frame = pd.DataFrame({"aaaa1111": ["pkg:t", "1", ("out",), 1],
+                          "bbbb2222": ["pkg:t", "1", ("out",), 2]},
+                         index=["tag", "VERSION", "TOPICS", "spec.n"], dtype=object)
+    text, _ = dbxpipelines.diff_table(frame, {}, "signature", differing=False)
+    assert [c.strip() for c in text.split("\n")[0].split("│")] == ["hash", "tag", "VERSION", "TOPICS", "spec.n"]
+
+
+def test_the_diff_window_lists_every_field_when_asked(pipelines_app, diffed):
+    app = pipelines_app
+    app.journal = diffed
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    row = dict(diffed[diffed["hash"] == "hbbbb"].iloc[0])
+    app.viewers = [SimpleNamespace(row=row)]
+    app._open_diff_(row, diffed)
+    window = app.viewers[-1]
+    mode, layout, scope, fields, picks = window.menus
+    layout.select("list")
+    picks.select("none")
+    picks.select("hbbbb")
+    picks.select("hcccc")
+    assert fields.label.startswith("[x]"), "only what differs, as it opens"
+    assert "spec.lr" not in window.text, "the same in both"
+
+    fields.on_click()
+    assert fields.label.startswith("[ ]")
+    assert "spec.lr\n    hcccc   0.2\n    hbbbb   0.2" in window.text
+
+
+def test_a_quote_is_laid_out_from_the_spec_too_keeping_its_operational_keywords():
+    quote = ("$pkg.Cmp(spec={'evals': \"sctx...SCVQAEval(spec={...}, info=True)\"}, "
+             "tag='pkg.pipelines.cmp:preset', verbose=True, build_delay=3)")
+    row = {"anchor": "pkg.Cmp", "tag": "pkg.pipelines.cmp:preset", "spec": SPEC_DUMP, "quote": quote}
+    quoted = dbxpipelines.entry(row).text.split("── quote ──")[1].split("── ")[0]
+    lines = quoted.split("\n")
+    assert "$pkg.Cmp(" in lines and "    spec={" in lines
+    assert "        'evals': {" in lines and "            'anchor': 'sctx.dbx.datablocks.SCVQAEval'," in lines
+    assert "                        'cameras': ('front', 'front_left')," in lines
+    assert "    tag='pkg.pipelines.cmp:preset'," in lines, "its keywords follow the spec, a line each"
+    assert "    verbose=True," in lines and "    build_delay=3," in lines, "a quote keeps its ops: it runs the build again"
+    for of_a_repr in ("info=", "SPECIALIZATIONS", "storage_options"):
+        assert of_a_repr not in quoted, of_a_repr
+
+
+def test_a_quote_of_an_entry_recording_no_spec_is_laid_out_from_its_own_text():
+    row = {"anchor": "pkg.A", "quote": "$pkg.A(spec={'n': '1'}, verbose=True)"}
+    quoted = dbxpipelines.entry(row).text.split("── quote ──")[1]
+    assert "$pkg.A(" in quoted and "        'n': '1'," in quoted

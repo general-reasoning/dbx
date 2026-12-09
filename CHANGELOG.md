@@ -4,8 +4,28 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A datablock an older entry recorded as its `__repr__` is read as its spec.** `Datablock.__repr__` writes the whole
+  state -- every operational keyword -- and each spec value as the repr of the value, and entries before 2026-12-07
+  recorded a nested datablock that way. Read back as a signature, such a text was split at its first `=`, which lands
+  inside `spec=`: `diff` grew a leaf keyed by half a class name, and every other hash read `N/A` against it. One, or a
+  tuple of them, is now structured as its spec alone, each value read back (`_signature_datablock_spec_`), so it lines
+  up with the same field recorded as a spec.
+- **hyp: a `cite` and a `quote` are laid out from the spec the entry records**, as the `spec` section is (`cite_text`,
+  `specline_text`), rather than parsed back out of their own text -- which held each nested datablock as one long
+  `__repr__` and, past a certain depth, was shown raw. A quote keeps its operational keywords, each a line after the
+  spec: it is the line that runs the build again. Both are still embedded in a point as recorded, so no point moves.
+- **hyp: text longer than its window has a scrollbar down the right**, dragged, with a click on the track jumping to it.
+  It is wrapped to one width a frame: wrapping it twice -- full, then a strip narrower for the bar -- dropped the
+  selection at every redraw, so no text in a window taller than itself could be dragged over, selected with Cmd+A, or
+  clicked as a link, which is what the "cut short" line is.
+
 ### Added
 
+- **A diff lists every field when asked**: `BuildJournalFrame.diff(hashes, mode=..., differing=False)`, and
+  `BuildJournal.diff`, keep a row per leaf whether or not the hashes agree on it, so what they share reads beside what
+  they do not. hyp's diff window has it as a toggle, in both layouts.
 - **hyp: view a datablock's DATADICTs.** A **view** menu in a datablock's window lays out each `DATADICT` -- a topic,
   or a file in a `DATADIR` -- read from its recorded path: scalars and small dicts as a key/value table, a list of
   dicts as a table, a large dict as its yaml; 1-D arrays plotted against their `<prefix>_step`, 2-D ones as a line per
@@ -119,22 +139,29 @@ All notable changes to this project will be documented in this file.
   `Specialization(BLOCK=)` are taken. New entries write the new event names (`build_datablocks:end`,
   `UNSAFE_redirect_datablocks:end`, ...). "Block" stays where it is not a Datablock: transformer blocks, API content
   blocks, markdown blocks, bytes, an SSH `Host` block, `ray start --block`; a run of sample indices is a chunk.
-- **A stack's manifest names its `DATABLOCK=`, not its `BLOCK=`.** This moves the hash of every Datastack that is not
+- **A stack's identity names its `DATABLOCK=`, not its `BLOCK=`.** This moves the hash of every Datastack that is not
   a Datatable (a table's is `TAB=`, unchanged), and of nothing else: a nested stack enters its parents by its spec.
   `Datastack.Specialization(spec={}, topics=<its TOPICS>, legacy=['BLOCK'])` renders the old name and reaches what was
   built before; a stack declares one to adopt its builds. dbx declares no plain stack; sctx's need one each.
 - **A stack's roll**, the record of its datablocks last found valid that `validation='cross_check'` vouches by, is
   `.datablocks/roll` (header `n_datablocks=`), was `.blocks/manifest`: read still where there is no other, and
   removed when the roll is recorded again or forgotten.
-- **`type` is `manifest`, and the entry's `manifest` is its `passport`.** `Datablock.manifest()` and `manifeststr()`
-  -- the text `hash` is the sha256 of -- are `type()` and `typestr()` renamed, with `get_manifest`,
-  `get_manifeststr`, `specialization_manifests` and `specialization_manifeststrs`; the old names still answer. An
-  entry records the manifest as `manifest`, was `type`, and the passport -- `dbx.journals.passport`, what
-  `dbx.journals.manifest` was: the manifest unpacked, with the anchor and hash -- as `passport`. Entries of 2026-12-07
-  recorded the passport as `manifest`: read as `passport` (`entry.pretty.passport`), their `type` as `manifest`. hyp
-  shows the passport after the cite and the manifest where the type was. No hash moves.
+- **`identity` -> `identitystr` -> `hash`, one way.** `Datablock.identity()` is the datablock's spec (its
+  `signature()`), `version`, `topics` and, for a stack or table, its `DATABLOCK` or `TAB`: exactly the parts of the
+  text the hash is the sha256 of, and nothing else. `identitystr()` renders that dict (`_render_identity_`), and the
+  signature's text renders `signature()`'s dict; they no longer compute their parts separately. A redirection's
+  `paths`, never in the hash, are gone from `identity()` and from the recorded `manifest`; `entry.pretty.identity()`
+  has them only where an identity recorded long ago does. Under LEGACY_NORM, `signature()` now has the root kwargs its
+  text always had. `tp`, `tpstr`, `CallableTp` and `CallableType`, aliases nothing called, are dropped. No hash moves:
+  the whole suite was run checking every identity text against the old code's.
+- **`type` is `identity`.** `Datablock.identity()` and `identitystr()` -- the text `hash` is the sha256 of -- are
+  `type()` and `typestr()` renamed, with `get_identity`, `get_identitystr`, `specialization_identities` and
+  `specialization_identitystrs`; the old names still answer. An entry records it as `identity`, was `type`; its
+  `manifest` (`dbx.journals.manifest`, `entry.pretty.manifest`) is recorded as before. Entries written on 2026-12-08,
+  under the names of a day (`manifest` for the identity, `passport` for the manifest), read as these: a recorded
+  `manifest` is whichever it reads as. hyp shows the identity where the type was. No hash moves.
 - **hyp: tree datablocks laid out as their tree.** The **tree datablocks** menu shows each datablock under the one
-  whose spec nests it, indented: by the hash a passport names a child by, or, for an entry from before passports, by
+  whose spec nests it, indented: by the hash a manifest names a child by, or, for an entry from before manifests, by
   the child's anchor and spec. A datablock nested in two is shown under both.
 
 - **An entry records its datablock's `manifest`.** What the datablock is and what it is made of: anchor, hash,

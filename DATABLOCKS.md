@@ -146,7 +146,7 @@ Every datablock maps to a fixed directory:
 | `var` | the instance's spec as that dataclass, defaults filled in | -- |
 | `VERSION` | a class's version, bumped when what it builds changes without its spec changing | yes |
 | `TOPICS` | the outputs a class declares | yes |
-| `hash` | the sha256 of its manifest (`manifeststr`): class, spec, `VERSION`, `TOPICS` | -- |
+| `hash` | the sha256 of its identity (`identitystr`): class, spec, `VERSION`, `TOPICS` | -- |
 | `signature` | the spec's leaves, as a readable string; what a `signature` diff compares | -- |
 | `tag` | a human label (`.set(tag='TRAIN')`, or a pipeline's `module.qualname:name`); kept in the journal, out of the path unless `keyby` names it | no |
 | `description` | what the datablock is, in words (`description='...'`); kept in the journal and shown by hyp under the tag, out of the path, and out of `quote()` while `None` | no |

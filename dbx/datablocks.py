@@ -108,8 +108,6 @@ from .journals import (
     CallableStr,
     CallableSignature,
     CallableSig,
-    CallableType,
-    CallableTp,
     Pretty,
     BuildJournalEntry,
     BuildJournalFrame,
@@ -296,6 +294,10 @@ class TopicMarkerMeta(type):
 
 # What a parameterised marker carries, one of them at least: a marker carrying none is a declared one.
 _MARKER_PARAMS_ = ('columns', 'filename', 'note', 'subdirs', 'schema', 'doc', 'over')
+
+
+# The keywords `Datablock.__repr__` always writes, operational all: a call that has them is a datablock's repr.
+_REPR_KEYWORDS_ = frozenset({'info', 'keyby'})
 
 
 def _reduce_marker_(marker):
@@ -1670,6 +1672,10 @@ def exclusive_writer(method):
     return wrapper
 
 
+class _ContainerTerm_(str):
+    """The text of a spec value that is a container of datablocks (`Datablock._container_term_`), written as it stands."""
+
+
 class Datablock:
     """
     Declare topics via TOPICS:
@@ -1751,7 +1757,7 @@ class Datablock:
         'version', 'dbx_version', 'revision',
         'datalake', 'anchor', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
         'topics', 'paths', 'slices', 'note',
-        'passport', 'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'manifest',
+        'manifest', 'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'identity',
         'env', 'python', 'host', 'gitrepo', 'wrkrepo', 'journal_entry_path', 'event',
     ]
 
@@ -1984,7 +1990,7 @@ class Datablock:
         and the one a class names on the day it starts versioning. *note* says
         why the coincidence holds; nothing else records it.
 
-        Those three are the whole of an identity -- `manifeststr` is built from
+        Those three are the whole of an identity -- `identitystr` is built from
         the spec, the version and the topics and nothing else -- so a
         specialization that names all three describes the narrower datablock
         COMPLETELY, rather than inheriting whatever the class happens to carry
@@ -2105,7 +2111,7 @@ class Datablock:
                 raise TypeError(f"Specialization legacy= must be a list/tuple of strings, 'all', True, or None; got {leg!r}")
 
             if leg is not None:
-                # 'BLOCK': a stack's DATABLOCK named as before 2026-12-08 -- see `Datastack._manifest_entries_`.
+                # 'BLOCK': a stack's DATABLOCK named as before 2026-12-08 -- see `Datastack._identity_entries_`.
                 allowed = {'all', 'signature', 'typing', 'BLOCK'}
                 unknown = set(leg) - allowed
                 if unknown:
@@ -3148,8 +3154,16 @@ class Datablock:
                             if self.is_specline(cand):
                                 raw_v = cand
                                 break
+                container = None if self.is_specline(raw_v) else self._container_term_(
+                    value,
+                    lambda dblk: (dblk.quote(pretty=False, deslash=0) if expansion == 'quote' else
+                                  dblk.repr(pretty=False, deslash=0) if expansion == 'repr_all' else
+                                  dblk.cite(pretty=False, deslash=0)),
+                )
                 if self.is_specline(raw_v):
                     _spec_[k] = raw_v
+                elif container is not None:
+                    _spec_[k] = container
                 elif isinstance(value, Datablock):
                     # Nested datablocks are ALWAYS single-line and un-deslashed,
                     # whatever the user-facing defaults are. A nested specline
@@ -3257,7 +3271,7 @@ class Datablock:
     def set(self, **kw):
         """This datablock again, with *kw* replacing its non-identity parameters.
 
-        `spec` is refused. Identity is sha256(`manifeststr`), and manifeststr() is
+        `spec` is refused. Identity is sha256(`identitystr`), and identitystr() is
         built from the spec, so re-specifying here would hand back a DIFFERENT
         datablock through a method that reads as an amendment of this one -- and
         would carry this datablock's state, resolved against this datablock's identity,
@@ -5292,6 +5306,14 @@ class Datablock:
                     _indent=inner + IND,
                 )
                 lines.append(f"{inner}{IND}{sk!r}: {rendered},")
+            elif not self.is_specline(raw_v) and self._container_term_(val, repr) is not None:
+                lines.extend(self._cite_container_(
+                    val,
+                    f"{inner}{IND}{sk!r}: ",
+                    inner + IND,
+                    pretty=pretty,
+                    tailkwargs=tailkwargs,
+                ))
             elif self.is_specline(raw_v):
                 lines.append(f"{inner}{IND}{sk!r}: {raw_v!r},")
             else:
@@ -5321,7 +5343,7 @@ class Datablock:
                      omit=(),
                      redirect_vars=None,
                      nested=None):
-        """The base identity string that `manifeststr` -- and hence `hash` and `code` -- is built from.
+        """The base identity string that `identitystr` -- and hence `hash` and `code` -- is built from.
 
         Two independent opt-outs, because they were two different things
         sharing one name:
@@ -5369,10 +5391,8 @@ class Datablock:
         else:
             # Rendered FROM the typed dict, so the text and the dict cannot
             # disagree, and a leaf is quoted exactly when it is a string.
-            # Root kwargs only on explicit opt-in: signature and hash are
-            # relocatable, and nothing about typing changes that.
-            root = ''.join(f"{k}={v!r}, " for k, v in self._identity_rootkwargs_.items()) if norm else ''
-            sig = f"({root}spec={self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested)!r})"
+            sig = self._render_signature_(self.signature(legacy_typing=False, legacy_signature=norm, omit=omit,
+                                                         redirect_vars=redirect_vars, nested=nested))
         if deslash:
             sig = sig.replace('\\', '')
         self.log.detailed(f"signature: ------------> legacy={legacy}")
@@ -5499,7 +5519,11 @@ class Datablock:
                 legacy_typing=True, legacy_signature=legacy_signature, deslash=deslash,
                 omit=omit, redirect_vars=redirect_vars))
             return {k: self._structure_from_signature_text_(v) for k, v in parsed.items()}
-        return {'spec': self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested)}
+        # Root kwargs only on explicit opt-in (LEGACY_NORM): signature and hash are
+        # relocatable, and nothing about typing changes that.
+        norm = self._legacy_norm_() if legacy_signature is None else bool(legacy_signature)
+        return {**(self._identity_rootkwargs_ if norm else {}),
+                'spec': self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested)}
 
     def sig(self, *, legacy: 'bool | None' = None, deslash: bool = False) -> dict:
         return self.signature(legacy=legacy, deslash=deslash)
@@ -5511,7 +5535,7 @@ class Datablock:
         """Alias for `signaturestr` (defaults to pretty=True)."""
         return self.signaturestr(deslash=deslash, legacy=legacy, pretty=pretty)
 
-    def manifest(self,
+    def identity(self,
                  *,
                  deslash: bool = False,
                  legacy: 'bool | None' = None,
@@ -5519,47 +5543,71 @@ class Datablock:
                  legacy_signature: 'bool | None' = None,
                  specialization: 'Datablock.Specialization | None' = None,
                  with_datablock: bool = True) -> dict:
-        """What this datablock is, as a dictionary: the structured form of `manifeststr`, which `hash` is the sha256 of.
+        """What this datablock is: the parts `identitystr` joins, in its order, and nothing else.
 
-        Its signature, its class's entries (a stack's DATABLOCK, a table's TABLET),
-        its version, its own paths and its topics. Called `type` until 2026-12-08;
-        `dbx.journals.passport` is this, unpacked, with its anchor and hash.
+        The chain is `identity` -> `identitystr` -> `hash`: `identitystr` is
+        this dict rendered (`_render_identity_`), and `hash` is the sha256 of
+        that text. So whatever is here is in the hash, and nothing else is.
+        Made of the datablock's spec, VERSION and TOPICS -- and, for a stack,
+        the class it stacks:
 
-        *specialization* describes the narrower datablock that one names instead,
-        as `manifeststr(specialization=)` renders it; *with_datablock* is manifeststr's.
+            signature   `signature()`: the spec, every field typed -- and the root
+                        kwargs, under LEGACY_NORM. Under LEGACY_TYPING it is the
+                        pre-typing rendering, which is text, and stays text here
+            version     its VERSION
+            topics      each topic's segment, `topic:<path>=<declaration>`
+            DATABLOCK   a stack's datablock class, TAB a table's tablet class
+                        (`_identity_entries_`); a plain datablock has neither
+
+        The text puts DATABLOCK and TAB before the version, where they have
+        always been: `_render_identity_` joins the parts in its own order.
+
+        Where it is read from -- a redirection's paths -- is not part of what it
+        is, and not here. Called `type` until 2026-12-08; `dbx.journals.manifest`
+        is this, unpacked, with its anchor and hash.
+
+        *specialization*: the identity of the NARROWER datablock that one
+        describes instead of this one's -- its `spec` fields dropped, its
+        `topics` alone, and its `version` when it names one. Its topics are
+        rendered from the declaration it carries -- that datablock's own nodes, in
+        that datablock's era -- and nothing of them is inherited from this class's
+        TOPICS. See `get_hash`. *with_datablock* False: under the rules from
+        before a stack's identity named its DATABLOCK -- a Datatable's its TABLET
+        -- which is what reconstructing a stack built then needs. See
+        `_identity_entries_`.
         """
-        if specialization is None:
-            return {
-                'signature': self.signature(
-                    legacy=legacy, legacy_typing=legacy_typing,
-                    legacy_signature=legacy_signature, deslash=deslash),
-                **self._manifest_entries_(with_datablock=with_datablock),
-                'version': self.version,
-                'paths': getattr(self, '_paths_', None),
-                'topics': self._topics_signature_(),
-            }
-        version = self.version if specialization.version is ABSENT else specialization.version
-        omit = specialization.omitted
-        redirect_vars = getattr(specialization, 'redirect_vars', None)
-        leg = legacy_typing if legacy_typing is not None else (legacy if legacy is not None else specialization.legacy_typing)
-        return {
-            'signature': {'spec': self._typed_specdict_(legacy=leg, omit=omit, redirect_vars=redirect_vars)},
-            **self._manifest_entries_(specialization, with_datablock=with_datablock),
-            'version': version,
-            'paths': getattr(self, '_paths_', None),
-            'topics': self._topics_signature_(list(self._specialization_topics_(specialization)),
-                                              declared=self._specialization_topics_(specialization)),
-        }
+        sp = specialization
+        if sp is not None:
+            if legacy_typing is None and sp.legacy_typing:
+                legacy_typing = True
+            if legacy_signature is None and sp.legacy_signature:
+                legacy_signature = True
+        if legacy_typing is None:
+            legacy_typing = legacy
+        if legacy_signature is None:
+            legacy_signature = legacy
+        legacy_typing = self._legacy_typing_(legacy_typing)
+        rendering = dict(legacy_typing=legacy_typing,
+                         legacy_signature=legacy_signature,
+                         omit=() if sp is None else sp.omitted,
+                         redirect_vars=None if sp is None else getattr(sp, 'redirect_vars', None),
+                         nested=None if sp is None else getattr(sp, 'nested', None))
+        # Pre-typing, the signature is its text: no dict renders back to it.
+        signature = (self.signaturestr(deslash=deslash, **rendering) if legacy_typing
+                     else self.signature(**rendering))
+        if sp is None:
+            version, topics = self.version, self._topics_signature_()
+        else:
+            version = self.version if sp.version is ABSENT else sp.version
+            topics = self._topics_signature_(list(self._specialization_topics_(sp)),
+                                             declared=self._specialization_topics_(sp))
+        return {'signature': signature,
+                'version': version,
+                'topics': topics,
+                **self._identity_entries_(sp, with_datablock=with_datablock)}
 
-    def tp(self, *, deslash: bool = False, legacy: 'bool | None' = None) -> dict:
-        return self.manifest(deslash=deslash, legacy=legacy)
-
-    def tpstr(self, *, deslash: bool = False, legacy: 'bool | None' = None, pretty: bool = True):
-        """Alias for `manifeststr` (defaults to pretty=True)."""
-        return self.manifeststr(deslash=deslash, legacy=legacy, pretty=pretty)
-
-    # The names from before `type` was `manifest` (2026-12-08), for the code still calling them.
-    type = manifest
+    # The names from before `type` was `identity` (2026-12-08), for the code still calling them.
+    type = identity
 
     def difftopics(self,
                    other_topics=ABSENT,
@@ -5700,7 +5748,7 @@ class Datablock:
             return "no differences"
         return '\n'.join(lines)
 
-    def manifeststr(self,
+    def identitystr(self,
                     *,
                     deslash: bool = False,
                     legacy: 'bool | None' = None,
@@ -5709,68 +5757,20 @@ class Datablock:
                     pretty: bool = False,
                     specialization: 'Datablock.Specialization | None' = None,
                     with_datablock: bool = True):
-        """The identity string `hash` is the sha256 of.
+        """The identity string `hash` is the sha256 of: `identity()`, rendered by `_render_identity_`.
 
-        *specialization* renders the identity of the NARROWER datablock that one
-        describes instead of this one's: its `spec` fields dropped, its
-        `topics` alone, and its `version` when it names one. Its topics are
-        rendered from the declaration it carries -- that datablock's own nodes, in
-        that datablock's era -- and NOTHING of them is inherited from this class's
-        TOPICS. (A Datatable adds its TABLET's slices, as its own identity does.)
-        See `get_hash`.
-
-        *with_datablock* False computes it under the rules from before a stack's
-        type named its DATABLOCK -- a Datatable's its TABLET -- which is what
-        reconstructing a stack built then needs. See `_manifest_entries_`.
+        Its arguments are `identity`'s. *pretty*: the dict itself, pretty-printed,
+        for reading; it describes this datablock, so it takes no *specialization*.
         """
-        omit, topics = ((), None) if specialization is None else (
-            specialization.omitted, list(self._specialization_topics_(specialization)))
-        redirect_vars = getattr(specialization, 'redirect_vars', None) if specialization is not None else None
-        nested = getattr(specialization, 'nested', None) if specialization is not None else None
-        version = self.version
-        if specialization is not None and specialization.version is not ABSENT:
-            version = specialization.version
         if specialization is not None and pretty:
-            # type() describes THIS datablock, and rendering it under a
-            # specialization's name would describe neither.
-            raise ValueError("manifeststr(): pretty= and specialization= do not combine")
-        if specialization is not None:
-            if legacy_typing is None and specialization.legacy_typing:
-                legacy_typing = True
-            if legacy_signature is None and specialization.legacy_signature:
-                legacy_signature = True
-        if legacy_typing is None:
-            legacy_typing = legacy
-        if legacy_signature is None:
-            legacy_signature = legacy
-        legacy_typing = self._legacy_typing_(legacy_typing)
+            # It would describe neither this datablock nor, rendered under its name, the narrower one.
+            raise ValueError("identitystr(): pretty= and specialization= do not combine")
+        identity = self.identity(deslash=deslash, legacy=legacy, legacy_typing=legacy_typing,
+                                 legacy_signature=legacy_signature, specialization=specialization,
+                                 with_datablock=with_datablock)
         if pretty:
-            return pformat(
-                self.manifest(deslash=deslash, legacy_typing=legacy_typing,
-                              legacy_signature=legacy_signature), indent=2, width=120)
-        # A redirection is emphatically NOT part of the identity: it says where
-        # this datablock's data is read from, and a datablock does not become a
-        # different datablock by being read from somewhere else. It used to be
-        # appended here, which made hash() depend on WHEN it was first called
-        # -- before a redirection was installed or after -- and moved
-        # anchorkeypath, the journal directory and the redirection lookup along
-        # with it. Masked, until keyby stopped naming the hash, by __setstate__
-        # building the logger name out of self.key and caching _hash on the way.
-        parts = [self.signaturestr(deslash=deslash, legacy_typing=legacy_typing,
-                                legacy_signature=legacy_signature, omit=omit,
-                                redirect_vars=redirect_vars, nested=nested)]
-        # The narrower datablock's version when the specialization names one, this
-        # class's otherwise. Taking it from the class unconditionally was what
-        # made VERSION unbumpable while a specialization was live: the
-        # reconstruction moved with the bump, onto an identity nothing built.
-        parts.extend(f"{k}={v}" for k, v in self._manifest_entries_(specialization, with_datablock=with_datablock).items())
-        parts.append(f"version={version}")
-        parts.extend(self._topics_signature_(
-            topics, declared=None if specialization is None else self._specialization_topics_(specialization)))
-        tp = os.path.join(*parts)
-        if deslash:
-            tp = tp.replace('\\', '')
-        return tp
+            return pformat(identity, indent=2, width=120)
+        return self._render_identity_(identity, deslash=deslash)
 
     def get_hash(self,
                  specialization: 'Datablock.Specialization | None' = None,
@@ -5782,22 +5782,22 @@ class Datablock:
         which is a real hash of a real identity, the one that datablock was built
         under, and so the one its journal entries are filed by. That is the
         whole mechanism: the reconstruction is a string operation on
-        `manifeststr`, needing no access to the older class and no record that
+        `identitystr`, needing no access to the older class and no record that
         it ever existed.
 
         Cached per specialization, and never into `_hash`: that one is this
         datablock's own, and a specialized hash is emphatically not it.
 
         *with_datablock* False: the hash under the rules from before a stack's type
-        named its DATABLOCK -- see `manifeststr`. Not cached.
+        named its DATABLOCK -- see `identitystr`. Not cached.
         """
         if not with_datablock:
-            return hashlib.sha256(self.manifeststr(specialization=specialization,
+            return hashlib.sha256(self.identitystr(specialization=specialization,
                                                with_datablock=False).encode()).hexdigest()
         if specialization is None:
             if not hasattr(self, '_hash'):
                 sha = hashlib.sha256()
-                tp = self.manifeststr()
+                tp = self.identitystr()
                 sha.update(tp.encode())
                 self._hash = sha.hexdigest()
                 self.log.detailed(f"hash: ---------===---------> {tp=} ---> hash: {self._hash}")
@@ -5805,20 +5805,20 @@ class Datablock:
         cache = self.__dict__.setdefault('_specialized_hashes_', {})
         key = specialization.key
         if key not in cache:
-            tp = self.manifeststr(specialization=specialization)
+            tp = self.identitystr(specialization=specialization)
             cache[key] = hashlib.sha256(tp.encode()).hexdigest()
             self.log.detailed(f"get_hash({specialization!r}): {tp=} ---> {cache[key]}")
         return cache[key]
 
-    def get_manifest(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> dict:
+    def get_identity(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> dict:
         """`type(specialization=...)`: the structured identity, to pair with `get_hash`."""
-        return self.manifest(specialization=specialization, **kwargs)
+        return self.identity(specialization=specialization, **kwargs)
 
     def get_signature(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> dict:
         """`signature`, or the narrower datablock's: the fields *specialization* pins, dropped."""
         if specialization is None:
             return self.signature(**kwargs)
-        return self.get_manifest(specialization)['signature']
+        return self.get_identity(specialization)['signature']
 
     def get_signaturestr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
         """`signaturestr`, or the narrower datablock's: the fields *specialization* pins, dropped."""
@@ -5828,30 +5828,30 @@ class Datablock:
         return self.signaturestr(omit=specialization.omitted,
                                 redirect_vars=redirect_vars, **kwargs)
 
-    def get_manifeststr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
-        """`manifeststr(specialization=...)`: the identity `get_hash` is the sha256 of."""
-        return self.manifeststr(specialization=specialization, **kwargs)
+    def get_identitystr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
+        """`identitystr(specialization=...)`: the identity `get_hash` is the sha256 of."""
+        return self.identitystr(specialization=specialization, **kwargs)
 
-    def specialization_manifests(self) -> list:
-        """`get_manifest` of every declared specialization, in declaration order.
+    def specialization_identities(self) -> list:
+        """`get_identity` of every declared specialization, in declaration order.
 
         For looking at what each one reconstructs -- next to
-        `specialization_manifeststrs`, and the hashes a journal is searched
+        `specialization_identitystrs`, and the hashes a journal is searched
         for, `specialization_hashes`. A reconstruction that differs from
         the identity on disk shows up here, before anything fails to resolve.
         """
-        return [self.get_manifest(sp) for sp in (self.SPECIALIZATIONS or [])]
+        return [self.get_identity(sp) for sp in (self.SPECIALIZATIONS or [])]
 
-    def specialization_manifeststrs(self) -> list:
-        """`get_manifeststr` of every declared specialization, in declaration order."""
-        return [self.get_manifeststr(sp) for sp in (self.SPECIALIZATIONS or [])]
+    def specialization_identitystrs(self) -> list:
+        """`get_identitystr` of every declared specialization, in declaration order."""
+        return [self.get_identitystr(sp) for sp in (self.SPECIALIZATIONS or [])]
 
-    # The names from before `typestr` was `manifeststr` (2026-12-08), for the code still calling them.
-    typestr = manifeststr
-    get_type = get_manifest
-    get_typestr = get_manifeststr
-    specialization_types = specialization_manifests
-    specialization_typestrs = specialization_manifeststrs
+    # The names from before `typestr` was `identitystr` (2026-12-08), for the code still calling them.
+    typestr = identitystr
+    get_type = get_identity
+    get_typestr = get_identitystr
+    specialization_types = specialization_identities
+    specialization_typestrs = specialization_identitystrs
 
     def specialization_hashes(self) -> list:
         """`get_hash` of every declared specialization, in declaration order."""
@@ -8234,6 +8234,72 @@ class Datablock:
         tag = tailkwargs.get('tag')
         return {'tag': tag} if tag is not None else {}
 
+    def _cite_container_(self,
+                         value,
+                         lead: str,
+                         indent: str,
+                         *,
+                         pretty: bool,
+                         tailkwargs: bool) -> list:
+        """The lines of `cite` for *value*, a container of datablocks: its bracket after *lead*, each element on a line of its own.
+
+        A datablock element is its cite block, indented a level deeper than
+        *indent*; a container holding datablocks is laid out the same way;
+        anything else is its repr. The closing bracket is back at *indent*.
+        """
+        IND = '    '
+        inner = indent + IND
+        opening, closing = {list: ('[', ']'), tuple: ('(', ')'), dict: ('{', '}')}[type(value)]
+        items = value.items() if isinstance(value, dict) else ((None, x) for x in value)
+        lines = [f"{lead}{opening}"]
+        for k, x in items:
+            head = f"{inner}{k!r}: " if k is not None else inner
+            if isinstance(x, Datablock):
+                rendered = x.cite(deslash=0, pretty=pretty, tailkwargs=tailkwargs, _indent=inner)
+                lines.append(f"{head}{rendered},")
+            elif self._container_term_(x, repr) is not None:
+                lines.extend(self._cite_container_(x, head, inner, pretty=pretty, tailkwargs=tailkwargs))
+            else:
+                lines.append(f"{head}{x!r},")
+        lines.append(f"{indent}{closing},")
+        return lines
+
+    @staticmethod
+    def _container_term_(value, render) -> 'str | None':
+        """*value*, a tuple, list or dict holding datablocks at any depth, as the text of that container -- or None.
+
+        Each datablock element is written as *render* writes it, `$fqcn(...)`,
+        sigil and all, every other element as its repr: `($X(...), $X(...))`.
+        `databits.quote_spec` reads such a container back with its datablock
+        elements as the speclines they are, which the datablock evaluates as
+        it evaluates any spec. Returned as a `_ContainerTerm_`, which
+        `_render_call_` writes as it stands.
+        """
+        def holds(v):
+            if isinstance(v, Datablock):
+                return True
+            if isinstance(v, (list, tuple)):
+                return any(holds(x) for x in v)
+            if isinstance(v, dict):
+                return any(holds(x) for x in v.values())
+            return False
+
+        def term(v):
+            if isinstance(v, Datablock):
+                return render(v)
+            if isinstance(v, (list, tuple)) and holds(v):
+                body = ', '.join(term(x) for x in v)
+                if isinstance(v, list):
+                    return f"[{body}]"
+                return f"({body},)" if len(v) == 1 else f"({body})"
+            if isinstance(v, dict) and holds(v):
+                return '{' + ', '.join(f"{k!r}: {term(x)}" for k, x in v.items()) + '}'
+            return repr(v)
+
+        if type(value) not in (list, tuple, dict) or not holds(value):
+            return None
+        return _ContainerTerm_(term(value))
+
     def _render_call_(self, kwargs, *, pretty: bool, deslash: int, dollar: bool) -> str:
         """`fqcn(k=v, ...)` for *kwargs*: the rendering `quote` and `repr` share.
 
@@ -8247,6 +8313,8 @@ class Datablock:
             return repr(x) if isinstance(x, str) else x
 
         def specval(v):
+            if isinstance(v, _ContainerTerm_):
+                return str(v)
             bare = databits.bare_specline(v) if dollar else None
             return bare if bare is not None else repr(v)
 
@@ -8445,11 +8513,66 @@ class Datablock:
             if parsed:
                 return {k: cls._structure_signatureval_(v) for k, v in parsed.items()}
             return value
+        held = cls._signature_datablocks_(text)
+        if held is not None:
+            return [cls._structure_signatureval_(item) for item in held]
+        spec = cls._signature_datablock_spec_(text)
+        if spec is not None:
+            return spec
         if cls._is_signaturestr_(text):
             parsed = Datablock._parse_signature_(text)
             if parsed:
                 return {k: cls._structure_signatureval_(v) for k, v in parsed.items()}
         return value
+
+    @classmethod
+    def _signature_datablocks_(cls, text: str):
+        """The items of *text*, a recorded tuple or list that holds a datablock, each as its own text; else None.
+
+        A tuple of datablocks was recorded as one string, `(fqcn(...),
+        fqcn(...))`, and reads as a signature -- nothing precedes its first
+        `(` -- so it used to be split at the first `=`, inside the first
+        element's `spec=`. Entered item by item instead, it lines up with the
+        list of specs the same field records now. A sequence of plain values
+        is left whole, as it reads whole.
+        """
+        try:
+            node = ast.parse(text.strip(), mode='eval').body
+        except (SyntaxError, ValueError, MemoryError, RecursionError):
+            return None
+        if not isinstance(node, (ast.Tuple, ast.List)):
+            return None
+        items = [ast.unparse(item) for item in node.elts]
+        return items if any(cls._signature_datablock_spec_(item) is not None for item in items) else None
+
+    @classmethod
+    def _signature_datablock_spec_(cls, text: str):
+        """The spec of *text*, a datablock as `Datablock.__repr__` writes it, structured; else None.
+
+        A nested datablock is its spec, and nothing else: its operational
+        keywords -- `tag`, `info`, `keyby`, `redirect`, the rest -- are not
+        part of what it is. `_REPR_KEYWORDS_` tells a repr from an ordinary
+        call, which is a signature and parsed as one. Every value a repr
+        holds is the REPR of that value, quoted once more than the same field
+        recorded as a spec is, so each is read back: else the two sides of a
+        difference read as differing when they do not.
+        """
+        try:
+            node = ast.parse(text.strip(), mode='eval').body
+        except (SyntaxError, ValueError, MemoryError, RecursionError):
+            return None
+        if not (isinstance(node, ast.Call) and _REPR_KEYWORDS_ <= {kw.arg for kw in node.keywords}):
+            return None
+        spec = next((kw.value for kw in node.keywords if kw.arg == 'spec'), None)
+        if not isinstance(spec, ast.Dict):
+            return None
+        out = {}
+        for key, value in zip(spec.keys, spec.values):
+            held = ast.unparse(value)
+            inner = cls._unquote_str_(held)
+            structured = cls._structure_signatureval_(inner if inner is not None else held)
+            out[cls._literal_(ast.unparse(key))] = cls._literal_(structured)
+        return out
 
 
     def _journal_entry_(self, journal: dict) -> 'BuildJournalEntry':
@@ -8804,7 +8927,33 @@ class Datablock:
         _, _, skipped = note.partition(self._COPY_SKIPPED_)
         return set(recorded if isinstance(recorded, dict) else ()) - {t for t in skipped.split(', ') if t}
 
-    def _manifest_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
+    @staticmethod
+    def _render_signature_(signature) -> str:
+        """*signature*, `signature()`'s dict, as `signaturestr` renders it: `(<root kwargs>, spec={...})`.
+
+        Text -- a LEGACY_TYPING signature, which `identity` keeps as its text -- is already rendered.
+        """
+        if isinstance(signature, str):
+            return signature
+        root = ''.join(f"{k}={v!r}, " for k, v in signature.items() if k != 'spec')
+        return f"({root}spec={signature['spec']!r})"
+
+    @classmethod
+    def _render_identity_(cls, identity, *, deslash: bool = False) -> str:
+        """*identity*, `identity()`'s dict, as the text `hash` is the sha256 of.
+
+        Its parts joined by `/`: the signature, then each of the class's entries
+        as `name=text` (a stack's `DATABLOCK=`), then `version=`, then the topics.
+        """
+        #CAUTION! Changing this code moves the hash of every datablock built.
+        entries = {k: v for k, v in identity.items() if k not in ('signature', 'version', 'topics')}
+        text = os.path.join(cls._render_signature_(identity['signature']),
+                            *(f"{k}={v}" for k, v in entries.items()),
+                            f"version={identity['version']}",
+                            *identity['topics'])
+        return text.replace('\\', '') if deslash else text
+
+    def _identity_entries_(self, specialization=None, *, with_datablock: bool = True) -> dict:
         """Entries of this datablock's type beyond its signature, version and topics: `{name: text}`.
 
         Rendered `name=text`, after the signature and before the version --

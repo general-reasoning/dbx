@@ -47,7 +47,7 @@ HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "ent
 TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
 # Columns holding what the datablock recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
-# below the table -- cite first, the passport -- who it is, what it is and of what, since
+# below the table -- cite first, the manifest -- who it is, what it is and of what, since
 # 2026-12-07 -- or else the spec, the identity, right after it, then
 # ops, then quote and dfn, which only entries from before 2026-11 record;
 # env, the environment, last. `ops` -- the
@@ -56,17 +56,21 @@ TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo",
 # read from the datablock: NOTE_AFTER.
 # In the order a window shows them: what it is and how to make it again, then its configuration, then the forms it
 # is hashed and diffed by. A dfn, from before November 2026, is a quote of its own; kwargs, ops' old name.
-SIDE_FILES = ("cite", "passport", "spec", "ops", "kwargs", "quote", "dfn", "signature", "manifest", "repr", "env")
+SIDE_FILES = ("cite", "manifest", "spec", "ops", "kwargs", "quote", "dfn", "signature", "identity", "repr", "env")
 # The note follows the first of these the row has: as dbx records it.
 NOTE_AFTER = ("slices", "paths", "topics")
 # Side files shown deslashed: a dfn's speclines are dumped with their quotes escaped.
 DESLASHED = ("dfn",)
 # Those that are yaml dumps of dicts: shown as the dicts they hold.
-DICT_FILES = ("passport", "spec", "dfn", "ops", "kwargs", "env")
+DICT_FILES = ("manifest", "spec", "dfn", "ops", "kwargs", "env")
 # Path columns shown relative to the datalake, which is shown once.
 LAKE_PATHS = ("anchorkeypath", "entrypaths")
 # Columns holding a dict's repr: shown one key per line.
 DICT_COLUMNS = ("topics", "paths", "slices", "redirection")
+# Dict columns shown as a section of their own, below the table, rather than in it: each after the side file named.
+DICT_SECTIONS = {"redirection": "quote"}
+# A topic marker call longer than this, on one line, is laid out an argument a line.
+TOPIC_WIDTH = 60
 SIDE_FILE_LIMIT = 16_000
 # The line a side file cut short at SIDE_FILE_LIMIT ends with, where it is cut: a click on it, or its item in the
 # read menu, opens it in full. CUT_LINE reads the column back off it.
@@ -287,8 +291,68 @@ def without_topic_docs(text):
     if start is None:
         return text
     end = next((i for i in range(start + 1, len(lines)) if not lines[i].startswith(" ")), len(lines))
-    dblk = drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS)
-    return "\n".join(lines[:start] + [dblk] + lines[end:])
+    dropped = drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS)
+    # Laid out again, as `entry` lays them out: a call a doc= made long may fit on one line without it.
+    pad = re.match(r"topics +", lines[start]).end()
+    value = "\n".join(line[pad:] for line in dropped.split("\n"))
+    try:
+        ast.parse(value.strip(), mode="eval")
+        relaid = topic_lines(value)
+        dropped = "\n".join((lines[start][:pad] if i == 0 else " " * pad) + line for i, line in enumerate(relaid))
+    except SyntaxError:
+        pass  # as dropped
+    return "\n".join(lines[:start] + [dropped] + lines[end:])
+
+
+def _sections_(
+    sides,
+    dicts,
+):
+    """The sections below an entry's table, as `(name, text)`: *sides* in SIDE_FILES order, each of *dicts* right
+    after the side file DICT_SECTIONS names, or where it would be when the entry has none."""
+    out = []
+    for name, text in dicts.items():
+        after = SIDE_FILES.index(DICT_SECTIONS[name])
+        out.append((after + 0.5, name, text))
+    out += [(SIDE_FILES.index(c), c, t) for c, t in sides.items()]
+    return [(c, t) for _, c, t in sorted(out, key=lambda o: o[0])]
+
+
+def topic_lines(text, indent="    "):
+    """A `topics` column -- `str(dict)` of topic markers -- a topic a line, each marker call laid out by `laid_out`.
+
+    Not a literal, but an expression: parsed as one. One that does not parse is laid out by `dict_lines`.
+    """
+    try:
+        node = ast.parse(text.strip(), mode="eval").body
+    except SyntaxError:
+        return dict_lines(text, indent)
+    if not isinstance(node, ast.Dict) or not node.keys or None in node.keys:
+        return dict_lines(text, indent)
+    items = [f"{indent}{ast.unparse(k)}: {laid_out(v, indent)}" for k, v in zip(node.keys, node.values)]
+    return ["{", *",\n".join(items).split("\n"), "}"]
+
+
+def laid_out(node, indent="", width=TOPIC_WIDTH):
+    """The expression *node* as text, its lines after the first at *indent*: a call or dict longer than *width* on one
+    line an argument or entry a line, a level deeper, recursively -- a call's leading positional left on its opening
+    line, as a DATADICT call is written -- and anything shorter on one line."""
+    flat = ast.unparse(node)
+    if len(flat) <= width or not isinstance(node, (ast.Call, ast.Dict)):
+        return flat
+    inner = indent + "    "
+    if isinstance(node, ast.Dict):
+        parts = [f"{'**' if k is None else ast.unparse(k) + ': '}{laid_out(v, inner, width)}" for k, v in zip(node.keys, node.values)]
+        return "{\n" + "".join(f"{inner}{p},\n" for p in parts) + f"{indent}}}"
+    args = list(node.args)
+    head = ast.unparse(node.func) + "("
+    if args and isinstance(args[0], ast.Constant):
+        head += ast.unparse(args.pop(0)) + ","
+    parts = [laid_out(a, inner, width) for a in args]
+    parts += [f"{kw.arg + '=' if kw.arg else '**'}{laid_out(kw.value, inner, width)}" for kw in node.keywords]
+    if not parts:
+        return flat
+    return head + "\n" + "".join(f"{inner}{p},\n" for p in parts) + f"{indent})"
 
 
 def tail(tag):
@@ -393,16 +457,68 @@ def recorded(value, url):
         return None
 
 
-def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
+def cite_text(anchor, tag, spec):
+    """A cite of *anchor*, laid out as the `spec` section is: `tag=` a line, `spec=` the dict a key a line, a level per four spaces.
+
+    Made of the spec DATA the entry records, not of the cite text it
+    records: the recorded cite holds each nested datablock as one long
+    `__repr__` of its whole state, which is what made a cite unreadable --
+    every operational keyword in it, every value quoted once more at every
+    level. `unpacked_spec` has the same data the `spec` section is laid out
+    from, so the two read alike and nothing is parsed back out of text.
+    """
+    rest = [] if _is_blank_(tag) else [("tag", repr(tag))]
+    return specline_text(f"${anchor}", spec, rest)
+
+
+def specline_text(head, spec, rest=()):
+    """A specline `head(...)` laid out as the `spec` section is: `spec=` the dict a key a line, a level per four spaces.
+
+    *rest* is the line's other keywords, `[(name, its text)]`, each a line of
+    its own after the spec: a quote's operational kwargs, a cite's tag.
+    """
+    body = dict_lines(repr(unpacked_spec(spec)))
+    lines = [f"{head}("]
+    lines.append(f"    spec={body[0]}")
+    lines.extend(f"    {line}" for line in body[1:])
+    lines[-1] += ","
+    lines.extend(f"    {name}={value}," for name, value in rest)
+    lines.append(")")
+    return "\n".join(lines)
+
+
+def specline_parts(text):
+    """A recorded specline *text* as `(head, its keywords but spec)`, or None where it is not a call with a spec.
+
+    *head* is what it calls, `$fqcn` as recorded; a keyword is `(name, its
+    text)`, so that `specline_text` lays the line out again from the spec the
+    entry records -- the only form of it that is data, not a `__repr__`.
+    """
+    stripped = text.strip()
+    try:
+        node = ast.parse(stripped[1:] if stripped.startswith("$") else stripped, mode="eval").body
+    except SyntaxError:
+        return None
+    if not (isinstance(node, ast.Call) and any(kw.arg == "spec" for kw in node.keywords)):
+        return None
+    head = ast.unparse(node.func)
+    return ("$" if stripped.startswith("$") else "") + head, [(kw.arg, ast.unparse(kw.value))
+                                                              for kw in node.keywords if kw.arg not in (None, "spec")]
+
+
+def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
     """What the column *column* records, *value* -- in the entry, or in the side file it names -- as `(shown, compact)` text; None where it cannot be read.
 
     For DICT_FILES, *shown* is the dict one key per line, a level per four
     spaces -- so that a viewer folds it by level -- and *compact* the dict
     pretty-printed, as points have always been embedded from: a change to
     how it is shown must not move every point. A spec's nested datablocks
-    are shown unpacked (`unpacked_spec`). A quote is shown laid out as
-    a cite is -- a keyword a line, each nested datablock indented
-    (`dbx.journals.cite_specline`) -- and embedded as recorded. Otherwise
+    are shown unpacked (`unpacked_spec`). A cite and a quote are laid out
+    from the spec *row* records, as the spec section is (`cite_text`,
+    `specline_text`) -- a quote keeping its operational keywords, which are
+    what it is for; one whose entry records no spec is laid out from its own
+    text instead, a keyword a line, each nested datablock indented
+    (`dbx.journals.cite_specline`). Both are embedded as recorded. Otherwise
     both are the text.
     A note recorded in the entry is not read here: it is shown as it is.
     """
@@ -414,6 +530,21 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
     if text is None:
         return None
     shown = compact = text
+    if column in ("cite", "quote") and text.lstrip().startswith("$") and isinstance(row, dict) and isinstance(row.get("spec"), str):
+        recorded_spec = recorded(row["spec"], url)
+        try:
+            if recorded_spec is None:
+                raise TypeError(f"{column}: the spec it is laid out from cannot be read")
+            spec = load_dump(recorded_spec)
+            if column == "cite":
+                shown = cite_text(row.get("anchor"), row.get("tag"), spec)
+            else:
+                head, rest = specline_parts(text)  # its ops kept: a quote is the line that runs it again
+                shown = specline_text(head, spec, rest)
+        except (yaml.YAMLError, AttributeError, TypeError, IndexError):
+            pass  # laid out from its own text instead, below
+        else:
+            return limited_text(shown, limit, column), limited_text(compact, limit, column)
     if column in DICT_FILES and (side_file(value) is None or value.endswith((".yaml", ".yml"))):
         try:
             # As data: the dumps hold python tuples, which the safe
@@ -424,18 +555,22 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT):
             compact = pprint.pformat(data, width=100, sort_dicts=False)
         except yaml.YAMLError:
             pass  # shown as the yaml it is
-    elif column == "quote":
+    elif column in ("cite", "quote"):
         from dbx.journals import cite_specline
 
         try:
             shown = cite_specline(text)
         except Exception:
-            pass  # shown as recorded: a quote cite_specline cannot lay out
+            pass  # shown as recorded: a cite or quote cite_specline cannot lay out
 
-    def limited(text):
-        return text if limit is None or len(text) <= limit else f"{text[:limit]}\n{CUT_SHORT.format(limit=limit, column=column)}"
+    return limited_text(shown, limit, column), limited_text(compact, limit, column)
 
-    return limited(shown), limited(compact)
+
+def limited_text(text, limit, column):
+    """*text* cut short at *limit* characters, ending in the line saying where the rest of *column* is read."""
+    if limit is None or len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n{CUT_SHORT.format(limit=limit, column=column)}"
 
 
 def cut_columns(text):
@@ -471,7 +606,7 @@ def side_text(row, column):
         value = row.get("kwargs")  # as dbx reads an entry from before the rename
     if _is_blank_(value):
         return None
-    read = _side_file_(column, str(value), str(row.get("journal_entry_path", "")), limit=None)
+    read = _side_file_(column, str(value), str(row.get("journal_entry_path", "")), limit=None, row=dict(row))
     if read is None:
         return None
     return read[0].replace("\\", "") if column in DESLASHED else read[0]
@@ -492,22 +627,28 @@ def var_name(row):
     return None if name is None or str(name) == "" else str(name)
 
 
-def is_passport(value):
-    """Whether a recorded *value* is a passport: what entries of 2026-12-07 recorded as `manifest`, before there was a
-    `passport` -- its anchor first, as no manifest, which starts with `(`, has it."""
+def is_manifest(value):
+    """Whether a recorded *value* is a manifest, not an identity -- its anchor first, as no identity, which starts with
+    `(`, has it: entries of 2026-12-08 recorded their identity as `manifest`, and their manifest as `passport`."""
     return isinstance(value, str) and value.startswith("anchor:")
 
 
 def renamed(row):
-    """*row*, a journal row, its columns under today's names: `manifest` what entries before 2026-12-08 record as
-    `type`, and `passport` what those of 2026-12-07 record as `manifest`."""
+    """*row*, a journal row, its columns under today's names: `identity` what entries record as `type` (before
+    2026-12-08) or as a `manifest` that is no manifest (on 2026-12-08), and `manifest` what those record as `passport`."""
     row = dict(row)
-    if is_passport(row.get("manifest")):
-        row.setdefault("passport", row.pop("manifest"))
-    if "type" in row:
-        manifest = row.pop("type")
+    if "manifest" in row and not _is_blank_(row["manifest"]) and not is_manifest(row["manifest"]):
+        identity = row.pop("manifest")
+        if _is_blank_(row.get("identity")):
+            row["identity"] = identity
+    if "passport" in row:
+        manifest = row.pop("passport")
         if _is_blank_(row.get("manifest")):
             row["manifest"] = manifest
+    if "type" in row:
+        identity = row.pop("type")
+        if _is_blank_(row.get("identity")):
+            row["identity"] = identity
     return row
 
 
@@ -518,10 +659,10 @@ def entry(row):
         row["ops"] = row.pop("kwargs")
     row = renamed(row)
     url = row.get("journal_entry_path", "")
-    read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url))}
+    read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url, row=row))}
     sides = {c: shown.replace("\\", "") if c in DESLASHED else shown for c, (shown, _) in read.items()}
-    if "passport" in sides:
-        sides.pop("spec", None)  # the passport's spec is all of it, the nested datablocks the same way
+    if "manifest" in sides:
+        sides.pop("spec", None)  # the manifest's spec is all of it, the nested datablocks the same way
     # The note, inline or in a side file of its own: shown as its text.
     note = row.get("note")
     if isinstance(note, str) and (t := _side_file_("note", note, url)):
@@ -536,6 +677,8 @@ def entry(row):
         if c in LAKE_PATHS:
             paths = [v] if isinstance(v, str) else list(v)
             return [p[len(lake) :].lstrip("/") if lake and str(p).startswith(lake) else str(p) for p in paths]
+        if c == "topics":
+            return topic_lines(str(v))
         if c in DICT_COLUMNS:
             return dict_lines(str(v))
         if c == "note":
@@ -545,7 +688,7 @@ def entry(row):
         return [str(v)]
 
     cols = [c for c in HEAD_COLUMNS if c in row] + [c for c in row if c not in HEAD_COLUMNS + TAIL_COLUMNS]
-    cols = [c for c in cols if c not in sides and c != "note"]
+    cols = [c for c in cols if c not in sides and c not in DICT_SECTIONS and c != "note"]
     if note is not None:
         after = next((c for c in NOTE_AFTER if c in cols), None)
         cols.insert(cols.index(after) + 1 if after else len(cols), "note")
@@ -556,7 +699,7 @@ def entry(row):
         return [f"{(c if i == 0 else '').ljust(width)}  {v}" for c in columns for i, v in enumerate(shown(c))]
 
     lines = table(cols)
-    for c, t in sides.items():
+    for c, t in _sections_(sides, {c: "\n".join(dict_lines(str(row[c]))) for c in DICT_SECTIONS if c in row}):
         lines += ["", f"── {c} ──", t.rstrip()]
     if tails:
         lines += [""] + table(tails)
@@ -566,7 +709,7 @@ def entry(row):
     # The label first, on a line of its own: what LabelFirstEmbedder clusters by.
     embed = [label, str(row.get("anchor", ""))]
     embed += [compact[c] for c in ("spec",) if c in compact]
-    embed += [compact[c] for c in ("signature", "manifest") if c in compact][:1]
+    embed += [compact[c] for c in ("signature", "identity") if c in compact][:1]
     name = var_name(row)
     return Entry(
         key=key,
@@ -952,7 +1095,7 @@ def output_text(row, limit=OUTPUT_LIMIT):
 
 def _nested_(spec):
     """The nested datablocks a recorded spec names, outermost only -- each a dict with an `anchor` and a `spec`, and,
-    in a passport, a `hash` -- in the order the spec has them; a nested one's own are its own."""
+    in a manifest, a `hash` -- in the order the spec has them; a nested one's own are its own."""
     if isinstance(spec, dict) and "anchor" in spec and "spec" in spec:
         return [spec]
     values = spec.values() if isinstance(spec, dict) else spec if isinstance(spec, (list, tuple)) else ()
@@ -960,11 +1103,11 @@ def _nested_(spec):
 
 
 def _recorded_spec_(read):
-    """The spec an entry -- *read*, its row as read -- records: its passport's, or, before there were any, its spec
+    """The spec an entry -- *read*, its row as read -- records: its manifest's, or, before there were any, its spec
     unpacked (`unpacked_spec`); None where neither can be read."""
     read = renamed(read)
     url = str(read.get("journal_entry_path", ""))
-    for column in ("passport", "spec"):
+    for column in ("manifest", "spec"):
         value = read.get(column)
         if _is_blank_(value) or (text := recorded(str(value), url)) is None:
             continue
@@ -972,7 +1115,7 @@ def _recorded_spec_(read):
             data = load_dump(text)
         except yaml.YAMLError:
             continue
-        return data.get("spec") if column == "passport" and isinstance(data, dict) else unpacked_spec(data)
+        return data.get("spec") if column == "manifest" and isinstance(data, dict) else unpacked_spec(data)
     return None
 
 
@@ -980,7 +1123,7 @@ def tree_children(reads):
     """`{anchorkeypath: [anchorkeypath, ...]}`: the datablocks of a build tree -- *reads*, each's newest entry as
     read -- each with those of them its spec nests, in the order it nests them.
 
-    A child is found by the hash a parent's passport names it by; in an entry from before passports, by its anchor
+    A child is found by the hash a parent's manifest names it by; in an entry from before manifests, by its anchor
     and its spec, which the parent's records as the child's own entry does.
     """
     by_hash, specs = {}, {}
@@ -1161,6 +1304,11 @@ DIFF_MODES = (("signature", "signature: the leaves of the recorded signature"),
               ("topics", "topics: each topic's declaration, as recorded"))
 # The rows BuildJournalFrame.diff puts first, in every mode, whether or not they differ.
 DIFF_HEADERS = ("tag", "VERSION", "TOPICS")
+# The most characters a cell of a diff's table shows: a longer value is cut short, and read whole in the list layout.
+DIFF_CELL = 60
+# A diff window's layouts, as its layout menu says them.
+DIFF_LAYOUTS = {"table": "a row per hash, a column per field",
+                "list": "a block per field, each value whole"}
 # The last item of a window's diff menu: not a second hash, but the diff window with its tag's every hash picked.
 DIFF_SEVERAL = "several"
 # The last items of a session datablocks menu: a disk of their own for the session's datablocks, for those of the shown
@@ -1197,11 +1345,14 @@ def diff_label(h, newest, shown=None):
     return "   ".join(p for p in parts if p)
 
 
-def diff_frame(journal, hashes, mode):
-    """How the *hashes* of *journal* -- rows already read, the pipeline journal's -- differ in *mode*: `BuildJournalFrame.diff`."""
+def diff_frame(journal, hashes, mode, differing=True):
+    """How the *hashes* of *journal* -- rows already read, the pipeline journal's -- differ in *mode*: `BuildJournalFrame.diff`.
+
+    With *differing* False every field is a row, whether or not they differ.
+    """
     dbx = _dbx_()
     rows = dbx.BuildJournalFrame(pd.DataFrame(journal).reset_index(drop=True), storage_options=dbx.default_storage_options())
-    return rows.diff(list(hashes), mode=mode)
+    return rows.diff(list(hashes), mode=mode, differing=differing)
 
 
 def diff_text(diff, legend, mode):
@@ -1211,20 +1362,54 @@ def diff_text(diff, legend, mode):
     `'1'` reads apart from `1`, as the diff tells them apart; a hash lacking a
     row's key reads `N/A`. With no row past the headers, it says so last.
     """
-    na = _dbx_().BuildJournalFrame.DIFF_NA
     lines = [legend.get(h, h) for h in diff.columns] + [""]
-    for key, values in diff.iterrows():
+    for key in diff.index:
         lines.append(str(key))
-        for h, v in values.items():
-            # A topic's declaration is code, shown as it reads; any other string quoted, so `'1'` reads apart from `1`.
-            declared = mode == "topics" and key not in DIFF_HEADERS
-            shown = ("N/A" if isinstance(v, str) and v == na
-                     else str(v) if declared or not isinstance(v, str) else repr(v))
-            lines.append(f"    {str(h)[:8]}   {shown}")
+        for h in diff.columns:
+            lines.append(f"    {str(h)[:8]}   {diff_value(diff.at[key, h], key, mode)}")
         lines.append("")
     if all(key in DIFF_HEADERS for key in diff.index):
         lines.append(f"no difference in {mode} among these {len(diff.columns)}")
     return "\n".join(lines)
+
+
+def diff_value(v, key, mode):
+    """One value of a `diff_frame`, as a diff shows it: `N/A` where its hash lacks the key, a string quoted -- so `'1'`
+    reads apart from `1` -- but a topic's declaration, which is code, as it reads; `None` as `None`, not as pandas'
+    `nan`."""
+    if isinstance(v, str) and v == _dbx_().BuildJournalFrame.DIFF_NA:
+        return "N/A"
+    if isinstance(v, str):
+        return v if mode == "topics" and key not in DIFF_HEADERS else repr(v)
+    return str(v)
+
+
+def diff_table(diff, stamps, mode, differing=True):
+    """`diff_frame`'s frame as a table: a row per hash, a column per field that differs, each value in its cell.
+
+    *stamps* is `{hash: its row's name}`, the first column -- short hash, when.
+    `tag`, `VERSION` and `TOPICS`, which a diff always has, are columns only
+    where they differ, unless *differing* is False, which keeps every one. A value longer than `DIFF_CELL` is cut short with `…`:
+    the list layout has it whole. Returns `(text, width of the first column)`:
+    the column to keep in view as the table scrolls across.
+    """
+    keys = [k for k in diff.index
+            if not differing or k not in DIFF_HEADERS or len({repr(diff.at[k, h]) for h in diff.columns}) > 1]
+    if not [k for k in keys if k not in DIFF_HEADERS]:
+        return f"no difference in {mode} among these {len(diff.columns)}", 0
+
+    def cut(text):
+        return text if len(text) <= DIFF_CELL else text[: DIFF_CELL - 1] + "…"
+
+    names = {h: stamps.get(h, str(h)[:8]) for h in diff.columns}
+    cells = {k: {h: cut(diff_value(diff.at[k, h], k, mode)) for h in diff.columns} for k in keys}
+    first = max(len("hash"), *(len(n) for n in names.values()))
+    widths = {k: max(len(str(k)), *(len(c) for c in cells[k].values())) for k in keys}
+    sep = " │ "
+    head = "hash".ljust(first) + sep + sep.join(str(k).ljust(widths[k]) for k in keys)
+    rule = "─" * first + "─┼─" + "─┼─".join("─" * widths[k] for k in keys)
+    rows = [names[h].ljust(first) + sep + sep.join(cells[k][h].ljust(widths[k]) for k in keys) for h in diff.columns]
+    return "\n".join([head, rule, *rows]), first + len(sep)
 
 
 def exec_text(command):
@@ -2720,12 +2905,14 @@ class HypDbxJournal(Hyp):
         for them, compares every hash *journal* has instead, whatever its
         anchor -- a pipeline's entry datablocks -- all picked. Its header: the
         mode, as its title; a selector keeping to *row*'s tag or taking its
-        whole anchor (not with *among*); and the hashes, each toggled in or
-        out. The diff is worked out off the UI thread, and again on every
-        change; a result overtaken by a later change is dropped.
+        whole anchor (not with *among*); a toggle for every field, not only
+        those that differ; and the hashes, each toggled in or out. The diff is
+        worked out off the UI thread, and again on every change; a result
+        overtaken by a later change is dropped.
         """
         shown = str(row.get("hash", "")) if among is None else None
-        state = {"mode": "signature", "tag_only": against is None and among is None, "off": set(), "asked": 0}
+        state = {"mode": "signature", "layout": "table", "tag_only": against is None and among is None, "off": set(),
+                 "differing": True, "asked": 0}
 
         def candidates(tag_only):
             return diff_hashes(journal, row if among is None else None, tag_only)
@@ -2745,7 +2932,9 @@ class HypDbxJournal(Hyp):
             hashes = chosen()
             every = candidates(state["tag_only"])
             mode.label = f"diff · {state['mode']}"
+            layout.label = f"layout · {state['layout']}"
             scope.label = f"[{'x' if state['tag_only'] else ' '}]  tag {tail(row.get('tag', ''))} only"
+            fields.label = f"[{'x' if state['differing'] else ' '}]  only the fields that differ"
             picks.label = f"hashes · {len(hashes)} of {len(every)}"
             state["asked"] += 1
             asked = state["asked"]
@@ -2754,12 +2943,19 @@ class HypDbxJournal(Hyp):
                 return
             window.set_text(f"comparing {len(hashes)} hashes …")
             legend = {h: diff_label(h, r, shown) for h, r in hashes.items()}
+            stamps = {h: f"{h[:8]}{' *' if h == shown else '  '} {when(r.get('datetime', ''), seconds=True)}"
+                      for h, r in hashes.items()}
             rows = journal[journal["hash"].astype(str).isin(list(hashes))]
-            diff = lambda: diff_frame(rows, list(hashes), state["mode"])
+            diff = lambda: diff_frame(rows, list(hashes), state["mode"], differing=state["differing"])
 
             def then(frame):
                 if asked == state["asked"]:
-                    window.set_text(diff_text(frame, legend, state["mode"]))
+                    if state["layout"] == "table":
+                        text, window.freeze = diff_table(frame, stamps, state["mode"], differing=state["differing"])
+                        window.wrap = False
+                    else:
+                        text, window.wrap = diff_text(frame, legend, state["mode"]), True
+                    window.set_text(text)
 
             def failed(line):
                 if asked == state["asked"]:
@@ -2771,8 +2967,16 @@ class HypDbxJournal(Hyp):
             state["mode"] = value
             show()
 
+        def pick_layout(value):
+            state["layout"] = value
+            show()
+
         def toggle_tag():
             state["tag_only"] = not state["tag_only"]
+            show()
+
+        def toggle_fields():
+            state["differing"] = not state["differing"]
             show()
 
         def toggle(h):
@@ -2781,10 +2985,14 @@ class HypDbxJournal(Hyp):
                             else state["off"] ^ {h})
             show()
 
-        mode = Dropdown("diff", list(DIFF_MODES), pick_mode, value="signature")
+        mode = Dropdown("diff", [(said, m) for m, said in DIFF_MODES], pick_mode, value="signature")
+        layout = Dropdown("layout", [(f"{name}: {DIFF_LAYOUTS[name]}", name) for name in DIFF_LAYOUTS], pick_layout,
+                          value="table")
         scope = Button("", toggle_tag, visible=lambda: among is None)
+        fields = Button("", toggle_fields)
         picks = Dropdown("hashes", hash_items, toggle, keep_open=True)
-        window = TextViewer("diff" if among is None else f"diff · {among}", "", menus=[mode, scope, picks])
+        window = TextViewer("diff" if among is None else f"diff · {among}", "",
+                            menus=[mode, layout, scope, fields, picks])
         self.push_viewer(window)
         show()
 

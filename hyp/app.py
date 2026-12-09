@@ -711,7 +711,9 @@ class TextViewer:
     dragging over it, every line by Cmd+A, and copied by Cmd+C -- the
     selection, or all of it when there is none. A line `link(line)` answers
     with a callable for is drawn as a link, and a click on it -- not a drag
-    -- calls that.
+    -- calls that. `link_spans(line)` marks parts of a line that way instead,
+    `[(first column, past the last, what a click on it calls)]`: the hashes in
+    a diff's heading, say, each opening its own datablock.
 
     With *wrap* False a line is never wrapped: a table, say. The text scrolls
     across -- by a sideways swipe, Shift and the wheel, Shift+Left/Right, or
@@ -743,6 +745,8 @@ class TextViewer:
         self.note = None  # (text, time): shown in the hint line for NOTE_S
         self._body = None  # (text x, top, line height, char width, rows, gutter x): where the text was last drawn
         self.link = lambda line: None  # what a click on a line of the text calls: None for a line that is no link
+        # What a click on part of a line calls: `[(first column, past the last, what it calls)]`, in the line's own columns.
+        self.link_spans = lambda line: ()
         self._hbar = None  # unwrapped and wider than the window: (track, thumb, how far it scrolls), as last drawn
         self.hdrag = None  # the scrollbar's thumb dragged: (x pressed at, left then)
         self._vbar = None  # taller than the window: (track, thumb, how far it scrolls), as last drawn
@@ -939,7 +943,7 @@ class TextViewer:
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.selecting:
             self.selecting = False
             if self.anchor is not None and self.anchor == self.head:
-                clicked = self._link_at_(self.anchor[0])
+                clicked = self._link_at_(*self.anchor)
                 self.clear_selection()  # a click, not a drag
                 if clicked is not None:
                     clicked()
@@ -1101,6 +1105,12 @@ class TextViewer:
                     pygame.draw.line(surf, LINK, (text_x, ty + lh - 2), (text_x + len(drawn.rstrip()) * cw, ty + lh - 2))
             else:
                 surf.blit(mono.render(drawn, True, LABEL), (text_x, ty))
+                for c0, c1 in ((shown_col(a), shown_col(b)) for a, b, _ in self._spans_(r)):
+                    if c1 <= c0:
+                        continue  # scrolled behind the frozen columns
+                    surf.blit(mono.render(drawn[c0:c1], True, LINK), (text_x + c0 * cw, ty))
+                    if pygame.Rect(text_x + c0 * cw, ty, (c1 - c0) * cw, lh).collidepoint(mouse):
+                        pygame.draw.line(surf, LINK, (text_x + c0 * cw, ty + lh - 2), (text_x + c1 * cw, ty + lh - 2))
             if hidden:
                 surf.blit(mono.render(f"  … {hidden} line{'s' if hidden > 1 else ''}", True, STATUS), (text_x + len(drawn) * cw, ty))
         surf.set_clip(clip)
@@ -1148,10 +1158,37 @@ class TextViewer:
         tx, top, lh, _, rows, gx = self._body
         return gx <= pos[0] < tx - 4 and top <= pos[1] < top + rows * lh
 
-    def _link_at_(self, row):
-        """What a click on *row* of the rows shown calls -- `link` of the line it is of -- or None."""
+    def _link_at_(self, row, col=None):
+        """What a click on *row* of the rows shown calls -- `link` of the line it is of -- or None.
+
+        With *col*, the column clicked, a `link_spans` span holding it answers where the line itself is no link.
+        """
         meta = self._wrapped[3]
-        return self.link(self.paras[meta[row][0]]) if 0 <= row < len(meta) else None
+        if not 0 <= row < len(meta):
+            return None
+        whole = self.link(self.paras[meta[row][0]])
+        if whole is not None or col is None:
+            return whole
+        for first, past, fn in self._spans_(row):
+            if first <= col < past:
+                return fn
+        return None
+
+    def _spans_(self, row):
+        """The link spans of the row shown *row*, in its own columns: `link_spans` of the line it is of.
+
+        Only on a line's first row, where its columns are the line's: a
+        continuation row is wrapped under a head of its own, and a span cut
+        across by the wrap is left out.
+        """
+        meta = self._wrapped[3]
+        if not 0 <= row < len(meta):
+            return ()
+        i, first, _ = meta[row]
+        if not first:
+            return ()
+        width = len(self._wrapped[2][row])
+        return tuple(span for span in self.link_spans(self.paras[i]) if span[1] <= width)
 
     def _fold_at_(self, pos):
         """The line whose fold triangle is in the gutter at *pos*, or None."""

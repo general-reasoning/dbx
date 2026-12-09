@@ -35,9 +35,10 @@ import fsspec
 from fsspec.core import split_protocol
 import numpy as np
 import pandas as pd
+import pygame
 import yaml
 
-from . import layout, store, topicview
+from . import layout, mediaview, store, topicview
 from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
 from .docview import DocViewer, MarkdownDoc, Message
 
@@ -78,6 +79,8 @@ CUT_SHORT = "… cut short at {limit:,} characters -- click here, or pick it fro
 CUT_LINE = re.compile(r"^… cut short at [\d,]+ characters -- click here, or pick it from read, for all of (\S+)$")
 # What a `read` item for a text cut short is tagged with -- a topic's is its path -- a name no topic has.
 CUT = "\0cut"
+# What a `view` item for a DATADIR of pictures and videos is tagged with, to pick a file of it from: a name no topic has.
+MEDIA = "\0media"
 # A captured output longer than this is shown by its end: what a run came to.
 OUTPUT_LIMIT = 1_000_000
 # How the line saying what an output or a read left out ends: a click on it opens all of it.
@@ -1308,7 +1311,10 @@ DIFF_HEADERS = ("tag", "VERSION", "TOPICS")
 DIFF_CELL = 60
 # A diff window's layouts, as its layout menu says them.
 DIFF_LAYOUTS = {"table": "a row per hash, a column per field",
+                "tree": "a row per field, nested and foldable, a column per hash",
                 "list": "a block per field, each value whole"}
+# How deep a nested field is indented in the tree layout, a level: the viewer folds by its own indentation.
+DIFF_INDENT = 4
 # The last item of a window's diff menu: not a second hash, but the diff window with its tag's every hash picked.
 DIFF_SEVERAL = "several"
 # The last items of a session datablocks menu: a disk of their own for the session's datablocks, for those of the shown
@@ -1410,6 +1416,90 @@ def diff_table(diff, stamps, mode, differing=True):
     rule = "─" * first + "─┼─" + "─┼─".join("─" * widths[k] for k in keys)
     rows = [names[h].ljust(first) + sep + sep.join(cells[k][h].ljust(widths[k]) for k in keys) for h in diff.columns]
     return "\n".join([head, rule, *rows]), first + len(sep)
+
+
+def diff_branches(keys):
+    """The field *keys* of a diff -- `spec.lr`, `spec.up.spec.y`, `spec.evals[1].lr`, `group.rows` -- as a tree.
+
+    `[(depth, name, key)]`, depth first, a branch above the fields under it:
+    its *key* is None where no field of its own has that path. A key is split
+    on its dots, so the fields of one nested spec stand together under it.
+    """
+    tree, leaves = {}, {}
+    for key in keys:
+        node, path = tree, ""
+        for name in str(key).split("."):
+            path = f"{path}.{name}" if path else name
+            node = node.setdefault(name, {})
+        leaves[path] = key
+    rows = []
+
+    def walk(node, depth, path):
+        for name, children in node.items():
+            here = f"{path}.{name}" if path else name
+            rows.append((depth, name, leaves.get(here)))
+            walk(children, depth + 1, here)
+
+    walk(tree, 0, "")
+    return rows
+
+
+def diff_tree(diff, stamps, mode, differing=True):
+    """`diff_frame`'s frame as a tree: a row per field, nested under the fields it is inside, a column per hash.
+
+    The table layout transposed, in other words, and the rows of one nested
+    spec or topic folded away together: a branch row -- `spec`, `spec.up` --
+    carries no value of its own, only the fields indented under it, which the
+    viewer folds by that indentation. *stamps* is `{hash: its row's name}`,
+    as `diff_table` takes it, and *differing* is taken as it takes it too. A
+    value longer than `DIFF_CELL` is cut short with `…`: the list layout has
+    it whole. Returns `(text, width of the field column)`: the column to keep
+    in view as the tree scrolls across.
+    """
+    keys = [k for k in diff.index
+            if not differing or k not in DIFF_HEADERS or len({repr(diff.at[k, h]) for h in diff.columns}) > 1]
+    if not [k for k in keys if k not in DIFF_HEADERS]:
+        return f"no difference in {mode} among these {len(diff.columns)}", 0
+
+    def cut(text):
+        return text if len(text) <= DIFF_CELL else text[: DIFF_CELL - 1] + "…"
+
+    rows = diff_branches(keys)
+    cells = {k: {h: cut(diff_value(diff.at[k, h], k, mode)) for h in diff.columns} for k in keys}
+    names = {h: stamps.get(h, str(h)[:8]) for h in diff.columns}
+    labels = [" " * (DIFF_INDENT * depth) + str(name) for depth, name, _ in rows]
+    first = max(len("field"), *(len(label) for label in labels))
+    widths = {h: max(len(names[h]), *(len(cells[k][h]) for k in keys)) for h in diff.columns}
+    sep = " │ "
+    head = "field".ljust(first) + sep + sep.join(names[h].ljust(widths[h]) for h in diff.columns)
+    rule = "─" * first + "─┼─" + "─┼─".join("─" * widths[h] for h in diff.columns)
+    out = [head, rule]
+    for label, (_, _, key) in zip(labels, rows):
+        values = [(cells[key][h] if key is not None else "").ljust(widths[h]) for h in diff.columns]
+        out.append((label.ljust(first) + sep + sep.join(values)).rstrip())
+    return "\n".join(out), first + len(sep)
+
+
+def diff_links(text, hashes):
+    """Where *hashes* are named in a rendered diff: `{line: [(first column, past the last, the hash)]}`.
+
+    A hash is named by its first eight characters -- the table's and the
+    list's first column, the tree's heading -- so one line of the text
+    answers with every hash it names, wherever the layout puts them, and a
+    click there opens that datablock.
+    """
+    out = {}
+    for line in text.split("\n"):
+        spans = []
+        for h in hashes:
+            short = str(h)[:8]
+            at = line.find(short)
+            while at != -1:
+                spans.append((at, at + len(short), h))
+                at = line.find(short, at + len(short))
+        if spans:
+            out[line] = sorted(spans)
+    return out
 
 
 def exec_text(command):
@@ -2326,9 +2416,9 @@ class HypDbxJournal(Hyp):
             self._read_menu_(window),
             Dropdown(
                 "view",
-                lambda: self._datadict_items_(window),
-                lambda names: self._open_datadicts_(window.row, names),
-                empty="no DATADICTs",
+                lambda: self._view_items_(window),
+                lambda picked: self._view_(window.row, picked),
+                empty="no DATADICTs, pictures or videos",
                 visible=lambda: bool(window.row) and not _is_blank_(window.row.get("topics")),
             ),
             Dropdown(
@@ -2583,6 +2673,39 @@ class HypDbxJournal(Hyp):
         except Exception:
             return []
         return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
+
+    def _view_items_(self, window):
+        """The `view` menu's items: the DATADICTs of the datablock *window* shows, then each DATADIR of pictures or videos, to pick a file from."""
+        dicts = self._datadict_items_(window)
+        try:
+            dirs = mediaview.topics(_entry_(window.row))
+        except Exception:
+            dirs = []
+        return dicts + [(f"{name}/ …   pictures and videos", (MEDIA, name)) for name, _ in dirs]
+
+    def _view_(self, row, picked):
+        """A `view` item picked: its DATADICTs laid out, or a DATADIR's files listed to pick one from, at the mouse."""
+        if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
+            return self._open_datadicts_(row, picked)
+        name = picked[1]
+        pos = pygame.mouse.get_pos()
+        self.status = f"listing the pictures and videos of {name} …"
+        self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
+                       lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,
+                                                     empty=f"{name} holds no picture or video"))
+
+    def _open_media_(self, row, path):
+        """Open the picture or video at *path* -- a file of *row*'s datablock -- in a window over the one it was asked from."""
+        window = mediaview.MediaViewer(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                                       sub=f"reading {posixpath.basename(path)} …")
+        self.push_viewer(window)
+
+        def shown(got):
+            how, data = got
+            window.set_picture(data) if how == "picture" else window.set_video(data)
+
+        self.run_async(lambda: mediaview.read(_entry_(row), path), shown,
+                       failed=lambda line: window.set_message(line))
 
     def _open_datadicts_(self, row, names):
         """Open the DATADICTs *names* of *row*'s datablock, laid out -- keys as tables, arrays as plots -- in a window over the one it was asked from."""
@@ -2908,7 +3031,9 @@ class HypDbxJournal(Hyp):
         whole anchor (not with *among*); a toggle for every field, not only
         those that differ; and the hashes, each toggled in or out. The diff is
         worked out off the UI thread, and again on every change; a result
-        overtaken by a later change is dropped.
+        overtaken by a later change is dropped. A hash where the diff names
+        it -- a row's first column, the tree's heading, the list's legend --
+        is a link to that datablock's own window (`diff_links`).
         """
         shown = str(row.get("hash", "")) if among is None else None
         state = {"mode": "signature", "layout": "table", "tag_only": against is None and among is None, "off": set(),
@@ -2938,6 +3063,7 @@ class HypDbxJournal(Hyp):
             picks.label = f"hashes · {len(hashes)} of {len(every)}"
             state["asked"] += 1
             asked = state["asked"]
+            window.link_spans = lambda line: ()  # until the diff it is over is shown
             if len(hashes) < 2:
                 window.set_text(f"pick at least two hashes to compare: {len(hashes)} picked of {len(every)}")
                 return
@@ -2945,17 +3071,30 @@ class HypDbxJournal(Hyp):
             legend = {h: diff_label(h, r, shown) for h, r in hashes.items()}
             stamps = {h: f"{h[:8]}{' *' if h == shown else '  '} {when(r.get('datetime', ''), seconds=True)}"
                       for h, r in hashes.items()}
+
+            def open_hash(h):
+                """A click on a hash of the diff: its datablock's window, over the diff."""
+                entry = hashes.get(h) or {}
+                path = str(entry.get("anchorkeypath", ""))
+                if not path:
+                    self.status = f"{str(h)[:8]}: its entry records no path to the datablock"
+                    return
+                self._open_entrypoint_(entry, path)
+
             rows = journal[journal["hash"].astype(str).isin(list(hashes))]
             diff = lambda: diff_frame(rows, list(hashes), state["mode"], differing=state["differing"])
 
             def then(frame):
                 if asked == state["asked"]:
-                    if state["layout"] == "table":
-                        text, window.freeze = diff_table(frame, stamps, state["mode"], differing=state["differing"])
+                    if state["layout"] in ("table", "tree"):
+                        lay = diff_table if state["layout"] == "table" else diff_tree
+                        text, window.freeze = lay(frame, stamps, state["mode"], differing=state["differing"])
                         window.wrap = False
                     else:
                         text, window.wrap = diff_text(frame, legend, state["mode"]), True
                     window.set_text(text)
+                    spans = diff_links(text, hashes)
+                    window.link_spans = lambda line: [(a, b, (lambda h=h: open_hash(h))) for a, b, h in spans.get(line, ())]
 
             def failed(line):
                 if asked == state["asked"]:

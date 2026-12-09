@@ -25,7 +25,19 @@ All notable changes to this project will be documented in this file.
 
 - **A diff lists every field when asked**: `BuildJournalFrame.diff(hashes, mode=..., differing=False)`, and
   `BuildJournal.diff`, keep a row per leaf whether or not the hashes agree on it, so what they share reads beside what
-  they do not. hyp's diff window has it as a toggle, in both layouts.
+  they do not. hyp's diff window has it as a toggle, in every layout.
+- **hyp: a diff lays its fields out as a foldable tree.** A third layout, `tree` (`diff_tree`): the table transposed --
+  a row per field, a column per hash -- with each field nested under what holds it, `spec.up.spec.n` four rows deep,
+  so one nested spec or topic folds away together. The field column stays in view as the tree scrolls across.
+- **hyp: a hash in a diff opens its datablock.** Wherever a layout names one -- a table row's first column, the tree's
+  heading, the list's legend and values -- it is a link to that datablock's own window (`diff_links`). Part of a line
+  is a link where `TextViewer.link_spans` says so, drawn and clicked in its own columns, as a whole line is by `link`.
+- **hyp: view a DATADIR's pictures and videos.** The **view** menu offers each DATADIR that declares a picture or a
+  video file -- `DATAFILE('{case}.jpg')`, `DATAFILE('{case}.mp4')` -- and picking one lists what is at its recorded
+  path, to pick a file from; the file opens in a window of its own (`mediaview.MediaViewer`): a picture scaled to the
+  window, a video played at its own rate, with Space to pause, Left/Right a frame at a time, Home for its start and
+  the bar under it dragged to scrub. Videos are decoded by ffmpeg, which joins the `hyp` extra as
+  `imageio-ffmpeg`; a window says so where it is not installed. There is no sound.
 - **hyp: view a datablock's DATADICTs.** A **view** menu in a datablock's window lays out each `DATADICT` -- a topic,
   or a file in a `DATADIR` -- read from its recorded path: scalars and small dicts as a key/value table, a list of
   dicts as a table, a large dict as its yaml; 1-D arrays plotted against their `<prefix>_step`, 2-D ones as a line per

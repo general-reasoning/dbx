@@ -2277,3 +2277,101 @@ def test_a_quote_of_an_entry_recording_no_spec_is_laid_out_from_its_own_text():
     row = {"anchor": "pkg.A", "quote": "$pkg.A(spec={'n': '1'}, verbose=True)"}
     quoted = dbxpipelines.entry(row).text.split("── quote ──")[1]
     assert "$pkg.A(" in quoted and "        'n': '1'," in quoted
+
+
+def test_a_diff_tree_has_a_row_per_field_nested_under_what_holds_it_and_a_column_per_hash():
+    import pandas as pd
+
+    na = dbxpipelines._dbx_().BuildJournalFrame.DIFF_NA
+    frame = pd.DataFrame({"aaaa1111": ["pkg:t", "1", ("out",), 1, None],
+                          "bbbb2222": ["pkg:t", "2", ("out",), 2, na]},
+                         index=["tag", "VERSION", "TOPICS", "spec.up.spec.n", "spec.lr"], dtype=object)
+    text, frozen = dbxpipelines.diff_tree(frame, {"aaaa1111": "aaaa1111 *", "bbbb2222": "bbbb2222"}, "signature")
+    lines = text.split("\n")
+    assert [c.strip() for c in lines[0].split("│")] == ["field", "aaaa1111 *", "bbbb2222"], "a column per hash"
+    fields = [line.split("│")[0].rstrip() for line in lines[2:]]
+    assert fields == ["VERSION", "spec", "    up", "        spec", "            n", "    lr"], \
+        "tag and TOPICS are the same in both; a nested field is indented under what holds it"
+    assert [c.strip() for c in lines[2].split("│")] == ["VERSION", "'1'", "'2'"]
+    assert [c.strip() for c in lines[3].split("│")] == ["spec", "", ""], "a branch carries no value of its own"
+    assert [c.strip() for c in lines[6].split("│")] == ["n", "1", "2"]
+    assert [c.strip() for c in lines[7].split("│")] == ["lr", "None", "N/A"]
+    assert lines[2][:frozen].rstrip(" │") == "VERSION", "the field column is the one kept in view"
+
+
+def test_a_diff_tree_with_nothing_differing_says_so():
+    import pandas as pd
+
+    frame = pd.DataFrame({"a": ["t", "1", ()], "b": ["t", "1", ()]}, index=["tag", "VERSION", "TOPICS"], dtype=object)
+    assert dbxpipelines.diff_tree(frame, {}, "ops") == ("no difference in ops among these 2", 0)
+
+
+def test_a_diff_trees_branches_fold_the_fields_under_them():
+    import pandas as pd
+
+    from hyp.app import TextViewer
+
+    frame = pd.DataFrame({"a": ["t", "1", (), 1, 3], "b": ["t", "1", (), 2, 4]},
+                         index=["tag", "VERSION", "TOPICS", "spec.up.n", "spec.lr"], dtype=object)
+    text, _ = dbxpipelines.diff_tree(frame, {}, "signature")
+    viewer = TextViewer("diff", text)
+    folds = [i for i in range(len(viewer.paras)) if viewer.foldable(i)]
+    assert [viewer.paras[i].split("│")[0].strip() for i in folds] == ["spec", "up"]
+    viewer.toggle(folds[0])
+    assert [line.split("│")[0].strip() for line in viewer.folded()][2:] == ["spec"], "its three fields folded away"
+    assert viewer.folded()[-1].endswith("… 3 lines")
+
+
+def test_the_diff_window_lays_the_fields_out_as_a_tree_when_asked(pipelines_app, diffed):
+    app = pipelines_app
+    app.journal = diffed
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    row = dict(diffed[diffed["hash"] == "hbbbb"].iloc[0])
+    app.viewers = [SimpleNamespace(row=row)]
+    app._open_diff_(row, diffed)
+    window = app.viewers[-1]
+    mode, layout, scope, fields, picks = window.menus
+    picks.select("none")
+    picks.select("hbbbb")
+    picks.select("hcccc")
+    layout.select("tree")
+    assert layout.label == "layout · tree"
+    assert window.wrap is False and window.freeze > 0
+    head = window.text.split("\n")[0]
+    assert [c.strip() for c in head.split("│")][0] == "field"
+    assert len(head.split("│")) == 3, "a column per hash picked"
+    assert "    seed" in window.text.split("\n")[-1], "spec.seed, nested under spec"
+
+
+def test_a_diff_names_every_hash_wherever_its_layout_puts_it():
+    text = "field      │ aaaa1111  2026 │ bbbb2222  2026\nspec.n     │ 1              │ 2"
+    spans = dbxpipelines.diff_links(text, ["aaaa1111", "bbbb2222"])
+    head, row = text.split("\n")
+    assert spans[head] == [(13, 21, "aaaa1111"), (30, 38, "bbbb2222")], "the tree's heading: a span per hash"
+    assert head[13:21] == "aaaa1111" and head[30:38] == "bbbb2222"
+    assert row not in spans, "no hash named there"
+
+
+def test_clicking_a_hash_of_a_diff_opens_that_datablocks_window(pipelines_app, diffed):
+    app = pipelines_app
+    app.journal = diffed
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    row = dict(diffed[diffed["hash"] == "hbbbb"].iloc[0])
+    app.viewers = [SimpleNamespace(row=row)]
+    opened = []
+    app._open_entrypoint_ = lambda r, path, *args, **kwargs: opened.append((str(r.get("hash")), path))
+    app._open_diff_(row, diffed)
+    window = app.viewers[-1]
+    mode, layout, scope, fields, picks = window.menus
+    picks.select("none")
+    picks.select("hbbbb")
+    picks.select("hcccc")
+
+    for name in ("table", "tree", "list"):
+        layout.select(name)
+        lines = window.text.split("\n")
+        at, (first, past, clicked) = next((i, window.link_spans(line)[0])
+                                          for i, line in enumerate(lines) if window.link_spans(line))
+        assert lines[at][first:past] in ("hbbbb", "hcccc"), name
+        clicked()
+        assert opened[-1] == (lines[at][first:past], str(diffed[diffed["hash"] == lines[at][first:past]].iloc[0]["anchorkeypath"])), name

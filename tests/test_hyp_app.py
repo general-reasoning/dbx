@@ -1043,3 +1043,28 @@ def test_a_click_on_a_link_of_tall_text_calls_it(app):
     app.draw(0)                                  # as the app redraws between the press and the release
     mouse(v, pygame.MOUSEBUTTONUP, pos)
     assert called == ["… click here"]
+
+
+def test_a_click_on_a_span_of_a_line_calls_that_spans_link(app):
+    import pygame
+
+    from hyp.app import TextViewer
+
+    called = []
+    v = TextViewer("t", "aaaa1111 │ bbbb2222\nrow      │ 1", wrap=False)
+    v.link_spans = lambda line: [(0, 8, lambda: called.append("a")), (11, 19, lambda: called.append("b"))] if "│ bbbb" in line else []
+    app.push_viewer(v)
+    app.draw(0)
+    tx, top, lh, cw, _, _ = v._body
+
+    def click(col, row=0):
+        pos = (tx + col * cw, top + row * lh + lh // 2)
+        mouse(v, pygame.MOUSEBUTTONDOWN, pos)
+        app.draw(0)
+        mouse(v, pygame.MOUSEBUTTONUP, pos)
+
+    click(2)
+    click(13)
+    click(9)                                     # the separator between them: no link
+    click(2, row=1)                              # a line with no spans
+    assert called == ["a", "b"]

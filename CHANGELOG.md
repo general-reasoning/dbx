@@ -23,6 +23,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A class is warned when an older VERSION's specialization grants a topic a newer one does not**
+  (`SpecializationGrantWarning`, when the class is defined, naming the topic and both VERSIONs). Each specialization
+  is checked against the current VERSION, and a datablock is filled from every past that resolves, newest first: a
+  topic left out of the newest specialization only, after a bump re-made it, was supplied by an older one -- the
+  very files the bump meant to replace -- and the datablock came out valid. A VERSION's topics are the union of its
+  specializations', so a second one for partial copies hides nothing. versioning-datablocks says to drop such a
+  topic from every specialization.
 - **A Kube Job is named after the preset it runs.** A pipeline's run is `<user>-<fn>-<preset>-<5 hex>`, from its
   tag (`module.fn:preset`), the preset losing its beginning to fit 63 characters -- its end tells presets apart --
   and the class and method following only if they fit; the full tag annotates the Job (`dbx/tag`), with its

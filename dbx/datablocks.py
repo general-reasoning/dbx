@@ -196,6 +196,19 @@ class LegacyTopicsWarning(UserWarning):
     """
 
 
+class SpecializationGrantWarning(UserWarning):
+    """A class's specializations grant a topic from an older VERSION's builds that a newer VERSION's do not.
+
+    Each specialization is a claim checked against the CURRENT VERSION: its
+    `redirect_topics` says that what those builds hold is what this code would
+    write. Leaving a topic out of the newest one withholds nothing -- the
+    install fills a datablock from every past that resolves, newest first, so an
+    older specialization still granting the topic supplies it. A topic the newer
+    VERSION's builds do not grant has most likely changed at a later bump, which
+    makes the older claim false too. See `_check_specialization_grants_`.
+    """
+
+
 class SIGNATURE_TOPICS(metaclass=_SentinelMeta_):
     """The key under which `Datablock.difftopics` reports a whole-rendering
     difference -- one that belongs to no single topic.
@@ -1309,6 +1322,65 @@ def _topic_markers_(topics):
                 out.append(((name,), node, True))
                 levels((name,), node.__dict__.get('subdirs') or ())
     return out
+
+
+def _check_specialization_grants_(cls):
+    """Warn when a topic is granted from an older VERSION's builds but by no specialization for a newer one.
+
+    The topics a specialization grants: its `redirect_topics`, else every topic
+    its declaration names -- today's TOPICS for `topics=SAME`. Those for one
+    VERSION are their union, so a second specialization there for partial copies
+    adds to it rather than hiding the first. Only a specialization naming an
+    integer VERSION is compared, and only topics this class still declares; one
+    redirecting all recorded topics, or with topics computed per instance,
+    grants what cannot be read off the class and is left out.
+    """
+    declared = class_declaration(cls, 'SPECIALIZATIONS')
+    if not declared:
+        return
+    topics = class_declaration(cls, 'TOPICS')
+    if topics is None:
+        topics = getattr(cls, 'TOPICS', None)
+    current = _topic_names_(topics)
+    grants = {}
+    for sp in declared if isinstance(declared, (list, tuple)) else [declared]:
+        if not isinstance(sp, Datablock.Specialization) or sp.UNSAFE_redirect_all_topics:
+            continue
+        try:
+            version = int(sp.version)
+        except (TypeError, ValueError):
+            continue
+        if sp.redirect_topics is not None:
+            names = _topic_names_(list(sp.redirect_topics))
+        else:
+            names = current if sp.topics is SAME else _topic_names_(sp.topics)
+        if names is None:
+            continue
+        grants.setdefault(version, set()).update(names)
+    lines = []
+    for old in sorted(grants):
+        for topic in sorted(grants[old] & (current if current is not None else grants[old])):
+            newer = [v for v in grants if v > old and topic not in grants[v]]
+            if newer:
+                lines.append(f"the VERSION {old} specialization grants {topic!r}, which the VERSION "
+                             f"{max(newer)} one does not")
+    if lines:
+        warnings.warn(
+            f"{cls.__qualname__}.SPECIALIZATIONS: " + '; '.join(lines) + ". It probably changed at a bump after "
+            f"that VERSION, which makes the older claim false too: a specialization is checked against the "
+            f"current VERSION, and an older one granting a topic supplies it whatever the newer ones leave out. "
+            f"Drop it from the older one's redirect_topics -- or, where the newer VERSION's builds lack it for "
+            f"another reason (partial copies), filter SpecializationGrantWarning.",
+            SpecializationGrantWarning, stacklevel=3)
+
+
+def _topic_names_(topics) -> 'set | None':
+    """The top-level topic names a TOPICS declaration, or a list of topics, names; None when it names none legibly."""
+    if isinstance(topics, dict):
+        return set(topics)
+    if isinstance(topics, (list, tuple)):
+        return {t[0] if isinstance(t, (tuple, list)) else t for t in topics}
+    return None
 
 
 def _check_topic_bindings_(cls):
@@ -2596,6 +2668,7 @@ class Datablock:
                 f"Specialization(spec={{}}, topics=<the old declaration>) to reach what was built.",
                 LegacyTopicsWarning, stacklevel=2)
         _check_topic_bindings_(cls)
+        _check_specialization_grants_(cls)
         if 'signature_topics' in cls.__dict__:
             # Renamed, and private: overridden, the old name would now be
             # ignored in silence -- and a datablock whose identity a subclass had

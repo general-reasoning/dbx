@@ -95,6 +95,40 @@ class Pipeline(Datablock):
         """The entrypoint `__create__` returns, arranged once per instance; see `_created_`."""
         return self._created_
 
+    # A pipeline's tree is its entrypoint's, and these are delegated to the entrypoint rather than inherited
+    # from Datablock. A pipeline holds no Datablock in its VAR -- its entrypoint is arranged by `__create__`,
+    # not kept in a spec key -- so the inherited walk descends into nothing and every tree call over it is a
+    # no-op that reports success: `try_specialize_tree` returned ('valid', []) for the pipeline alone and
+    # specialized nothing, which left a lake's builds unadopted in silence. `_refuse_undelegated_tree_methods_`
+    # keeps this list complete as Datablock gains tree calls.
+
+    def walk_tree(self, *args, **kwargs):
+        """Every datablock of this pipeline's tree -- its `entrypoint`'s: `Datablock.walk_tree` of the entrypoint."""
+        return self.entrypoint.walk_tree(*args, **kwargs)
+
+    def build_tree(self, *args, **kwargs):
+        """Build this pipeline's tree: `Datablock.build_tree` of its `entrypoint`, which is that tree's root."""
+        return self.entrypoint.build_tree(*args, **kwargs)
+
+    def try_specialize_tree(self, *args, **kwargs):
+        """Specialize what resolves in this pipeline's tree: `Datablock.try_specialize_tree` of its `entrypoint`."""
+        return self.entrypoint.try_specialize_tree(*args, **kwargs)
+
+    def valid_tree(self, *args, **kwargs):
+        """This pipeline's tree's valid status: `Datablock.valid_tree` of its `entrypoint`.
+
+        Not the pipeline's own `valid`, which is vacuously True: a pipeline stores nothing.
+        """
+        return self.entrypoint.valid_tree(*args, **kwargs)
+
+    def update_tree(self, *args, **kwargs):
+        """`update` every datablock of this pipeline's tree: `Datablock.update_tree` of its `entrypoint`, returned."""
+        return self.entrypoint.update_tree(*args, **kwargs)
+
+    def touch_tree(self, *args, **kwargs):
+        """`touch` every datablock of this pipeline's tree: `Datablock.touch_tree` of its `entrypoint`, returned."""
+        return self.entrypoint.touch_tree(*args, **kwargs)
+
     # 3. Accessors ---------------------------------------------------------
 
     @functools.cached_property
@@ -199,6 +233,26 @@ class Pipeline(Datablock):
         that is valid here.
         """
         return _clusters_.runner(self, cluster, mode=mode, force=force, **options)
+
+
+def _refuse_undelegated_tree_methods_():
+    """Refuse a `Datablock` tree call that `Pipeline` does not delegate to its entrypoint, on import.
+
+    A tree call inherited by `Pipeline` walks the pipeline's own VAR, which holds no Datablock, so it
+    does nothing and says nothing -- the failure that hid `try_specialize_tree` specializing no datablock
+    of a pipeline's tree. A new `*_tree` on Datablock has to be delegated as the rest are, or declared
+    on Pipeline deliberately; it is an error here rather than a no-op there.
+    """
+    inherited = {name for name in dir(Datablock) if name.endswith('_tree') and not name.startswith('_')}
+    undelegated = sorted(name for name in inherited if name not in Pipeline.__dict__)
+    if undelegated:
+        raise TypeError(f"Pipeline does not delegate {', '.join(undelegated)} to its entrypoint: a tree call "
+                        f"it inherits from Datablock walks the pipeline's own VAR, which holds no Datablock, "
+                        f"and so does nothing while reporting success. Delegate it in Pipeline, as walk_tree "
+                        f"and build_tree are, or declare it there with what it means for a pipeline.")
+
+
+_refuse_undelegated_tree_methods_()
 
 
 class PipelineFromEntrypointFn(Pipeline):

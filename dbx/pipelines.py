@@ -340,7 +340,12 @@ def describe_pipeline(description: str | None) -> None:
         creating._preset_description_ = description
 
 
-def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
+def pipeline(fn=None,
+             *,
+             tag: str | None = None,
+             journal: bool = False,
+             presets: dict | None = None,
+             module: str | None = None):
     """*fn*, returning a `PipelineFromEntrypointFn` rather than the tree it arranges.
 
     An entrypoint function `f(name, ..., *, var_a=..., var_b=..., n_workers=..., datalake=...)`
@@ -392,9 +397,20 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
     The pipeline class, `<FnInCamelCase>Pipeline`, is put in the function's module under that name,
     so its quote -- the journal's record -- evaluates. `fn(None)`, the datablock class some entrypoints
     answer with, is passed through.
+
+    `presets={name: preset}`, for a function whose first argument is a preset's `name`: a call of a preset
+    with operational arguments of its own, `preset['ops']`, gets them under the call's --
+    `f(name)` is `f(name, **presets[name]['ops'])`, `f(name, n_gpus=2)` overrides one -- so the pipeline,
+    its quote and its runner see them, as if the call had passed them. The function reads the rest of the
+    preset itself. `module='pkg.mod'` registers the function as *module*'s rather than the one it is defined
+    in: its tag (`pkg.mod.f:<name>`) and its pipeline class, `pkg.mod.FPipeline`, and so its `PipeJournal`
+    -- for a function moved from *module* whose pipelines' records must stay where they were. *module*
+    must be imported by then.
     """
     if fn is None:
-        return functools.partial(pipeline, tag=tag, journal=journal)
+        return functools.partial(pipeline, tag=tag, journal=journal, presets=presets, module=module)
+    if module is not None:
+        fn.__module__ = module
     tag = f"{fn.__module__}.{fn.__qualname__}" if tag is None else tag
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
@@ -426,6 +442,8 @@ def pipeline(fn=None, *, tag: str | None = None, journal: bool = False):
 
     @functools.wraps(fn)
     def entry(*args, **kwargs):
+        if presets is not None and args and isinstance(args[0], str) and args[0] in presets:
+            kwargs = {**presets[args[0]].get('ops', {}), **kwargs}
         # An omitted datalake= is DBX_DATALAKE's as of the call, which a datablock resolves as it is constructed.
         key = _cache_key_((args, kwargs, default_datalake()))
         if key not in cache:

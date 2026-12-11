@@ -1,4 +1,6 @@
 """@pipeline: an entrypoint function's arguments as a Pipeline's VAR; try_specialize_tree: adopt a tree, build none."""
+import sys
+import types
 from dataclasses import dataclass
 
 import pytest
@@ -266,3 +268,33 @@ def test_a_pipelines_own_description_comes_first_and_never_reaches_the_function(
 
 def test_describing_outside_a_pipelines_creation_does_nothing():
     describe_pipeline('nothing to describe')
+
+
+_PRESETS_ = {'a': dict(n=2, ops=dict(n_workers=4)), 'b': dict(n=3)}
+
+
+@pipeline(presets=_PRESETS_)
+def preset_leaf(name, *, n_workers: int = 1, datalake=None):
+    return Leaf(datalake=datalake, spec={'n': _PRESETS_[name]['n']}, tag=name)
+
+
+def test_a_presets_ops_reach_the_call_under_the_calls_own(lake):
+    assert preset_leaf('a').operational['n_workers'] == 4, "the preset's ops, as if passed"
+    assert preset_leaf('a', n_workers=8).operational['n_workers'] == 8, "the call's own win"
+    assert 'n_workers' not in preset_leaf('b').operational, "a preset without ops passes none"
+    assert preset_leaf('a').hash == preset_leaf('a', n_workers=8).hash, "ops are no identity"
+
+
+# A module the function is registered in, as one it was moved from.
+sys.modules[f"{__name__}_elsewhere"] = types.ModuleType(f"{__name__}_elsewhere")
+
+
+@pipeline(module=f"{__name__}_elsewhere")
+def moved_leaf(name, *, datalake=None):
+    return Leaf(datalake=datalake, spec={'n': 1}, tag=entrypoint_tag(moved_leaf, name))
+
+
+def test_module_registers_the_function_as_that_modules(lake):
+    assert moved_leaf('a').tag == f"{__name__}_elsewhere.moved_leaf:a" == moved_leaf('a').entry.tag
+    assert type(moved_leaf('a')).__module__ == f"{__name__}_elsewhere"
+    assert getattr(sys.modules[f"{__name__}_elsewhere"], 'MovedLeafPipeline') is type(moved_leaf('a'))

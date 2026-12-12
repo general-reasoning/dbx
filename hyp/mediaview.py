@@ -22,6 +22,8 @@ from .docview import DIM, EDGE, TEXT, WINDOW_BG
 # The suffixes a file of a DATADIR is offered under, each as what shows it.
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
 VIDEOS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
+# Files of data -- whatever they hold, declared or not -- laid out as `topicview` lays out a DATADICT.
+DATA = (".json", ".yaml", ".yml")
 # How many frames back or forward a scrub may seek by stepping, rather than by seeking the decoder anew.
 SEEK_STEPS = 24
 # A video's controls, left to right under it: `MediaViewer.control` works one, by its button or its key.
@@ -31,13 +33,14 @@ BUTTON = 18
 
 
 def kind(path):
-    """What *path* is viewed as -- 'picture', 'video' -- or None where it is neither."""
+    """What *path* is viewed as -- 'picture', 'video', 'data' -- or None where it is none of them."""
     suffix = posixpath.splitext(str(path))[1].lower()
-    return "picture" if suffix in PICTURES else "video" if suffix in VIDEOS else None
+    return "picture" if suffix in PICTURES else "video" if suffix in VIDEOS else "data" if suffix in DATA else None
 
 
 def topics(entry):
-    """`[(name, path)]`: the DATADIRs of *entry*'s TOPICS that hold pictures or videos, by what they declare -- nothing is listed.
+    """`[(name, path)]`: the DATADIRs of *entry*'s TOPICS that hold pictures, videos or data files, and its DATAFILEs
+    that are one, by what they declare -- nothing is listed.
 
     A DATADIR declares the files under it -- `DATAFILE('{case}.jpg')` -- so
     which topics are worth offering is read from the TOPICS, off no
@@ -45,7 +48,7 @@ def topics(entry):
     declaring no file of its own is offered too: only a listing can say what
     it holds.
     """
-    from dbx.datablocks import DATADIR, DATAFILE, is_topicmarker
+    from dbx.datablocks import DATADICT, DATADIR, DATAFILE, is_topicmarker
 
     pretty = entry.pretty
     out = []
@@ -71,6 +74,9 @@ def topics(entry):
         if is_topicmarker(node, DATADIR):
             if isinstance(recorded, str) and declared(node):
                 out.append((name, recorded))
+        elif is_topicmarker(node, DATAFILE) and not is_topicmarker(node, DATADICT):  # a DATADICT `view` lays out itself
+            if isinstance(recorded, str) and kind(node.filename) is not None:
+                out.append((name, recorded))
         elif isinstance(node, dict) and isinstance(recorded, dict):
             for key, child in node.items():
                 find(child, recorded.get(key), f"{name}/{key}" if name else key)
@@ -80,15 +86,17 @@ def topics(entry):
 
 
 def files(entry, names=None):
-    """`{topic: [(name, path)]}`: the pictures and videos of each DATADIR *entry*'s TOPICS declare, at its recorded paths.
+    """`{topic: [(name, path)]}`: the pictures, videos and data files of each DATADIR *entry*'s TOPICS declare, at its
+    recorded paths, and each DATAFILE that is one.
 
     A topic is named as `topicview.datadicts` names one -- `viz`, `group/viz`
     -- and a file by its path under that topic's directory, so a DATADIR of
     directories reads as `front/0001.jpg`. Only the topics *names* names,
-    where it is given. A directory that cannot be listed -- not built, or
-    gone -- is left out, not raised: it is one topic of several.
+    where it is given. A directory that cannot be listed -- not built,
+    gone, its lake unreachable -- raises: what stopped it is said, not
+    taken for an empty topic.
     """
-    from dbx.datablocks import DATADIR, is_topicmarker  # dbx, as hyp imports it: when a datablock is read
+    from dbx.datablocks import DATADICT, DATADIR, DATAFILE, is_topicmarker  # dbx, as hyp imports it: when a datablock is read
 
     pretty = entry.pretty
     fs = pretty._fs_(entry)
@@ -100,6 +108,9 @@ def files(entry, names=None):
                 found = _listed_(fs, recorded)
                 if found:
                     out[name] = found
+        elif is_topicmarker(node, DATAFILE) and not is_topicmarker(node, DATADICT) and isinstance(recorded, str):
+            if (names is None or name in names) and kind(recorded) is not None:
+                out[name] = [(posixpath.basename(recorded), recorded)]
         elif isinstance(node, dict) and isinstance(recorded, dict):
             for key, child in node.items():
                 walk(child, recorded.get(key), f"{name}/{key}" if name else key)
@@ -109,11 +120,8 @@ def files(entry, names=None):
 
 
 def _listed_(fs, dirpath):
-    """The pictures and videos under *dirpath*, `[(name under it, path)]`, by name; none where it cannot be listed."""
-    try:
-        found = fs.find(dirpath)
-    except Exception:
-        return []
+    """The pictures, videos and data files under *dirpath*, `[(name under it, path)]`, by name; what keeps it from being listed is raised."""
+    found = fs.find(dirpath)
     out = []
     for path in found:
         if kind(path) is not None:

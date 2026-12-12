@@ -916,6 +916,14 @@ PIPELINES = ".pipelines"
 EXEC = ".exec"
 
 
+class _DataViewer_(DocViewer):
+    """A json or yaml file of a datablock, laid out: a `DocViewer` that one picked from the same list takes the place of,
+    as a picture or a video does."""
+
+    def close(self):
+        """Nothing to let go of: the file was read whole."""
+
+
 def anchor_of(journal):
     """The anchor `--journal` names: None for the pipelines -- none named, `pipelines` or `.pipelines` --
     and `EXEC` for the exec journal, `exec` or `.exec`."""
@@ -2704,7 +2712,7 @@ class HypDbxJournal(Hyp):
             dirs = mediaview.topics(_entry_(window.row))
         except Exception:
             dirs = []
-        return dicts + [(f"{name}/ …   pictures and videos", (MEDIA, name)) for name, _ in dirs]
+        return dicts + [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, _ in dirs]
 
     def _view_(self, row, picked):
         """A `view` item picked: its DATADICTs laid out, or a DATADIR's files listed to pick one from, at the mouse.
@@ -2716,20 +2724,32 @@ class HypDbxJournal(Hyp):
             return self._open_datadicts_(row, picked)
         name = picked[1]
         pos = pygame.mouse.get_pos()
-        self.status = f"listing the pictures and videos of {name} …"
+        self.status = f"listing the pictures, videos and data files of {name} …"
         self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
                        lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,
-                                                     empty=f"{name} holds no picture or video", pinned=True))
+                                                     empty=f"{name} holds no picture, video or data file", pinned=True),
+                       # said at the mouse, where the list was asked for: the status line is under the windows
+                       failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}",
+                                                           pinned=True))
 
     def _open_media_(self, row, path):
-        """Open the picture or video at *path* -- a file of *row*'s datablock -- in a window over the one it was asked from.
+        """Open the picture, video or data file at *path* -- a file of *row*'s datablock -- in a window over the one it
+        was asked from: a json or yaml laid out as a DATADICT is, keys as tables and arrays as plots.
 
         One picked while another is open takes its place, rather than piling
         up: the list it was picked from stays open, to look at one after
         another.
         """
-        if self.viewers and isinstance(self.viewers[-1], mediaview.MediaViewer):
+        if self.viewers and isinstance(self.viewers[-1], (mediaview.MediaViewer, _DataViewer_)):
             self.viewers.pop().close()  # its decoder and the file it read from go with it
+        if mediaview.kind(path) == "data":
+            window = _DataViewer_(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                                  "keys as tables; arrays plotted against their <prefix>_step")
+            self.push_viewer(window)
+            self.run_async(lambda: topicview.file_document(_entry_(row), path),
+                           lambda got: window.set_doc(MarkdownDoc(got[0], images=got[1])),
+                           failed=lambda line: window.set_doc(Message(line)))
+            return
         window = mediaview.MediaViewer(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                                        sub=f"reading {posixpath.basename(path)} …")
         self.push_viewer(window)

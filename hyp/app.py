@@ -1720,11 +1720,13 @@ class Hyp:
         self.popup = Dropdown("", items, on_select, empty=empty, **kw)
         self.popup.button = pygame.Rect(pos[0], pos[1], 0, 0)
         self.popup.open = True
-        self.popup_level = len(self.viewers)
+        self.popup_under = list(self.viewers)
 
     def _over_popup_(self):
         """The windows opened after the menu on the disk, which are drawn over it; empty where there is no menu."""
-        return [] if self.popup is None else self.viewers[self.popup_level :]
+        if self.popup is None:
+            return []
+        return [v for v in self.viewers if not any(v is u for u in self.popup_under)]
 
     def _under_window_(self, ev):
         """Whether *ev* is a click where a window drawn over the menu covers it: the window's, since it is the one in view there."""
@@ -1800,7 +1802,7 @@ class Hyp:
                                     on_context=lambda i, pos: self.__context_point__(i, pos))
         self._points_ = (None, None, [])  # (snapshot, settings, items): what the points menu last listed
         self.popup = None  # a menu opened on the disk, at the mouse: see open_popup
-        self.popup_level = 0  # how many windows were open under it: those opened since are drawn over it
+        self.popup_under = []  # the windows open when it opened, drawn under it: any other is drawn over it
         self.reload_button = Button("reload", self.reload)
         self.reembed_button = Button("re-embed", self.reembed)
         # A specialization's own controls in the top bar, right to left from the points menu: see draw_chrome.

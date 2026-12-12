@@ -664,8 +664,10 @@ def entry(row):
     url = row.get("journal_entry_path", "")
     read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url, row=row))}
     sides = {c: shown.replace("\\", "") if c in DESLASHED else shown for c, (shown, _) in read.items()}
+    hidden = set()
     if "manifest" in sides:
         sides.pop("spec", None)  # the manifest's spec is all of it, the nested datablocks the same way
+        hidden.add("spec")  # nor shown as a row: its recorded text, unread
     # The note, inline or in a side file of its own: shown as its text.
     note = row.get("note")
     if isinstance(note, str) and (t := _side_file_("note", note, url)):
@@ -688,10 +690,10 @@ def entry(row):
             return str(note).rstrip().split("\n")
         if c == "description":
             return str(v).rstrip().split("\n")
-        return [str(v)]
+        return str(v).rstrip().split("\n")
 
     cols = [c for c in HEAD_COLUMNS if c in row] + [c for c in row if c not in HEAD_COLUMNS + TAIL_COLUMNS]
-    cols = [c for c in cols if c not in sides and c not in DICT_SECTIONS and c != "note"]
+    cols = [c for c in cols if c not in sides and c not in hidden and c not in DICT_SECTIONS and c != "note"]
     if note is not None:
         after = next((c for c in NOTE_AFTER if c in cols), None)
         cols.insert(cols.index(after) + 1 if after else len(cols), "note")

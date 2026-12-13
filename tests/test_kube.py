@@ -355,6 +355,22 @@ class TestPackedWorkdirs:
         second = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True)
         assert 'unpacked' not in second.stdout
 
+    def test_concurrent_unpacks_leave_one_tree_and_no_leftovers(self, cluster, kubectl, tree, remote, tmp_path):
+        run = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'}, pack=True)
+        p = run.record['workdirs'][str(tree)]
+        target = tmp_path / 'there' / 'code'
+        target.mkdir(parents=True)
+        (tmp_path / 'there' / 'code.old-$').mkdir()          # left by the unpack whose `$$` Kubernetes made `$`
+        lines = kube._unpack_lines_([dict(archive=str(remote / '.dbx-packs' / os.path.basename(p['archive'])),
+                                          target=str(target), digest=p['digest'])])
+        script = '\n'.join(['set -euo pipefail', *lines])
+        assert '$$' not in script
+        jobs = [subprocess.Popen(['bash', '-c', script], stdout=subprocess.PIPE, text=True) for _ in range(6)]
+        outs = [j.communicate()[0] for j in jobs]
+        assert [j.returncode for j in jobs] == [0] * 6 and sum('unpacked' in o for o in outs) == 1
+        assert (target / 'data.txt').read_text() == 'abc'
+        assert sorted(os.listdir(tmp_path / 'there')) == ['code']
+
     def test_a_cluster_may_pack_by_default_and_a_call_may_not(self, cluster, kubectl, tree, remote):
         cluster.options = {'pack': True}
         packed = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'})

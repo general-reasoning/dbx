@@ -975,16 +975,30 @@ def _upload_(fs, local: str, rpath: str, desc: str) -> None:
 
 def _unpack_lines_(packs: list) -> list:
     """The Job's shell lines making each pack's target its tree: unpacked into a sibling, then swapped in, under a
-    lock, unless the target's `.dbx-pack` already names that digest."""
+    lock, unless the target's `.dbx-pack` already names that digest.
+
+    The lock is a directory, as mkdir is atomic across NFS clients, where flock may hold only on its own node (pods
+    on several of Lambda's nodes unpacked one venv at once under flock); its holder touches it every minute, and
+    one untouched for 5 minutes is a dead holder's. The lines hold no `$$`: Kubernetes makes it `$` in a command."""
     lines = ['dbx_unpack() {  # archive target digest',
              '  mkdir -p "$(dirname "$2")"',
-             '  ( flock 9',
+             '  (',
+             '    l="$2.dbx-pack.lock.d"',
+             '    until mkdir "$l" 2>/dev/null; do',
+             '      if [ -n "$(find "$l" -maxdepth 0 -mmin +5 2>/dev/null)" ]; then rmdir "$l" 2>/dev/null || true; fi',
+             '      sleep 5',
+             '    done',
+             '    ( while sleep 60; do touch "$l"; done ) >/dev/null 2>&1 & h=$!',
+             '    trap \'kill "$h"; rmdir "$l"\' EXIT',
              '    if [ "$(cat "$2/.dbx-pack" 2>/dev/null)" != "$3" ]; then',
-             '      t="$2.unpack-$$"; rm -rf "$t"; mkdir -p "$t"; tar -xzf "$1" -C "$t"; echo "$3" > "$t/.dbx-pack"',
-             '      if [ -e "$2" ]; then mv "$2" "$2.old-$$"; fi; mv "$t" "$2"; rm -rf "$2.old-$$"',
+             '      rm -rf "$2".unpack-* "$2".old-*',
+             '      t="$(mktemp -d "$2.unpack-XXXXXX")"; chmod 755 "$t"',
+             '      tar -xzf "$1" -C "$t"; echo "$3" > "$t/.dbx-pack"',
+             '      o=""; if [ -e "$2" ]; then o="$(mktemp -d "$2.old-XXXXXX")"; mv "$2" "$o/"; fi',
+             '      mv "$t" "$2"; if [ -n "$o" ]; then rm -rf "$o"; fi',
              '      echo "[dbx] unpacked $1 -> $2"',
              '    fi',
-             '  ) 9>"$2.dbx-pack.lock"',
+             '  )',
              '}']
     return lines + [f"dbx_unpack {shlex.quote(p['archive'])} {shlex.quote(p['target'])} {p['digest']}" for p in packs]
 

@@ -1,6 +1,6 @@
-"""hyp --docs: the documents of a directory -- markdowns and pdfs -- on the disk.
+"""hyp --think: the documents of a directory -- markdowns and pdfs -- on the disk.
 
-`hyp --docs` scans the current directory, `hyp --docs --dir URL` another,
+`hyp --think` scans the current directory, `hyp --think --dir URL` another,
 local or any fsspec url (`ssh://host/path`, `gs://bucket/path`, ...): every
 `.md`, `.markdown` and `.pdf` under it, but for hidden directories and
 the usual heaps (`SKIP_DIRS`). Each is embedded by its name and the start of
@@ -15,7 +15,7 @@ in an order the layers menu -- or Tab, which brings the back one to the front
 A right click on empty disk opens a Claude session in a window of its own
 (`hyp.claude`); each turn saves the session as a markdown in the directory
 scanned, or one under it (`--claude-dir`). That is all hyp writes there:
-the corpus is kept under ~/.hyp/docs/, one directory per scanned directory.
+the corpus is kept under ~/.hyp/think/, one directory per scanned directory.
 A markdown's front matter is no part of what is embedded of it.
 
 A conversation is shown turn by turn: every turn is a point of its own,
@@ -44,7 +44,7 @@ import pygame
 
 from . import claude, notes
 from .app import Button, Hyp, TextBox
-from .docview import BAR, DIM, EDGE, TEXT, DocWindow, MarkdownDoc, Message, PdfDoc, front_matter, pdf_text
+from .thinkview import BAR, DIM, EDGE, TEXT, DocWindow, MarkdownDoc, Message, PdfDoc, front_matter, pdf_text
 
 KINDS = {".md": "markdown", ".markdown": "markdown", ".pdf": "pdf"}
 # Directories never scanned, besides hidden ones.
@@ -271,7 +271,7 @@ def documents(root, progress=print, n_workers=16, cache=None, storage_options=No
 
     *cache* -- `{url: {"mtime", "size", "text"}}` -- holds what was read
     before: a document whose time and size are unchanged is not read again.
-    It is updated in place. *names* -- `{digest: words}`, `HypDocs._words_`'s
+    It is updated in place. *names* -- `{digest: words}`, `HypThink._words_`'s
     -- are the words Claude named questions by: a turn not named yet is
     labeled by its question's first words.
     """
@@ -501,10 +501,10 @@ def _overlap_(a, b):
     return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
 
 
-class HypDocs(Hyp):
+class HypThink(Hyp):
     """One point per document of a directory; a document opens in the center, or in a quarter or half of the window."""
 
-    title = "hyp: docs"
+    title = "hyp: think"
     BOX_HINT = "Enter: ask Claude, in a new session   Shift+Enter: newline   Esc: cancel"
     # What a right click on empty disk offers, and what its box then says it does on Enter.
     NEW = {"claude": ("Claude: ask it, in a new session", BOX_HINT),
@@ -532,7 +532,10 @@ class HypDocs(Hyp):
 
     @classmethod
     def __default_data__(cls, args):
-        return os.path.join(cls.HOME, "docs", hashlib.sha1(cls.root(args).encode()).hexdigest()[:12])
+        old, new = os.path.join(cls.HOME, "docs"), os.path.join(cls.HOME, "think")
+        if os.path.isdir(old) and not os.path.exists(new):  # the corpora kept before --docs became --think
+            os.rename(old, new)
+        return os.path.join(cls.HOME, "think", hashlib.sha1(cls.root(args).encode()).hexdigest()[:12])
 
     @classmethod
     def __embedder__(cls, embedder):

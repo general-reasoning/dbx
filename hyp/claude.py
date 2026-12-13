@@ -1,4 +1,4 @@
-"""A Claude session in hyp --docs: a conversation with Claude Code, saved as a markdown of the directory scanned.
+"""A Claude session in hyp --think: a conversation with Claude Code, saved as a markdown of the directory scanned.
 
 The **Claude** button opens a window in the middle of the disk -- a third
 of the window's area -- with the conversation above and a box to type in
@@ -41,7 +41,7 @@ from datetime import datetime
 import pygame
 import segno
 
-from .docview import DIM, EDGE, TEXT, AreaEdit, DocWindow, EditableTitle, MarkdownDoc, fit, front_matter
+from .thinkview import DIM, EDGE, TEXT, AreaEdit, DocWindow, EditableTitle, MarkdownDoc, fit, front_matter
 
 KIND = "claude-session"
 PREFIX = "claude-session-"
@@ -1097,7 +1097,7 @@ def login_hint():
     """How to log in the Claude Code hyp runs, as the window says it: in its own configuration directory, where it has one."""
     if config_dir() == DEFAULT_CONFIG:
         return "run `claude auth login` in a terminal"
-    return f"run `hyp --docs --claude-login` -- or `CLAUDE_CONFIG_DIR={config_dir()} claude auth login` -- in a terminal"
+    return f"run `hyp --think --claude-login` -- or `CLAUDE_CONFIG_DIR={config_dir()} claude auth login` -- in a terminal"
 
 
 def fresh_copy(session_id):

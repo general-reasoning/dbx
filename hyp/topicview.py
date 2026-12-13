@@ -74,7 +74,7 @@ def read(fs, path):
 
 
 def document(entry, names=None):
-    """`(markdown, images)`: *entry*'s DATADICTs -- those *names* names, or all -- laid out, for a `docview.MarkdownDoc`;
+    """`(markdown, images)`: *entry*'s DATADICTs -- those *names* names, or all -- laid out, for a `thinkview.MarkdownDoc`;
     `images` the plots, `{name: png}`."""
     fs = entry.pretty._fs_(entry)
     parts, images = [], {}

@@ -1,4 +1,4 @@
-"""A markdown written in hyp --docs: begun from what a right click on empty disk typed, edited in a window of its own, saved as a document.
+"""A markdown written in hyp --think: begun from what a right click on empty disk typed, edited in a window of its own, saved as a document.
 
 A right click on empty disk offers **Markdown**: what is typed in its box,
 on Enter, becomes a new markdown in the directory scanned, `<first line>.md`,
@@ -18,7 +18,7 @@ import re
 import fsspec
 import pygame
 
-from .docview import BAR, DIM, EDGE, FONTS, TEXT, AreaEdit, DocWindow, EditableTitle, MarkdownDoc, Message
+from .thinkview import BAR, DIM, EDGE, FONTS, TEXT, AreaEdit, DocWindow, EditableTitle, MarkdownDoc, Message
 
 # A name's longest, before its `.md`.
 NAME_CHARS = 60

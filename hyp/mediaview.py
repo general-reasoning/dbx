@@ -17,7 +17,7 @@ import time
 import numpy as np
 import pygame
 
-from .docview import DIM, EDGE, TEXT, WINDOW_BG
+from .thinkview import DIM, EDGE, TEXT, WINDOW_BG
 
 # The suffixes a file of a DATADIR is offered under, each as what shows it.
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")

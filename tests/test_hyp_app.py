@@ -674,13 +674,13 @@ def test_a_held_key_repeats_but_esc_and_enter_do_not(app):
 def test_the_box_keeps_its_hint_inside_it():
     import pygame
     from hyp.app import TextBox, wrap
-    from hyp.docs import HypDocs
+    from hyp.think import HypThink
 
     pygame.font.init()
     font, surf = pygame.font.Font(None, 18), pygame.Surface((900, 600))
-    box = TextBox((10, 10), HypDocs.BOX_HINT)
+    box = TextBox((10, 10), HypThink.BOX_HINT)
     box.draw(surf, font)
-    assert font.size(HypDocs.BOX_HINT)[0] > TextBox.WIDTH - 20, "a hint too long for one line"
+    assert font.size(HypThink.BOX_HINT)[0] > TextBox.WIDTH - 20, "a hint too long for one line"
     assert all(font.size(ln)[0] <= TextBox.WIDTH - 20 for ln in wrap(font, box.hint, TextBox.WIDTH - 20))
     assert box.rect.width == TextBox.WIDTH and box.rect.height >= 2 * font.get_linesize() * 2
 
@@ -696,12 +696,12 @@ def test_hyp_gives_the_terminal_back_only_with_one_and_not_in_the_foreground(mon
     monkeypatch.delenv(app_mod.READY_FD, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     with pytest.raises(SystemExit) as done:
-        app_mod.main(["--docs", "--dir", d])
-    assert done.value.code == 0 and detached == [["--docs", "--dir", d]], "run again, in the background, as asked"
-    from hyp.docs import HypDocs
+        app_mod.main(["--think", "--dir", d])
+    assert done.value.code == 0 and detached == [["--think", "--dir", d]], "run again, in the background, as asked"
+    from hyp.think import HypThink
 
-    monkeypatch.setattr(HypDocs, "__default_data__", classmethod(lambda cls, args: (_ for _ in ()).throw(RuntimeError("ran here"))))
-    for argv in (["--docs", "--dir", d, "--fg"], ["--docs", "--dir", d]):
+    monkeypatch.setattr(HypThink, "__default_data__", classmethod(lambda cls, args: (_ for _ in ()).throw(RuntimeError("ran here"))))
+    for argv in (["--think", "--dir", d, "--fg"], ["--think", "--dir", d]):
         if "--fg" not in argv:
             monkeypatch.setenv(app_mod.READY_FD, "99")  # the run in the background itself
         with pytest.raises(RuntimeError, match="ran here"):
@@ -736,24 +736,24 @@ def test_a_start_that_fails_in_the_background_is_said_in_the_terminal(tmp_path, 
 def test_a_docs_directorys_claude_runs_on_its_own_dot_claude_unless_one_is_named(monkeypatch, tmp_path):
     import os
     from hyp import app as app_mod
-    from hyp.docs import HypDocs
+    from hyp.think import HypThink
 
     stop = classmethod(lambda cls, args: (_ for _ in ()).throw(RuntimeError(os.environ["CLAUDE_CONFIG_DIR"])))
-    monkeypatch.setattr(HypDocs, "__default_data__", stop)
+    monkeypatch.setattr(HypThink, "__default_data__", stop)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "")
     monkeypatch.delenv("HYP_CLAUDE_CONFIG_DIR", raising=False)
     notes = tmp_path / "notes"
     notes.mkdir()
     with pytest.raises(RuntimeError, match=re.escape(str(notes / ".claude"))):
-        app_mod.main(["--docs", "--dir", str(notes), "--fg"])
+        app_mod.main(["--think", "--dir", str(notes), "--fg"])
     assert (notes / ".claude").is_dir(), "made, if missing"
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.setenv("HYP_CLAUDE_CONFIG_DIR", str(elsewhere))
     with pytest.raises(RuntimeError, match=re.escape(str(elsewhere))):
-        app_mod.main(["--docs", "--dir", str(notes), "--fg"])
+        app_mod.main(["--think", "--dir", str(notes), "--fg"])
     with pytest.raises(SystemExit):
-        app_mod.main(["--docs", "--dir", str(notes), "--fg", "--claude-config-dir", str(tmp_path / "missing")])
+        app_mod.main(["--think", "--dir", str(notes), "--fg", "--claude-config-dir", str(tmp_path / "missing")])
 
 
 def test_an_ssh_corpus_that_cannot_be_reached_says_what_its_proxy_command_said(tmp_path):

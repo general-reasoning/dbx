@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **`hyp --docs` is now `hyp --think`.** Same mode, new flag name; `--docs` is gone.
+
 ### Fixed
 
 - **hyp: a diff no longer says "no difference" where the hashes differ in identity.** `tag`, `VERSION` and `TOPICS`
@@ -78,7 +82,7 @@ All notable changes to this project will be documented in this file.
   dicts as a table, a large dict as its yaml; 1-D arrays plotted against their `<prefix>_step`, 2-D ones as a line per
   column labelled by the matching string array (a training's loss and per-question accuracy curves). Inferred from
   names and shapes, never declared, since a schema hint would be in the hash. Markdown documents in hyp draw an image
-  alone in its paragraph from the images they are given (`MarkdownDoc(images=)`); `docview.DocViewer` puts a document
+  alone in its paragraph from the images they are given (`MarkdownDoc(images=)`); `thinkview.DocViewer` puts a document
   window among a `Hyp`'s viewers. matplotlib joins the `hyp` extra.
 - **A `topics` diff mode**: `BuildJournalFrame.diff(hashes, mode='topics')`, and `BuildJournal.diff`, compare each
   topic's declaration as recorded -- marker, file, columns or schema, children, `over=`, `doc=` -- a row per topic
@@ -414,13 +418,13 @@ All notable changes to this project will be documented in this file.
 - **`DBX_DIRTY=True`: the working tree, as it is.** One variable for the pair a dirty run needs,
   `DBX_USE_WORK_REPO=False` and `DBX_DIRTY_REPO_OK=True`; set when `dbx.databits` is imported, so every reader and
   every child process sees them, and it overrides a `DBX_USE_WORK_REPO=True` a shell profile exports.
-- **hyp --docs: the phone shows a conversation whole; the tree, its way.** A
+- **hyp --think: the phone shows a conversation whole; the tree, its way.** A
   cloud session's first message is the conversation itself, every turn
   written out as it was said, and Claude replies only "Ready." -- not a
   summary; the Mac's turns since are given it the same way (past 200,000
   characters, the files are pointed to instead). Each line joining two turns
   on the disk has an arrowhead, from a turn to the one after it.
-- **hyp --docs: a turn labeled by its conversation and what it is about.**
+- **hyp --think: a turn labeled by its conversation and what it is about.**
   A turn's label is its root conversation's title, cut at a word, then
   `›` and a few words Claude names the turn by -- from what was asked and the
   start of what was answered, not the question alone -- kept in words.json by
@@ -429,7 +433,7 @@ All notable changes to this project will be documented in this file.
   (`claude -n`), so the phone's list says what each session is, not "Hyp
   session handoff". A turn cut short -- `[Request interrupted by user]` -- is
   no turn of its own.
-- **hyp --docs: a conversation handed off to the cloud, by default.** The
+- **hyp --think: a conversation handed off to the cloud, by default.** The
   directory's `.hyp-github` names the GitHub repository its notes are pushed
   to. A handoff commits and pushes the conversation's files and begins a
   Claude Code cloud session on the repository (`claude --cloud`), told to
@@ -449,7 +453,7 @@ All notable changes to this project will be documented in this file.
   (`CloudHandoff.sync`); the Mac's turns since are told the cloud in a
   message; and where both went on, the cloud's turns come as a branch of
   their own, which keeps the cloud session.
-- **hyp --docs: a conversation, turn by turn, a tree.** Every turn of a
+- **hyp --think: a conversation, turn by turn, a tree.** Every turn of a
   Claude conversation is a point of its own, keyed `<file>#<n>`, embedded by
   what was asked and answered in it alone, labeled by a few words Claude
   names its question by -- asked in the background, 40 at a time, and kept
@@ -468,17 +472,17 @@ All notable changes to this project will be documented in this file.
   slides in from the one it is linked to, and points that come and go no
   longer reset the view. The points a source gives are laid out from where
   they were, not afresh, when it gives fewer than are stored.
-- **hyp --docs: web access.** A setting, off by default and kept with the
+- **hyp --think: web access.** A setting, off by default and kept with the
   corpus (its `settings.json`), that gives a session's Claude `WebSearch`
   and `WebFetch` besides its read-only tools, from the next turn on and in
   handoffs to the phone; the system prompt and the window say so. Settings
   toggled reach a specialization through `__setting_changed__`.
 - **hyp: the Claude Code it runs has a login of its own.** `--claude-config-dir
-  DIR`, else `$HYP_CLAUDE_CONFIG_DIR`, else `--docs`'s `<dir>/.claude`, is the
+  DIR`, else `$HYP_CLAUDE_CONFIG_DIR`, else `--think`'s `<dir>/.claude`, is the
   `CLAUDE_CONFIG_DIR` of every Claude Code hyp runs, so a directory's sessions
   -- and the phone they are handed to -- can be on another account than Claude
   Code elsewhere. A session begun under another login is carried over as it
-  is resumed. `hyp --docs --claude-login [EMAIL]` logs it in -- `claude auth
+  is resumed. `hyp --think --claude-login [EMAIL]` logs it in -- `claude auth
   login --claudeai` there -- and answers its one-time questions for remote
   handoffs. The window shows the account first, and says how to log in
   there. The phone button is **remote**.
@@ -488,7 +492,7 @@ All notable changes to this project will be documented in this file.
   came after. A conversation that has a claude.ai session already -- which a
   resume reconnects to, and which has only what came after it began -- goes
   as a fresh copy without it.
-- **hyp --docs: a Claude session handed to a phone, and back.** Remote
+- **hyp --think: a Claude session handed to a phone, and back.** Remote
   Control needs a session that stays, and hyp runs one turn at a time, so a
   session handed off is resumed interactively -- `--resume <id>
   --remote-control` -- in a pseudo-terminal of hyp's own (`claude.Handoff`),
@@ -507,7 +511,7 @@ All notable changes to this project will be documented in this file.
   background once its window is up -- a session of its own, its output in
   `~/.hyp/logs` -- and what goes wrong before then is said in the terminal,
   with the exit status. `--fg` keeps the terminal.
-- **hyp --docs: a markdown, written in place.** A right click on empty disk
+- **hyp --think: a markdown, written in place.** A right click on empty disk
   offers Claude or Markdown. Markdown's box, on Enter, begins a new markdown
   -- saved at once as `<first line>.md` in the directory scanned, embedded --
   and opens it in the middle, a Claude session's size, to go on writing
@@ -523,14 +527,14 @@ All notable changes to this project will be documented in this file.
   window's text, a Claude transcript's among them.
 - **hyp: a re-embed button.** Beside reload: the whole corpus embedded
   afresh, from its source, and laid out anew (`Engine.reembed`); points the
-  source no longer gives are dropped. The `--docs` **Claude** button is
+  source no longer gives are dropped. The `--think` **Claude** button is
   gone: a right click opens a session.
-- **hyp --docs: right click asks Claude.** On empty disk, the box's
+- **hyp --think: right click asks Claude.** On empty disk, the box's
   text is the first turn of a new Claude session; on a document, the place
   picker has **ask Claude about it**, a new session with the document's path
   in its box. Before, the typed text was added as a point with no file,
   which could not be opened (`FileNotFoundError` on the text as a path).
-- **hyp --docs: a Claude session's title is edited in its window.** A
+- **hyp --think: a Claude session's title is edited in its window.** A
   click on the title edits it; Enter keeps it, into the front matter and the
   transcript's heading, and relabels the session's point, which is dated by
   its last write (`updated`). The window shows the account Claude Code runs
@@ -562,7 +566,7 @@ All notable changes to this project will be documented in this file.
   toward and away from, read against the corpus's own phrases, embedded once
   and kept in the store (`hyp/arrows.py`, `Engine.arrows`). See Arrows in
   HYP.md, which also sketches an LLM's reading for later.
-- **hyp --docs: Claude sessions.** A **Claude** button opens a
+- **hyp --think: Claude sessions.** A **Claude** button opens a
   conversation with Claude in a window a third of the window's area. Each
   turn runs the Claude Code CLI (`claude -p`, streamed, `--resume` after the
   first) under the user's own login, so a subscription covers it. Claude
@@ -588,7 +592,7 @@ All notable changes to this project will be documented in this file.
   entry's revision, `--revision=`; off, it runs at today's checkout.
 
 ### Changed
-- **hyp --docs: a Claude session is embedded by its title and what was
+- **hyp --think: a Claude session is embedded by its title and what was
   said.** Not its file's name, put before every piece, nor the transcript's
   markup: every session's, they lifted every pair of sessions' cosine by
   about 0.09 and drew unrelated sessions together. Sessions re-embed on the
@@ -929,7 +933,7 @@ All notable changes to this project will be documented in this file.
   A **filter** field, shown for an anchor, takes `key=pattern, ...` and passes
   it to `DataJournal.read`; `--filter` sets it at the start. Each journal
   keeps its own corpus. Points a filter hides keep their embeddings and are
-  laid out without them, and a deleted `--docs` file leaves the disk the same
+  laid out without them, and a deleted `--think` file leaves the disk the same
   way. **reload** moves to the top left. `HypDbxPipelines` is now
   `HypDbxJournal`, one class for both journals.
 - **`hyp --journal [ANCHOR]` replaces `hyp --pipejournal`.** With no anchor,
@@ -1009,7 +1013,7 @@ All notable changes to this project will be documented in this file.
   `UNSAFE_redirect` and `note`. Each matches an event alone, or followed by `=`
   or `:` and the rest, so `ckpt` takes a still that has checkpointed
   (`ckpt=<tag>`) but not finished building.
-- **`hyp --docs [--dir DIR]`: a directory's markdowns and pdfs on the disk.**
+- **`hyp --think [--dir DIR]`: a directory's markdowns and pdfs on the disk.**
   Local or any fsspec url; each document labeled by its name and modification
   time. A left click opens it in the center; a right click places it in a
   quarter or a half. Markdown is rendered with its tables, code and mermaid

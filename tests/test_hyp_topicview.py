@@ -11,7 +11,7 @@ import yaml
 pygame = pytest.importorskip("pygame", reason="hyp is the [hyp] extra")
 
 from dbx.datablocks import DATADICT, DATADIR, Datablock
-from hyp import docview, topicview
+from hyp import thinkview, topicview
 
 pygame.init()
 
@@ -77,12 +77,12 @@ def test_a_dict_too_large_to_table_is_shown_as_its_yaml_after_the_rest():
 
 def test_an_image_alone_in_its_paragraph_is_drawn_from_the_documents_images(entry):
     text, images = topicview.document(entry)
-    doc = docview.MarkdownDoc(text, images=images)
+    doc = thinkview.MarkdownDoc(text, images=images)
     shown = [b for b in doc.blocks if b.kind == 'image']
     assert [b.text for b in shown] == sorted(images)
     laid = doc.layout(900, 1.0)
     assert laid.height > 200
-    missing = docview.MarkdownDoc('![a plot](nowhere)')
+    missing = thinkview.MarkdownDoc('![a plot](nowhere)')
     assert missing.blocks[0].kind == 'image'
     missing.layout(900, 1.0)  # its caption, in its place
 
@@ -90,12 +90,12 @@ def test_an_image_alone_in_its_paragraph_is_drawn_from_the_documents_images(entr
 def test_a_doc_viewer_draws_below_the_header_of_the_one_it_was_opened_over(entry):
     text, images = topicview.document(entry)
     surf = pygame.Surface((1200, 800))
-    font = docview.FONTS.get(15)
-    under = docview.DocViewer('under')
+    font = thinkview.FONTS.get(15)
+    under = thinkview.DocViewer('under')
     under.draw(surf, font, font)
-    over = docview.DocViewer('view summary')
+    over = thinkview.DocViewer('view summary')
     over.over, over.inset = under, 28
-    over.set_doc(docview.MarkdownDoc(text, images=images))
+    over.set_doc(thinkview.MarkdownDoc(text, images=images))
     over.draw(surf, font, font)
     assert over.rect.top == under.header_bottom + 6
     ev = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode='')

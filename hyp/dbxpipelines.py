@@ -40,7 +40,7 @@ import yaml
 
 from . import layout, mediaview, store, topicview
 from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
-from .docview import DocViewer, MarkdownDoc, Message
+from .thinkview import DocViewer, MarkdownDoc, Message
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.

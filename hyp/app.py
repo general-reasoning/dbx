@@ -2567,8 +2567,8 @@ def _arrow_evidence_(note):
 
 
 def _unscanned_(rel):
-    """Why sessions saved under *rel* would not be found by --docs' scan, or None: it must be relative, below --dir, and scanned."""
-    from .docs import SKIP_DIRS
+    """Why sessions saved under *rel* would not be found by --think' scan, or None: it must be relative, below --dir, and scanned."""
+    from .think import SKIP_DIRS
 
     if "://" in rel or rel.startswith(("/", "~")):
         return "a directory relative to --dir, not a path of its own"
@@ -2673,7 +2673,7 @@ def _claude_login_(config, root, email=""):
     """Log in the Claude Code hyp runs, in *config*, here in the terminal: a claude.ai account -- `--claudeai`, never the
     Console's API billing, which has no Remote Control -- then its one-time questions answered, in *root*. Its exit status.
     """
-    from . import claude  # here, not at the top: claude imports docview, which imports this module
+    from . import claude  # here, not at the top: claude imports thinkview, which imports this module
 
     command = claude.claude_command()
     env = {**os.environ, "CLAUDE_CONFIG_DIR": config}
@@ -2709,7 +2709,7 @@ def main(argv=None):
     general = ap.add_argument_group("every corpus")
     general.add_argument("--data", default=None,
                          help="the corpus's own directory, where its embeddings and layout are kept, local or an fsspec url "
-                              "(default: ~/.hyp/seeds; with --docs, ~/.hyp/docs/<one per --dir>; with --journal, "
+                              "(default: ~/.hyp/seeds; with --think, ~/.hyp/think/<one per --dir>; with --journal, "
                               "{DBX_DATALAKE}/.hyp, or .hyp/anchors/ANCHOR)")
     general.add_argument("--reset", action="store_true", help="discard the stored corpus and start over")
     general.add_argument("--n-workers", type=int, default=16,
@@ -2723,13 +2723,13 @@ def main(argv=None):
     general.add_argument("--fg", action="store_true",
                          help="keep the terminal: run here, its output here, Ctrl+C stopping it (default: run in the "
                               "background once the window is up, the output to ~/.hyp/logs)")
-    docs = ap.add_argument_group("--docs: a directory's documents, and Claude sessions about them")
-    docs.add_argument("--docs", action="store_true",
+    think = ap.add_argument_group("--think: a directory's documents, and Claude sessions about them")
+    think.add_argument("--think", action="store_true",
                       help="the documents -- markdowns and pdfs -- under --dir, one point each, and Claude sessions on them, "
                            "saved there as markdowns of their own. The sessions run on a Claude Code login of their own, in "
-                           "--claude-config-dir: log in there once, before the first, with `hyp --docs --claude-login`")
-    docs.add_argument("--dir", default=None, help="the directory scanned, local or an fsspec url (default: the current one)")
-    docs.add_argument("--claude-dir", default=None, metavar="REL",
+                           "--claude-config-dir: log in there once, before the first, with `hyp --think --claude-login`")
+    think.add_argument("--dir", default=None, help="the directory scanned, local or an fsspec url (default: the current one)")
+    think.add_argument("--claude-dir", default=None, metavar="REL",
                       help="where in --dir each Claude session is saved, as a markdown: a directory relative to --dir, and "
                            "scanned with it, so that the sessions are points too (default: --dir itself)")
     journal = ap.add_argument_group("--journal: dbx's datalake (DBX_DATALAKE)")
@@ -2761,11 +2761,11 @@ def main(argv=None):
                               "project (default: $HYP_REMOTE_PYTHON, else the one each entry records its build ran in, "
                               "else python3)")
     claude_code = ap.add_argument_group(
-        "Claude Code: what hyp runs it for -- every corpus's arrows' lines; --docs's sessions, and their remote handoffs")
+        "Claude Code: what hyp runs it for -- every corpus's arrows' lines; --think's sessions, and their remote handoffs")
     claude_code.add_argument("--claude-config-dir", default=os.environ.get("HYP_CLAUDE_CONFIG_DIR"), metavar="DIR",
                              help="the Claude Code login, and its record of every conversation, that hyp uses: for "
-                                  "arrows' lines in every corpus, and for --docs's sessions and their remote handoffs "
-                                  "(default: $HYP_CLAUDE_CONFIG_DIR; with --docs and a local --dir, that directory's "
+                                  "arrows' lines in every corpus, and for --think's sessions and their remote handoffs "
+                                  "(default: $HYP_CLAUDE_CONFIG_DIR; with --think and a local --dir, that directory's "
                                   ".claude, made if missing; else Claude Code's own, ~/.claude)")
     claude_code.add_argument("--claude-login", nargs="?", const="", default=None, metavar="EMAIL",
                              help="log that Claude Code in, once, with a claude.ai account (claude auth login "
@@ -2775,19 +2775,19 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     cls = Hyp
-    if args.journal is not None and args.docs:
-        ap.error("--journal and --docs are two corpora: one at a time")
+    if args.journal is not None and args.think:
+        ap.error("--journal and --think are two corpora: one at a time")
     if (args.pipelines_all or args.pipelines_with_journaled_entrypoints_only or args.pipelines_with_constructed_entrypoints_only) \
             and args.journal is None:
         ap.error("--pipelines-all, --pipelines-with-journaled-entrypoints-only and --pipelines-with-constructed-entrypoints-only "
                  "pick the pipelines of --journal")
     if args.extra_construction_events and args.journal is None:
         ap.error("--extra-construction-events is for the entry datablocks of --journal's pipelines")
-    if args.dir is not None and not args.docs:
-        ap.error("--dir is the directory --docs scans")
+    if args.dir is not None and not args.think:
+        ap.error("--dir is the directory --think scans")
     if args.claude_dir is not None:
-        if not args.docs:
-            ap.error("--claude-dir is where --docs saves Claude sessions")
+        if not args.think:
+            ap.error("--claude-dir is where --think saves Claude sessions")
         if problem := _unscanned_(args.claude_dir):
             ap.error(f"--claude-dir {args.claude_dir}: {problem}")
     if args.filter and args.journal is None:
@@ -2799,9 +2799,9 @@ def main(argv=None):
             parse_filters(args.filter)
         except ValueError as e:
             ap.error(f"--filter: {e}")
-    elif args.docs:
-        from .docs import HypDocs as cls
-    if args.docs and not args.claude_config_dir:
+    elif args.think:
+        from .think import HypThink as cls
+    if args.think and not args.claude_config_dir:
         root = cls.root(args)
         if "://" not in root:  # a directory of its own: its sessions, and their login, with it
             args.claude_config_dir = os.path.join(root, ".claude")
@@ -2814,8 +2814,8 @@ def main(argv=None):
         os.environ["CLAUDE_CONFIG_DIR"] = config  # for every Claude Code hyp runs, and the run in the background too
     if args.claude_login is not None:
         if not args.claude_config_dir:
-            ap.error("--claude-login logs in the Claude Code of --docs, in --dir's .claude, or of --claude-config-dir")
-        raise SystemExit(_claude_login_(os.environ["CLAUDE_CONFIG_DIR"], cls.root(args) if args.docs else os.getcwd(),
+            ap.error("--claude-login logs in the Claude Code of --think, in --dir's .claude, or of --claude-config-dir")
+        raise SystemExit(_claude_login_(os.environ["CLAUDE_CONFIG_DIR"], cls.root(args) if args.think else os.getcwd(),
                                         args.claude_login))
     if not args.fg and READY_FD not in os.environ and sys.stdout.isatty():
         raise SystemExit(_detach_(argv))

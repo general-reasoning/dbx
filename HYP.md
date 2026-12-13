@@ -7,7 +7,7 @@ lists. It has two main modes:
 
 - **`--journal`**: a dbx datalake, read from its journals -- every pipeline
   created in it, every datablock of one class, or every `dbx.exec` command.
-- **`--docs`**: a directory's markdowns and pdfs, and the Claude conversations
+- **`--think`**: a directory's markdowns and pdfs, and the Claude conversations
   you have about them.
 
 hyp ships with dbx as a package of its own. Nothing in dbx imports `hyp`;
@@ -28,8 +28,8 @@ hyp --journal myproj.models.Classifier --filter 'event=build:end'
 hyp --journal exec                              # every dbx.exec command, labeled by its # comment
 hyp --journal exec --filter 'success=False'     #   only those that failed
 
-hyp --docs                   # the .md and .pdf files under the current directory (or --dir DIR)
-hyp --docs --claude-login    # once: log in the Claude Code that hyp's Claude sessions run
+hyp --think                   # the .md and .pdf files under the current directory (or --dir DIR)
+hyp --think --claude-login    # once: log in the Claude Code that hyp's Claude sessions run
 
 hyp                          # a small demo set of texts, to try the interface
 ```
@@ -332,11 +332,11 @@ form one cluster, and their specs arrange them within it
 (`LabelFirstEmbedder`, `dbxpipelines.entry`). Changing the weight or the
 model re-embeds the corpus.
 
-## `--docs`: a directory
+## `--think`: a directory
 
 ```bash
-hyp --docs                        # the current directory
-hyp --docs --dir ssh://host/notes # any directory, local or an fsspec url
+hyp --think                        # the current directory
+hyp --think --dir ssh://host/notes # any directory, local or an fsspec url
 ```
 
 Every `.md`, `.markdown` and `.pdf` under `--dir` is a point, embedded by its
@@ -377,7 +377,7 @@ change nothing.
 `claude -p` call, so a Claude subscription covers it; no API key is needed.
 hyp keeps its own Claude Code login per directory (its `.claude`, or
 `--claude-config-dir`), so these sessions can use a different account than
-Claude Code elsewhere. Log it in once with `hyp --docs --claude-login
+Claude Code elsewhere. Log it in once with `hyp --think --claude-login
 [EMAIL]` -- a claude.ai account, which handing off to the phone needs.
 
 - **model** (beside the box) switches between the default, `opus`,
@@ -459,7 +459,7 @@ documents, a change of subject.
 |---|---|
 | left click | open the point's window; on a Claude turn, go on from it; in the demo, slide the point to the center |
 | right click on a point | a pipeline's entry datablocks; a datablock's or a `dbx.exec` command's session datablocks; a document's placement; in the demo, its text |
-| right click elsewhere | type a new text -- in `--docs`, a Claude question or a new note |
+| right click elsewhere | type a new text -- in `--think`, a Claude question or a new note |
 | drag | move the plane; the point grabbed stays under the cursor |
 | scroll | zoom |
 | hover | the label in full, and arcs to the 5 nearest neighbors (nearest in meaning, so an arc may cross the disk) |
@@ -471,7 +471,7 @@ documents, a change of subject.
 | the line at the bottom | the dbx call that reads what is shown, as a dataframe -- `dbx.pipejournal(...)`, `dbx.buildjournal(...)` or `dbx.execjournal(...)` with the journal, filter and pipelines menu in effect; it changes with them, and a click copies it |
 | **qualified names** (top bar; also in **settings**) | label each point by its full tag, `module.qualname:name` -- what a `tag=` filter matches -- rather than `qualname:name`; it only changes the labels drawn, so nothing is re-embedded |
 | **points** (top right) | every point, alphabetically: pick one to center it |
-| **settings** (top right) | what shows under labels (tags, names, versions, datetimes); line numbers; window title colors; in `--docs`, handoff and web access |
+| **settings** (top right) | what shows under labels (tags, names, versions, datetimes); line numbers; window title colors; in `--think`, handoff and web access |
 | while loading | a card shows the stage, a bar, and the time left; Esc stops it at the next step |
 | in a text window | scroll; Left/Right step through the title menu; the triangle by a line, or 1–9, folds nested lines, 0 unfolds; drag, Cmd+A, Cmd+C copy; × or Esc closes |
 | lower left | a spinner while loading; an error in red for 15 s (in full in the [log](#running-in-the-background-and-the-log)) |
@@ -488,7 +488,7 @@ documents, a change of subject.
 --remote-python PATH                       the python on the datalake's host that read runs in
                                            (default $HYP_REMOTE_PYTHON, else the one the entry recorded)
 --n-workers N                              threads reading the datalake (16)
---docs [--dir DIR]                         a directory's documents (default: the current one)
+--think [--dir DIR]                         a directory's documents (default: the current one)
 --claude-dir REL                           save Claude sessions in DIR/REL
 --claude-config-dir DIR                    the Claude Code login hyp uses
                                            (default $HYP_CLAUDE_CONFIG_DIR, else --dir's .claude, else ~/.claude)
@@ -536,11 +536,11 @@ there and Ctrl+C stopping it, and so does running it from a script or pipe.
 | `hyp --journal` | `{DBX_DATALAKE}/.hyp` |
 | `hyp --journal exec` | `{DBX_DATALAKE}/.hyp/exec` |
 | `hyp --journal ANCHOR` | `{DBX_DATALAKE}/.hyp/anchors/ANCHOR` |
-| `hyp --docs` | `~/.hyp/docs/<hash of the directory>` |
+| `hyp --think` | `~/.hyp/think/<hash of the directory>` |
 
 Each holds `points.jsonl` (the texts), `embeddings.npy`, `layout.npy`, and
 `meta.json` naming the embedding model; `notes.json` keeps the arrows'
-names, and `--docs` corpora `words.json`, the turns' names. `--data`
+names, and `--think` corpora `words.json`, the turns' names. `--data`
 puts it elsewhere.
 
 A `--journal` corpus is **slim**: its `points.jsonl` keeps of each point only

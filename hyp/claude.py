@@ -965,7 +965,9 @@ def repository(root):
         raise Failed(f"to hand off to the cloud, write the GitHub repository {root}'s notes go to -- owner/name -- into "
                      f"{os.path.join(root, GITHUB_FILE)}")
     try:
-        top = _git_(root, "rev-parse", "--show-toplevel")
+        # Spelled from *root*, not as git spells it: on a case-insensitive disk --dir ~/think is git's ~/THINK, and the
+        # paths of the files, spelled from --dir, must be under it.
+        top = os.path.normpath(os.path.join(root, _git_(root, "rev-parse", "--show-cdup") or "."))
     except Failed:
         raise Failed(f"{root} is not a git repository: git init there, git remote add origin git@github.com:{repo}.git, "
                      "commit and push") from None
@@ -1097,7 +1099,9 @@ def login_hint():
     """How to log in the Claude Code hyp runs, as the window says it: in its own configuration directory, where it has one."""
     if config_dir() == DEFAULT_CONFIG:
         return "run `claude auth login` in a terminal"
-    return f"run `hyp --think --claude-login` -- or `CLAUDE_CONFIG_DIR={config_dir()} claude auth login` -- in a terminal"
+    where = os.path.dirname(config_dir()) if os.path.basename(config_dir()) == ".claude" else None
+    run = f"hyp --think --dir {where} --claude-login" if where else f"hyp --claude-config-dir {config_dir()} --claude-login"
+    return f"run `{run}` -- or `CLAUDE_CONFIG_DIR={config_dir()} claude auth login` -- in a terminal"
 
 
 def fresh_copy(session_id):

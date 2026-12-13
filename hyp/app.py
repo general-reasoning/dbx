@@ -2671,7 +2671,7 @@ def _detach_(argv):
 
 def _claude_login_(config, root, email=""):
     """Log in the Claude Code hyp runs, in *config*, here in the terminal: a claude.ai account -- `--claudeai`, never the
-    Console's API billing, which has no Remote Control -- then its one-time questions answered, in *root*. Its exit status.
+    Console's API billing, which has no Remote Control -- then, if asked, its one-time questions for Remote Control answered, in *root*. Its exit status.
     """
     from . import claude  # here, not at the top: claude imports thinkview, which imports this module
 
@@ -2683,12 +2683,27 @@ def _claude_login_(config, root, email=""):
         return done.returncode
     subprocess.run([command, "auth", "status", "--text"], env=env, cwd=root)
     if sys.stdin.isatty():
-        answer = input(f"\nAnswer Claude Code's one-time questions for remote handoffs now -- a text style, trusting {root}, "
-                       "accepting Remote Control? A Claude Code session opens: answer them, then /exit. [Y/n] ")
-        if answer.strip().lower() in ("", "y", "yes"):
+        answer = input(f"\nHanding off to the phone by Remote Control (setting 'hand off to the cloud' off) needs Claude "
+                       f"Code's one-time questions answered -- a text style, trusting {root}, accepting Remote Control. "
+                       "Handing off to the cloud, the default, does not. Answer them now, in a Claude Code session "
+                       "that you leave with /exit? [y/N] ")
+        if answer.strip().lower() in ("y", "yes"):
             subprocess.run([command, "--remote-control"], env=env, cwd=root)
-    print(f"hyp: done. hyp's Claude sessions -- and their remote handoffs -- now run on this login: {claude.account(command)}")
+    print(f"hyp: logged in. hyp's Claude sessions -- and their remote handoffs -- run on this login: {claude.account(command)}")
     return 0
+
+
+def _without_login_(argv, email):
+    """*argv* without --claude-login and the EMAIL it took, however it was spelled."""
+    out, skip = [], False
+    for i, arg in enumerate(argv):
+        if skip:
+            skip = False
+        elif arg == "--claude-login":
+            skip = bool(email) and i + 1 < len(argv) and argv[i + 1] == email
+        elif not arg.startswith("--claude-login="):
+            out.append(arg)
+    return out
 
 
 def _say_ready_():
@@ -2727,7 +2742,7 @@ def main(argv=None):
     think.add_argument("--think", action="store_true",
                       help="the documents -- markdowns and pdfs -- under --dir, one point each, and Claude sessions on them, "
                            "saved there as markdowns of their own. The sessions run on a Claude Code login of their own, in "
-                           "--claude-config-dir: log in there once, before the first, with `hyp --think --claude-login`")
+                           "--claude-config-dir: log in there once, before the first, with `hyp --think --dir DIR --claude-login`, the same DIR")
     think.add_argument("--dir", default=None, help="the directory scanned, local or an fsspec url (default: the current one)")
     think.add_argument("--claude-dir", default=None, metavar="REL",
                       help="where in --dir each Claude session is saved, as a markdown: a directory relative to --dir, and "
@@ -2768,9 +2783,13 @@ def main(argv=None):
                                   "(default: $HYP_CLAUDE_CONFIG_DIR; with --think and a local --dir, that directory's "
                                   ".claude, made if missing; else Claude Code's own, ~/.claude)")
     claude_code.add_argument("--claude-login", nargs="?", const="", default=None, metavar="EMAIL",
-                             help="log that Claude Code in, once, with a claude.ai account (claude auth login "
-                                  "--claudeai, EMAIL filled in if given), answer its one-time questions for remote "
-                                  "handoffs, and exit")
+                             help="log in the Claude Code of --claude-config-dir, once, with a claude.ai account "
+                                  "(claude auth login --claudeai, EMAIL filled in if given), then go on to "
+                                  "open --think (with no --think, exit); its one-time questions for Remote Control "
+                                  "handoffs are offered, answered only on a yes. The login is kept in that directory, so "
+                                  "give the same --think --dir as the runs it is for: `hyp --think --dir DIR "
+                                  "--claude-login` logs in DIR/.claude; without --dir it is the current directory's "
+                                  ".claude. Log in again there when a turn says the login expired")
     argv = sys.argv[1:] if argv is None else list(argv)
     args = ap.parse_args(argv)
 
@@ -2815,8 +2834,12 @@ def main(argv=None):
     if args.claude_login is not None:
         if not args.claude_config_dir:
             ap.error("--claude-login logs in the Claude Code of --think, in --dir's .claude, or of --claude-config-dir")
-        raise SystemExit(_claude_login_(os.environ["CLAUDE_CONFIG_DIR"], cls.root(args) if args.think else os.getcwd(),
-                                        args.claude_login))
+        if failed := _claude_login_(os.environ["CLAUDE_CONFIG_DIR"], cls.root(args) if args.think else os.getcwd(),
+                                    args.claude_login):
+            raise SystemExit(failed)
+        if not args.think:  # nothing of its own to open: the login was all that was asked
+            raise SystemExit(0)
+        argv = _without_login_(argv, args.claude_login)  # the run in the background opens --think, not a second login
     if not args.fg and READY_FD not in os.environ and sys.stdout.isatty():
         raise SystemExit(_detach_(argv))
     origin = "--data" if args.data is not None else cls.__data_origin__(args)

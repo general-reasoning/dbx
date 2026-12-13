@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **hyp --think: a handoff from a --dir spelled in another case.** On macOS
+  `--dir ~/think` is the repository git calls `~/THINK`; the handoff's
+  `git add` was given `../think/...`, outside it, and failed. The repository
+  is now spelled as `--dir` is.
+- **`--claude-login` goes on to open `--think`.** Logged in, it opens the
+  window instead of exiting; the Claude Code session for Remote Control's
+  one-time questions opens only on a yes (default no -- the cloud handoff,
+  the default, does not need them).
+- **`--claude-login` says where the login goes.** `--help`, HYP.md and the
+  window's not-logged-in hint give `hyp --think --dir DIR --claude-login`: the
+  login is kept in DIR/.claude, so it takes the same `--dir` as the runs.
 - **`hyp --docs` is now `hyp --think`.** Same mode, new flag name; `--docs` is gone.
 
 ### Fixed

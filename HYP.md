@@ -29,7 +29,7 @@ hyp --journal exec                              # every dbx.exec command, labele
 hyp --journal exec --filter 'success=False'     #   only those that failed
 
 hyp --think                   # the .md and .pdf files under the current directory (or --dir DIR)
-hyp --think --claude-login    # once: log in the Claude Code that hyp's Claude sessions run
+hyp --think --dir DIR --claude-login   # once per DIR: log in the Claude Code of DIR's sessions, in DIR/.claude
 
 hyp                          # a small demo set of texts, to try the interface
 ```
@@ -377,8 +377,10 @@ change nothing.
 `claude -p` call, so a Claude subscription covers it; no API key is needed.
 hyp keeps its own Claude Code login per directory (its `.claude`, or
 `--claude-config-dir`), so these sessions can use a different account than
-Claude Code elsewhere. Log it in once with `hyp --think --claude-login
-[EMAIL]` -- a claude.ai account, which handing off to the phone needs.
+Claude Code elsewhere. Log it in once with `hyp --think --dir DIR
+--claude-login [EMAIL]`, the same `--dir` as the runs it is for (without
+one, the current directory) -- a claude.ai account, which handing off to the
+phone needs. When a turn says the login expired, run it again.
 
 - **model** (beside the box) switches between the default, `opus`,
   `sonnet` and `haiku`. Under the title: the account, the tokens used and

@@ -1454,13 +1454,19 @@ def test_claude_login_logs_in_hyps_own_claude_code_with_a_claude_ai_account(cli,
     monkeypatch.delenv("HYP_CLAUDE_CONFIG_DIR", raising=False)
     notes = tmp_path / "notes"
     notes.mkdir()
+    detached = []
+    monkeypatch.setattr(app_mod, "_detach_", lambda argv: detached.append(argv) or 0)
+    monkeypatch.setattr(app_mod.sys.stdout, "isatty", lambda: True)
     with pytest.raises(SystemExit) as done:
         app_mod.main(["--think", "--dir", str(notes), "--claude-login", "me@example.com"])
     assert done.value.code == 0
+    assert detached == [["--think", "--dir", str(notes)]], "logged in, it goes on to open --think, and logs in no second time"
     (login,) = [r for r in cli.runs() if r["argv"][:2] == ["auth", "login"]]
     assert login["argv"] == ["auth", "login", "--claudeai", "--email", "me@example.com"], "a claude.ai account, never the Console's"
     assert login["config"] == str(notes / ".claude") and login["cwd"] == os.path.realpath(notes)
     assert "me@example.com · Example Org · team plan" in capsys.readouterr().out, "the login said, as it now is"
+    assert app_mod._without_login_(["--claude-login", "--think"], "") == ["--think"]
+    assert app_mod._without_login_(["--think", "--claude-login=a@b.c"], "a@b.c") == ["--think"]
     with pytest.raises(SystemExit) as done:
         app_mod.main(["--claude-login"])
     assert done.value.code == 2, "nothing to log in: no --think, no --claude-config-dir"
@@ -1902,6 +1908,15 @@ def test_a_cloud_handoff_pushes_the_conversation_and_begins_a_cloud_session_give
     assert "Reply only: Ready." in told
     _until_(lambda: h.pid is None)
     assert h.pid is None, "what began it here is done: the cloud session goes on"
+
+
+def test_the_repository_is_spelled_as_dir_is_on_a_disk_that_ignores_case(tree, github):
+    other = str(tree).swapcase()
+    if not os.path.isdir(other):
+        pytest.skip("this disk tells names by their case")
+    top, remote, branch = claude.repository(other)
+    assert (top, remote, branch) == (os.path.normpath(other), "origin", "main"), \
+        "the files' paths, spelled from --dir, are under it: no git add of ../think/... outside the repository"
 
 
 def test_a_conversation_taken_back_from_the_cloud_has_its_turns_and_its_changes_and_goes_on_here(cli, tree, github, monkeypatch):

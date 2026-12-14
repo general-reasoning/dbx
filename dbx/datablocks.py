@@ -8307,7 +8307,7 @@ class Datablock:
 
         def workdir():
             if not made:
-                made.append(tempfile.mkdtemp(prefix='dbx-ship-'))
+                made.append(databits.staging_dir('dbx-ship-'))       # shared fs, not /tmp
             return made[0]
 
         try:
@@ -8330,6 +8330,7 @@ class Datablock:
                 if 'file' not in self._url_to_fs_(str(src_path))[0].protocol:
                     raise ValueError(f"UNSAFE_ship(pack=True): topic {'/'.join(topic)!r} is at {src_path}, not on a "
                                      f"local filesystem to pack from")
+                databits.ensure_room(workdir(), databits.tree_bytes(src_path), f"UNSAFE_ship(pack=True) of {'/'.join(topic)}")
                 archive = os.path.join(workdir(), os.path.basename(target.rstrip('/')) + PACK_SUFFIX)
                 with tarfile.open(archive, 'w') as tar:
                     for name in sorted(os.listdir(src_path)):

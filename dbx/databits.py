@@ -3245,6 +3245,32 @@ def gitwrkreposetup(revision=None, *, gitrepo=None, reason: str = "", log=None):
         # Clear finder caches so the import machinery sees the new files.
         importlib.invalidate_caches()
 
+def staging_dir(prefix: str) -> str:
+    """A new directory to stage a pack or a shipment in: under `$DBX_STAGING`, by default `$TEAM/.dbx-staging`, on
+    the shared filesystem -- never the local /tmp, whose few GB a workspace's sessions share (packs of 13 GB filled
+    it, and the workspace died) -- and /tmp only without either. Its caller removes it."""
+    root = os.environ.get('DBX_STAGING') or (f"{os.environ['TEAM']}/.dbx-staging" if os.environ.get('TEAM')
+                                             else tempfile.gettempdir())
+    os.makedirs(root, exist_ok=True)
+    return tempfile.mkdtemp(prefix=prefix, dir=root)
+
+
+def tree_bytes(path: str) -> int:
+    """The bytes of the files under *path* (or of *path*, a file), links not followed."""
+    if not os.path.isdir(path):
+        return os.lstat(path).st_size
+    return sum(os.lstat(os.path.join(d, f)).st_size for d, _, fs in os.walk(path) for f in fs)
+
+
+def ensure_room(directory: str, need: int, what: str) -> None:
+    """Refuse, before writing *need* bytes of *what* into *directory*, when its filesystem has less than that and
+    a GiB to spare."""
+    free = shutil.disk_usage(directory).free
+    if free < need + 2**30:
+        raise OSError(f"{what}: {need / 2**30:.1f} GiB to stage in {directory}, {free / 2**30:.1f} GiB free there: "
+                      f"free some, or set DBX_STAGING to a filesystem with room")
+
+
 def gitrevision(*, log=_datalog_()):
     repopath = DBX_USE_WORK_REPO if DBX_USE_WORK_REPO is not None else DBX_GIT_REPO
     if repopath is not None:

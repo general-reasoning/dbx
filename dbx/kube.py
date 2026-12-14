@@ -65,6 +65,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -930,7 +931,9 @@ def _send_pack_(c: KubeCluster, plan: dict) -> dict:
     again = _pack_plan_(c, plan['src'], plan['target'], {})['digest']
     if again != plan['digest']:
         raise RuntimeError(f"{plan['src']} changed while launching (digest {plan['digest']} -> {again}): launch again")
-    with tempfile.TemporaryDirectory(prefix='dbx-pack-') as tmp:
+    tmp = databits.staging_dir('dbx-pack-')
+    try:
+        databits.ensure_room(tmp, databits.tree_bytes(plan['src']), f"pack {plan['src']}")
         local = os.path.join(tmp, os.path.basename(plan['archive']))
         with tarfile.open(local, 'w:gz', compresslevel=1) as tar:
             for rel, _, _ in _pack_walk_(plan['src']):
@@ -945,6 +948,8 @@ def _send_pack_(c: KubeCluster, plan: dict) -> dict:
             if not fs.exists(rpath):
                 raise
             fs.rm(partial)                                          # another launch put the same tree there first
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return dict(target=plan['target'], archive=plan['archive'], digest=plan['digest'], uploaded=True, bytes=size)
 
 

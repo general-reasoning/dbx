@@ -1911,7 +1911,7 @@ def shown_tag(tag: str) -> str:
 
 
 # What `UNSAFE_ship(pack=True)` sends a directory topic as, beside its target: one uncompressed tar of its contents,
-# unpacked into the target by the first `valid_topic` there (`Datablock._unpack_shipped_`).
+# unpacked into the target by the first `path` asked for it there (`Datablock._unpacked_`).
 PACK_SUFFIX = '.dbx-pack.tar'
 
 
@@ -3589,9 +3589,7 @@ class Datablock:
     def valid_topic(self, *topicpath):
         """Validity of one topic, or of a whole group."""
         topicpath = self._normtopic_(topicpath)
-        path = self.path(*topicpath)
-        if isinstance(path, str):
-            self._unpack_shipped_(path)
+        path = self.path(*topicpath)                    # unpacks a directory shipped there packed
         valid = self.valid_path(path)
         if valid and not self.is_topicgroup(*topicpath):
             subdirs = getattr(self._topicnode_(*topicpath), 'subdirs', None)
@@ -5325,9 +5323,9 @@ class Datablock:
 
         With *pack*, a directory topic goes as one archive, `<target>` + `PACK_SUFFIX`,
         for a link where every file costs a round trip (SFTP). Nothing runs where it
-        lands, so it is unpacked there by the first dbx process that checks the topic
-        at that path (`valid_topic`): a datablock of the same identity on that lake,
-        say a build there. Until then the topic is not there.
+        lands, so it is unpacked there by the first dbx process that asks for the topic's
+        path there (`path`, which `valid_topic` and every reader go through): a datablock
+        of the same identity on that lake, say a build there. Until then the topic is not there.
 
         While it ships, this datablock is locked shared and each place it ships
         to exclusive (`dbx.db`): a target laid out as this datablock is -- the
@@ -6356,14 +6354,22 @@ class Datablock:
                     if bare and isinstance(res, str):
                         fs = self.fs
                         res = fs._strip_protocol(res)
-                    return res
+                    return self._unpacked_(res, ensure_dirpath)
 
-        return self.__path__(
+        return self._unpacked_(self.__path__(
             *topicpath,
             ensure_dirpath=ensure_dirpath,
             bare=bare,
             local=local,
-        )
+        ), ensure_dirpath)
+
+    def _unpacked_(self, path, ensure_dirpath: bool):
+        """*path*, a topic's, with a directory shipped there packed (`UNSAFE_ship(pack=True)`) unpacked into it first:
+        whatever reads a topic asks `path` for it, and no reader -- a backend listing it, a validity check -- is to
+        find its archive beside it instead of its files. A path asked for to write (*ensure_dirpath*) is left as is."""
+        if isinstance(path, str) and not ensure_dirpath:
+            self._unpack_shipped_(path)
+        return path
 
     def ls(self, *topicpath, detail=False, local: bool = False):
         """List the contents at `.path(*topicpath)` using *fsspec*.

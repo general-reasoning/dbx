@@ -40,7 +40,7 @@ import yaml
 
 from . import layout, mediaview, store, topicview
 from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
-from .docview import DocViewer, MarkdownDoc, Message
+from .thinkview import DocViewer, MarkdownDoc, Message
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
@@ -664,8 +664,10 @@ def entry(row):
     url = row.get("journal_entry_path", "")
     read = {c: t for c in SIDE_FILES if c in row and (t := _side_file_(c, row[c], url, row=row))}
     sides = {c: shown.replace("\\", "") if c in DESLASHED else shown for c, (shown, _) in read.items()}
+    hidden = set()
     if "manifest" in sides:
         sides.pop("spec", None)  # the manifest's spec is all of it, the nested datablocks the same way
+        hidden.add("spec")  # nor shown as a row: its recorded text, unread
     # The note, inline or in a side file of its own: shown as its text.
     note = row.get("note")
     if isinstance(note, str) and (t := _side_file_("note", note, url)):
@@ -688,10 +690,10 @@ def entry(row):
             return str(note).rstrip().split("\n")
         if c == "description":
             return str(v).rstrip().split("\n")
-        return [str(v)]
+        return str(v).rstrip().split("\n")
 
     cols = [c for c in HEAD_COLUMNS if c in row] + [c for c in row if c not in HEAD_COLUMNS + TAIL_COLUMNS]
-    cols = [c for c in cols if c not in sides and c not in DICT_SECTIONS and c != "note"]
+    cols = [c for c in cols if c not in sides and c not in hidden and c not in DICT_SECTIONS and c != "note"]
     if note is not None:
         after = next((c for c in NOTE_AFTER if c in cols), None)
         cols.insert(cols.index(after) + 1 if after else len(cols), "note")
@@ -912,6 +914,14 @@ def exec_entry(row, lake):
 # either, starting with a dot.
 PIPELINES = ".pipelines"
 EXEC = ".exec"
+
+
+class _DataViewer_(DocViewer):
+    """A json or yaml file of a datablock, laid out: a `DocViewer` that one picked from the same list takes the place of,
+    as a picture or a video does."""
+
+    def close(self):
+        """Nothing to let go of: the file was read whole."""
 
 
 def anchor_of(journal):
@@ -2702,7 +2712,7 @@ class HypDbxJournal(Hyp):
             dirs = mediaview.topics(_entry_(window.row))
         except Exception:
             dirs = []
-        return dicts + [(f"{name}/ …   pictures and videos", (MEDIA, name)) for name, _ in dirs]
+        return dicts + [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, _ in dirs]
 
     def _view_(self, row, picked):
         """A `view` item picked: its DATADICTs laid out, or a DATADIR's files listed to pick one from, at the mouse.
@@ -2714,20 +2724,32 @@ class HypDbxJournal(Hyp):
             return self._open_datadicts_(row, picked)
         name = picked[1]
         pos = pygame.mouse.get_pos()
-        self.status = f"listing the pictures and videos of {name} …"
+        self.status = f"listing the pictures, videos and data files of {name} …"
         self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
                        lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,
-                                                     empty=f"{name} holds no picture or video", pinned=True))
+                                                     empty=f"{name} holds no picture, video or data file", pinned=True),
+                       # said at the mouse, where the list was asked for: the status line is under the windows
+                       failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}",
+                                                           pinned=True))
 
     def _open_media_(self, row, path):
-        """Open the picture or video at *path* -- a file of *row*'s datablock -- in a window over the one it was asked from.
+        """Open the picture, video or data file at *path* -- a file of *row*'s datablock -- in a window over the one it
+        was asked from: a json or yaml laid out as a DATADICT is, keys as tables and arrays as plots.
 
         One picked while another is open takes its place, rather than piling
         up: the list it was picked from stays open, to look at one after
         another.
         """
-        if self.viewers and isinstance(self.viewers[-1], mediaview.MediaViewer):
+        if self.viewers and isinstance(self.viewers[-1], (mediaview.MediaViewer, _DataViewer_)):
             self.viewers.pop().close()  # its decoder and the file it read from go with it
+        if mediaview.kind(path) == "data":
+            window = _DataViewer_(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                                  "keys as tables; arrays plotted against their <prefix>_step")
+            self.push_viewer(window)
+            self.run_async(lambda: topicview.file_document(_entry_(row), path),
+                           lambda got: window.set_doc(MarkdownDoc(got[0], images=got[1])),
+                           failed=lambda line: window.set_doc(Message(line)))
+            return
         window = mediaview.MediaViewer(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                                        sub=f"reading {posixpath.basename(path)} …")
         self.push_viewer(window)

@@ -58,7 +58,8 @@ def entry(tmp_path):
 def test_what_a_file_is_viewed_as_is_read_from_its_suffix():
     assert mediaview.kind('a/b/c.JPG') == 'picture' and mediaview.kind('x.png') == 'picture'
     assert mediaview.kind('x.mp4') == 'video' and mediaview.kind('a/x.mov') == 'video'
-    assert mediaview.kind('x.yaml') is None and mediaview.kind('x') is None
+    assert mediaview.kind('x.yaml') == 'data' and mediaview.kind('a/x.json') == 'data'
+    assert mediaview.kind('x.txt') is None and mediaview.kind('x') is None
 
 
 def test_the_datadirs_offered_are_those_declaring_a_picture_or_a_video(entry):

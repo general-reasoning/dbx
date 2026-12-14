@@ -1,4 +1,4 @@
-"""hyp --docs' Claude sessions: run through a fake Claude Code CLI, saved in the directory scanned, found again, resumed."""
+"""hyp --think' Claude sessions: run through a fake Claude Code CLI, saved in the directory scanned, found again, resumed."""
 
 import json
 import re
@@ -14,7 +14,7 @@ import numpy as np
 import pygame
 import pytest
 
-from hyp import claude, docs, docview
+from hyp import claude, think, thinkview
 from hyp.app import Worker
 from hyp.engine import Engine
 from hyp.store import Store
@@ -225,7 +225,7 @@ def test_a_session_is_saved_as_one_markdown_and_resumed_from_it(cli, tree, monke
     s.send("First question")
     url = s.save()
     assert os.path.dirname(url) == str(tree / "sessions") and os.listdir(tree / "sessions") == [os.path.basename(url)]
-    fields, body = docview.front_matter(open(url).read())
+    fields, body = thinkview.front_matter(open(url).read())
     assert claude.is_session(fields) and fields["session"] == s.id and fields["title"] == "First question"
     assert fields["model"] == "claude-opus-5-5" and "## You" in body and "First answer." in body
 
@@ -237,7 +237,7 @@ def test_a_session_is_saved_as_one_markdown_and_resumed_from_it(cli, tree, monke
     assert argv[argv.index("--resume") + 1] == s.id
     again.save()
     text = open(url).read()
-    assert text.count("First answer.") == 1 and "Second answer." in text and docview.front_matter(text)[0]["title"] == "First question"
+    assert text.count("First answer.") == 1 and "Second answer." in text and thinkview.front_matter(text)[0]["title"] == "First question"
 
 
 def test_a_failed_or_cancelled_turn_is_not_kept(cli, tree, monkeypatch):
@@ -268,10 +268,10 @@ def test_a_url_directory_gives_claude_no_tools():
 
 
 def test_front_matter_is_read_and_not_drawn():
-    fields, body = docview.front_matter("---\nhyp: claude-session\nsession: abc\n---\n\n# Title\n")
+    fields, body = thinkview.front_matter("---\nhyp: claude-session\nsession: abc\n---\n\n# Title\n")
     assert fields == {"hyp": "claude-session", "session": "abc"} and body.strip() == "# Title"
-    assert [b.kind for b in docview.parse_markdown("---\na: 1\n---\n# T\n")] == ["heading"]
-    assert docview.front_matter("# no front matter\n---\n") == (None, "# no front matter\n---\n")
+    assert [b.kind for b in thinkview.parse_markdown("---\na: 1\n---\n# T\n")] == ["heading"]
+    assert thinkview.front_matter("# no front matter\n---\n") == (None, "# no front matter\n---\n")
 
 
 @pytest.fixture
@@ -284,10 +284,10 @@ def saved(cli, tree, monkeypatch):
 
 def test_a_saved_conversation_is_a_point_a_turn_labeled_by_its_title_and_its_name(saved):
     tree, url = saved
-    found = {d.key: d for d in docs.documents(str(tree), progress=lambda *a: None)}
+    found = {d.key: d for d in think.documents(str(tree), progress=lambda *a: None)}
     assert set(found) == {str(tree / "a.md"), f"{url}#0"}
     d = found[f"{url}#0"]
-    assert d.extra["kind"] == docs.TURN and d.extra["path"] == url and d.extra["turn"] == 0
+    assert d.extra["kind"] == think.TURN and d.extra["path"] == url and d.extra["turn"] == 0
     assert d.summary == "What is alpha? › What is alpha?", "its conversation's title, then its name: its first words, till Claude names it"
     assert "An answer." in d.embed and "link" not in d.extra
 
@@ -297,7 +297,7 @@ def app(saved, monkeypatch):
     from hyp.app import Worker
 
     tree, url = saved
-    a = docs.HypDocs(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir="sessions"))
+    a = think.HypThink(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir="sessions"))
     a.run_async = lambda fn, then: then(fn())
     a.refreshed = 0
     a.settings["sessions on remote"] = False  # on, by default: the tests of handing off turn it on
@@ -308,7 +308,7 @@ def app(saved, monkeypatch):
         return True
 
     a.engine = NS(refresh=refresh, snapshot=lambda: a.snap, shards={}, shattered={})
-    found = docs.documents(str(tree), progress=lambda *a: None)
+    found = think.documents(str(tree), progress=lambda *a: None)
     a.snap = NS(positions=np.array([0.1 + 0.1j, -0.4 + 0.2j]), summaries=[d.summary for d in found],
                 texts=[d.text for d in found], neighbors=np.array([[1], [0]]), points=[dict(d.extra) for d in found])
     monkeypatch.setenv("FAKE_REPLY", "Reply one.")
@@ -317,7 +317,7 @@ def app(saved, monkeypatch):
 
 def _snap_of_(tree, **kw):
     """The disk's points as the source gives them from the files under *tree*: positions none to speak of."""
-    found = docs.documents(str(tree), progress=lambda *a: None, **kw)
+    found = think.documents(str(tree), progress=lambda *a: None, **kw)
     return NS(positions=np.zeros(len(found), dtype=complex), summaries=[d.summary for d in found], texts=[d.text for d in found],
               neighbors=np.zeros((len(found), 0), dtype=int), points=[{"key": d.key, **d.extra} for d in found])
 
@@ -369,7 +369,7 @@ def test_a_window_closed_unused_saves_nothing(app, saved):
 
 def test_a_click_on_a_saved_session_resumes_it_where_it_was_saved(app, saved, cli):
     _, url = saved
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.__click_point__(i, 0.0)
     window = app.center
     assert isinstance(window, claude.ClaudeWindow) and window.session.md_url == url and window.session.resumable
@@ -390,7 +390,7 @@ def test_what_is_typed_reaches_the_session_wherever_the_mouse_is(app, monkeypatc
 
 def test_a_turn_that_fails_says_why_and_gives_the_text_back(app, monkeypatch):
     monkeypatch.setenv("FAKE_FAIL", "Not logged in · Please run /login")
-    app.run_async = docs.HypDocs.run_async.__get__(app)  # on its thread, as in the app
+    app.run_async = think.HypThink.run_async.__get__(app)  # on its thread, as in the app
     app.open_claude()
     window = app.center
     _type_(window, "Hello")
@@ -409,9 +409,9 @@ def test_claude_dir_must_be_a_scanned_directory_under_dir(rel, ok):
     assert (app_mod._unscanned_(rel) is None) == ok
     if not ok:
         with pytest.raises(SystemExit):
-            app_mod.main(["--docs", "--claude-dir", rel])
+            app_mod.main(["--think", "--claude-dir", rel])
     with pytest.raises(SystemExit):
-        app_mod.main(["--claude-dir", "sessions"])  # with --docs only
+        app_mod.main(["--claude-dir", "sessions"])  # with --think only
 
 
 def test_a_session_is_embedded_whole_and_no_document_by_its_front_matter(tree):
@@ -420,11 +420,11 @@ def test_a_session_is_embedded_whole_and_no_document_by_its_front_matter(tree):
     s = claude.Session(str(tree))
     s.turns = [("question", long + "the end of it")]
     url = s.save()
-    found = {d.key: d for d in docs.documents(str(tree), progress=lambda *a: None)}
+    found = {d.key: d for d in think.documents(str(tree), progress=lambda *a: None)}
     assert found[str(tree / "fm.md")].embed == "fm.md\n\n# Body" , "front matter is not embedded"
     session = found[f"{url}#0"]
     assert session.embed.endswith("the end of it") and s.id not in session.embed and "hyp:" not in session.embed
-    assert len(session.text) <= docs.TEXT_CHARS, "what the point keeps to show is as any document's"
+    assert len(session.text) <= think.TEXT_CHARS, "what the point keeps to show is as any document's"
 
 
 class CountingEmbedder:
@@ -443,7 +443,7 @@ class CountingEmbedder:
 
 def test_a_long_text_is_embedded_a_piece_at_a_time_and_a_short_one_as_it_was():
     base = CountingEmbedder()
-    emb = docs.ChunkedEmbedder(base, chunk=100)
+    emb = think.ChunkedEmbedder(base, chunk=100)
     short = "name.md\n\n" + "a" * 100
     assert np.array_equal(emb([short]), base([short])), "one piece: the base's own vector"
     assert emb.name == base.name, "so a corpus is not embedded again"
@@ -466,7 +466,7 @@ def test_a_refresh_embeds_what_changed_and_nudges_the_layout_from_where_it_was(t
     from test_hyp_engine import EchoSummarizer, quiet
 
     texts = {f"k{i}": f"text {i}" for i in range(6)}
-    source = lambda progress: [docs.Doc(key=k, text=t, embed=t, summary=k) for k, t in texts.items()]
+    source = lambda progress: [think.Doc(key=k, text=t, embed=t, summary=k) for k, t in texts.items()]
     rng = np.random.default_rng(0)
     embedder = type("Random", (), {"name": "fake:rand", "prepare": lambda self, progress=print: None,
                                    "__call__": lambda self, ts: rng.normal(size=(len(ts), 8)).astype(np.float32)})()
@@ -583,7 +583,7 @@ def _click_title_(window):
 
 def test_a_sessions_title_is_edited_in_its_window_and_relabels_its_point(app, saved):
     tree, url = saved
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.__click_point__(i, 0.0)
     window = app.center
     app.draw(0)
@@ -596,9 +596,9 @@ def test_a_sessions_title_is_edited_in_its_window_and_relabels_its_point(app, sa
     refreshed = app.refreshed
     window.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"))
     assert window.naming is None and app.refreshed == refreshed + 1, "filed at once"
-    fields, body = docview.front_matter(open(url).read())
+    fields, body = thinkview.front_matter(open(url).read())
     assert fields["title"] == "Alpha, explained" and body.lstrip().startswith("# Claude · Alpha, explained")
-    found = {d.key: d for d in docs.documents(str(tree), progress=lambda *a: None)}
+    found = {d.key: d for d in think.documents(str(tree), progress=lambda *a: None)}
     first = found[f"{url}#0"]
     assert first.summary == "Alpha, explained › What is alpha?" and first.extra["updated"] == fields["updated"]
 
@@ -625,12 +625,12 @@ def test_a_title_given_before_any_turn_waits_for_the_first(app, saved):
     _type_(window, "Hello")
     app.drain(0)
     (md,) = os.listdir(tree / "sessions")
-    assert docview.front_matter((tree / "sessions" / md).read_text())[0]["title"] == "named"
+    assert thinkview.front_matter((tree / "sessions" / md).read_text())[0]["title"] == "named"
 
 
 def test_a_sessions_point_is_dated_by_its_last_turn(app, saved):
     _, url = saved
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.snap.points[i]["updated"] = "2026-10-20T08:15:42"
     assert app.__point_datetime__(i) == "2026-10-20 08:15"
 
@@ -667,7 +667,7 @@ def test_a_text_typed_on_empty_disk_is_asked_of_claude_in_a_new_session(app, sav
 
 
 def test_a_right_click_on_a_document_can_ask_claude_about_it(app, saved):
-    from hyp.docs import TilePicker
+    from hyp.think import TilePicker
 
     tree, _ = saved
     i = next(k for k, p in enumerate(app.snap.points) if p["path"].endswith("a.md"))
@@ -682,11 +682,11 @@ def test_a_right_click_on_a_document_can_ask_claude_about_it(app, saved):
 
 
 def test_a_point_with_no_file_shows_its_text_and_reads_nothing(app, monkeypatch):
-    monkeypatch.setattr(docs, "load", lambda *a: pytest.fail("no file to load"))
+    monkeypatch.setattr(think, "load", lambda *a: pytest.fail("no file to load"))
     app.snap.points[0] = {"key": None}
     app.snap.texts[0] = "Yep"
     app.place(0, "center")
-    assert isinstance(app.center.doc, docview.MarkdownDoc)
+    assert isinstance(app.center.doc, thinkview.MarkdownDoc)
 
 
 def _key_(window, key, mod=0):
@@ -732,7 +732,7 @@ def test_a_new_session_is_titled_from_nothing_not_its_start_time(app):
 
 
 def test_a_long_title_scrolls_to_keep_the_cursor_in_view():
-    from hyp.docview import LineEdit
+    from hyp.thinkview import LineEdit
 
     pygame.font.init()
     font, surf = pygame.font.Font(None, 18), pygame.Surface((400, 40))
@@ -875,7 +875,7 @@ def test_a_first_click_on_the_title_places_the_cursor_where_it_lands(app):
 
 
 def test_a_layouts_text_reads_back_as_written():
-    from hyp.docview import MarkdownDoc
+    from hyp.thinkview import MarkdownDoc
 
     pygame.font.init()
     doc = MarkdownDoc("# Title\n\nA paragraph long enough to wrap onto a second line here.\n\n```\nx = 1\ny = 2\n```\n")
@@ -919,7 +919,7 @@ def test_a_drag_off_the_text_still_pans(app):
     i = next(k for k, p in enumerate(app.snap.points) if p["path"].endswith("a.md"))
     app.place(i, "center")
     window = app.center
-    window.set_doc(docview.MarkdownDoc("# Alpha\n"))
+    window.set_doc(thinkview.MarkdownDoc("# Alpha\n"))
     app.draw(0)
     empty = (window.body.right - 20, window.body.bottom - 20)
     window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=empty))
@@ -928,7 +928,7 @@ def test_a_drag_off_the_text_still_pans(app):
 
 def test_a_turn_is_embedded_by_what_was_asked_and_answered_not_its_file_title_or_markup(saved):
     tree, url = saved
-    d = {d.key: d for d in docs.documents(str(tree), progress=lambda *a: None)}[f"{url}#0"]
+    d = {d.key: d for d in think.documents(str(tree), progress=lambda *a: None)}[f"{url}#0"]
     assert d.embed == "What is alpha?\n\nAn answer.", "the question first: what each piece is embedded under"
 
 
@@ -944,7 +944,7 @@ def test_reembed_embeds_all_afresh_and_drops_what_the_source_no_longer_gives(tmp
     from test_hyp_engine import EchoSummarizer
 
     texts = {f"k{i}": f"text {i}" for i in range(6)}
-    source = lambda progress: [docs.Doc(key=k, text=t, embed=t, summary=k) for k, t in texts.items()]
+    source = lambda progress: [think.Doc(key=k, text=t, embed=t, summary=k) for k, t in texts.items()]
     calls = []
     rng = np.random.default_rng(0)
 
@@ -1109,7 +1109,7 @@ def _right_click_title_(app, window):
 
 
 def test_a_right_click_on_a_title_bar_moves_the_window_and_the_center_expands_it(app):
-    from hyp.docs import TilePicker
+    from hyp.think import TilePicker
 
     app.open_claude()
     window = app.center
@@ -1291,10 +1291,10 @@ def test_the_preview_splits_the_window_renders_as_written_and_its_bar_moves(app,
 
 
 def test_the_preview_renders_mermaid(app, monkeypatch):
-    from hyp import docview
+    from hyp import thinkview
 
     asked = []
-    monkeypatch.setattr(docview.Mermaid, "state", lambda self, source: asked.append(source) or "pending")
+    monkeypatch.setattr(thinkview.Mermaid, "state", lambda self, source: asked.append(source) or "pending")
     app.open_note("A diagram:\n\n```mermaid\ngraph TD; A-->B\n```\n")
     window = app.center
     window.toggle_preview()
@@ -1346,7 +1346,7 @@ def test_what_claude_code_asks_only_once_is_said_not_answered(cli, tree, monkeyp
 def test_the_remote_button_saves_hands_off_shows_the_qr_and_take_back_writes_the_phones_turns_into_the_md(app, saved, monkeypatch):
     _, url = saved
     monkeypatch.setenv("FAKE_PHONE", PHONE)
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.__click_point__(i, 0.0)
     window = app.center
     _type_(window, "One more here")
@@ -1370,7 +1370,7 @@ def test_a_session_closed_goes_to_the_phone_and_reopened_comes_back(app, saved, 
     _, url = saved
     monkeypatch.setenv("FAKE_PHONE", PHONE)
     app.settings["sessions on remote"] = True
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.__click_point__(i, 0.0)
     window = app.center
     _type_(window, "Last word here")
@@ -1396,7 +1396,7 @@ def test_a_session_with_no_turn_is_closed_not_handed_off(app):
 
 def test_reopened_what_was_said_elsewhere_since_its_save_comes_in_without_a_handoff(app, saved, tmp_path):
     _, url = saved
-    sid = docview.front_matter(open(url).read())[0]["session"]
+    sid = thinkview.front_matter(open(url).read())[0]["session"]
     home = tmp_path / "claude-config" / "projects" / "here"
     home.mkdir(parents=True)
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))  # after the save
@@ -1406,7 +1406,7 @@ def test_reopened_what_was_said_elsewhere_since_its_save_comes_in_without_a_hand
         {"type": "user", "timestamp": at, "message": {"role": "user", "content": "From a terminal, later"}},
         {"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": [{"type": "text", "text": "Noted."}]}},
     ]) + "\n")
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.__click_point__(i, 0.0)
     window = app.center
     assert window.session.turns == [("From a terminal, later", "Noted.")], "only what is newer than the save"
@@ -1455,7 +1455,7 @@ def test_claude_login_logs_in_hyps_own_claude_code_with_a_claude_ai_account(cli,
     notes = tmp_path / "notes"
     notes.mkdir()
     with pytest.raises(SystemExit) as done:
-        app_mod.main(["--docs", "--dir", str(notes), "--claude-login", "me@example.com"])
+        app_mod.main(["--think", "--dir", str(notes), "--claude-login", "me@example.com"])
     assert done.value.code == 0
     (login,) = [r for r in cli.runs() if r["argv"][:2] == ["auth", "login"]]
     assert login["argv"] == ["auth", "login", "--claudeai", "--email", "me@example.com"], "a claude.ai account, never the Console's"
@@ -1463,7 +1463,7 @@ def test_claude_login_logs_in_hyps_own_claude_code_with_a_claude_ai_account(cli,
     assert "me@example.com · Example Org · team plan" in capsys.readouterr().out, "the login said, as it now is"
     with pytest.raises(SystemExit) as done:
         app_mod.main(["--claude-login"])
-    assert done.value.code == 2, "nothing to log in: no --docs, no --claude-config-dir"
+    assert done.value.code == 2, "nothing to log in: no --think, no --claude-config-dir"
 
 
 def test_remote_controls_consent_where_asked_is_accepted_as_what_was_asked_for(cli, tree, monkeypatch):
@@ -1479,7 +1479,7 @@ def test_remote_controls_consent_where_asked_is_accepted_as_what_was_asked_for(c
 
 def test_a_conversation_handed_off_before_goes_as_a_fresh_copy_so_the_phone_has_all_of_it(app, saved, tmp_path):
     _, url = saved
-    sid = docview.front_matter(open(url).read())[0]["session"]
+    sid = thinkview.front_matter(open(url).read())[0]["session"]
     home = tmp_path / "claude-config" / "projects" / "here"
     home.mkdir(parents=True, exist_ok=True)
     old = home / f"{sid}.jsonl"
@@ -1489,7 +1489,7 @@ def test_a_conversation_handed_off_before_goes_as_a_fresh_copy_so_the_phone_has_
         {"type": "system", "subtype": "bridge_status", "sessionId": sid, "url": "https://claude.ai/code/session_01OLD"},
         {"type": "history-suppression", "sessionId": sid, "cause": "restored_owner_mismatch"},
     ]) + "\n")
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.__click_point__(i, 0.0)
     window = app.center
     app.draw(0)
@@ -1499,7 +1499,7 @@ def test_a_conversation_handed_off_before_goes_as_a_fresh_copy_so_the_phone_has_
     text = (home / f"{copy}.jsonl").read_text()
     assert "What is alpha?" in text and "01OLD" not in text and sid not in text, "all of it, its own, no claude.ai session"
     assert "history-suppression" not in text, "its history not kept from the phone"
-    assert docview.front_matter(open(url).read())[0]["session"] == copy, "the markdown follows it"
+    assert thinkview.front_matter(open(url).read())[0]["session"] == copy, "the markdown follows it"
     assert _until_(lambda: window.handoff.url is not None)
     window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=window.remote_button.center))
 
@@ -1583,7 +1583,7 @@ def test_a_conversation_already_broken_is_mended_in_its_copy(cli, tmp_path, monk
 def test_every_session_goes_on_remote_as_hyp_starts_but_one_open_here(app, saved, tmp_path, monkeypatch):
     tree, url = saved
     monkeypatch.setenv("FAKE_PHONE", PHONE)
-    sid = docview.front_matter(open(url).read())[0]["session"]
+    sid = thinkview.front_matter(open(url).read())[0]["session"]
     home = tmp_path / "claude-config" / "projects" / "here"
     home.mkdir(parents=True, exist_ok=True)
     (home / f"{sid}.jsonl").write_text(json.dumps({"type": "user", "uuid": "u1", "sessionId": sid,
@@ -1595,7 +1595,7 @@ def test_every_session_goes_on_remote_as_hyp_starts_but_one_open_here(app, saved
     assert _until_(lambda: handoff.url is not None)
     app.__snapshot_arrived__()
     assert list(app.handoffs) == [sid], "once, as hyp starts: not at every snapshot"
-    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == docs.TURN)
+    i = next(k for k, p in enumerate(app.snap.points) if p["kind"] == think.TURN)
     app.__click_point__(i, 0.0)
     window = app.center
     assert app.handoffs == {} and not handoff.alive(), "opened here: taken back"
@@ -1624,7 +1624,7 @@ def test_a_transcript_is_parted_into_its_turns():
 
 @pytest.fixture
 def turns(cli, tree, tmp_path, monkeypatch):
-    """hyp --docs on a real engine, over a saved session of three turns: Claude's naming of their questions, faked and recorded."""
+    """hyp --think on a real engine, over a saved session of three turns: Claude's naming of their questions, faked and recorded."""
     s = claude.Session(str(tree))
     for q in ("What is alpha?", "How does beta relate to it?", "And gamma, finally?"):
         monkeypatch.setenv("FAKE_REPLY", " ".join([f"About {q.split()[-1]}"] * 400))  # long: the transcript scrolls
@@ -1641,13 +1641,13 @@ def turns(cli, tree, tmp_path, monkeypatch):
     data = tmp_path / "data"
     args = NS(dir=str(tree), claude_dir="", data=str(data))
     embedder = HashEmbedder()
-    engine = Engine(Store(str(data)), embedder, EchoSummarizer(), source=docs.HypDocs.__source__(args))
+    engine = Engine(Store(str(data)), embedder, EchoSummarizer(), source=think.HypThink.__source__(args))
     engine.start(quiet)
-    a = docs.HypDocs(engine=engine, worker=Worker(), args=args)
+    a = think.HypThink(engine=engine, worker=Worker(), args=args)
     a.run_async = lambda fn, then: then(fn())
     a.settings["sessions on remote"] = False
     a.on_snapshot(engine.snapshot(), None, 0.0)
-    session = next(n for n, p in enumerate(a.snap.points) if p.get("kind") == docs.TURN and p["turn"] == 0)
+    session = next(n for n, p in enumerate(a.snap.points) if p.get("kind") == think.TURN and p["turn"] == 0)
     return NS(app=a, url=url, asked=asked, embedder=embedder, data=data, session=session, n=len(a.snap.points))
 
 
@@ -1692,7 +1692,7 @@ def test_web_access_is_a_setting_kept_with_the_corpus_and_turned_on_for_the_next
     app._toggle_setting_("web access")
     assert window.session.web and "web access on" in app.status
     assert json.loads((data / "settings.json").read_text()) == {"web access": True}
-    again = docs.HypDocs(engine=None, worker=app.worker, args=app.args)
+    again = think.HypThink(engine=None, worker=app.worker, args=app.args)
     assert again.settings["web access"] is True, "kept with the corpus"
 
 
@@ -1756,7 +1756,7 @@ def test_a_branch_whose_parent_is_gone_shows_its_own_turns_and_says_so(three, tr
     assert lost.lost == three.md_url and lost.path() == [("date", "seen:apple|date")]
     assert f"A branch of {three.md_url}, which cannot be read" in claude.ClaudeWindow(lost, lambda w, t: None)._transcript_()
     lost.save()
-    assert claude.parent_url(lost.md_url, docview.front_matter(open(lost.md_url).read())[0]) == three.md_url, "the link kept"
+    assert claude.parent_url(lost.md_url, thinkview.front_matter(open(lost.md_url).read())[0]) == three.md_url, "the link kept"
 
 
 def test_a_turn_counts_as_claude_code_records_prompts(cli):
@@ -1776,7 +1776,7 @@ def test_a_turn_counts_as_claude_code_records_prompts(cli):
 
 
 def test_every_turn_is_a_point_joined_to_the_one_before_and_a_click_goes_on_from_it(three, cli, tree, monkeypatch):
-    a = docs.HypDocs(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir=""))
+    a = think.HypThink(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir=""))
     a.run_async = lambda fn, then: then(fn())
     a.settings["sessions on remote"] = False
     a.snap = _snap_of_(tree)
@@ -1791,7 +1791,7 @@ def test_every_turn_is_a_point_joined_to_the_one_before_and_a_click_goes_on_from
     assert window.session.above.md_url == url and window.session.fork == 2 and not window.session.resumable
     assert "banana" in window._transcript_() and "cherry" not in window._transcript_(), "up to the turn clicked"
     a._close_(window)
-    assert len(docs.documents(str(tree), progress=lambda *x: None)) == 4, "closed unasked: no branch kept"
+    assert len(think.documents(str(tree), progress=lambda *x: None)) == 4, "closed unasked: no branch kept"
     a.__click_point__(last, 0.0)
     assert a._claude_window_().session.md_url == url and a._claude_window_().session.resumable, "its last: the branch itself"
 
@@ -1829,7 +1829,7 @@ def test_a_branch_of_a_branch_is_joined_to_the_turn_it_goes_on_from_whichever_fi
 def test_turns_not_yet_named_are_named_by_claude_in_the_background_and_relabeled(turns):
     a = turns.app
     _settle_(a)
-    labels = sorted(a.snap.summaries[k] for k, p in enumerate(a.snap.points) if p.get("kind") == docs.TURN)
+    labels = sorted(a.snap.summaries[k] for k, p in enumerate(a.snap.points) if p.get("kind") == think.TURN)
     assert labels == [f"What is alpha? › Topic 1.{n}" for n in (1, 2, 3)], "named at once, as the points came in, under its title"
     assert "User: What is alpha? || Claude: About alpha?" in turns.asked[0], "each turn by what was asked and answered"
     assert len(turns.asked) == 1 and sorted(json.loads((turns.data / "words.json").read_text()).values()) == [
@@ -1849,7 +1849,7 @@ def test_turns_claude_cannot_name_keep_their_first_words_and_are_not_asked_again
         raise claude.Failed("Claude Code is not logged in")
 
     monkeypatch.setattr(claude, "ask", down)
-    a = docs.HypDocs(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir=""))
+    a = think.HypThink(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir=""))
     a.run_async = lambda fn, then: then(fn())
     a.settings["sessions on remote"] = False
     a.snap = _snap_of_(tree)
@@ -1894,7 +1894,7 @@ def test_a_cloud_handoff_pushes_the_conversation_and_begins_a_cloud_session_give
     h.start()
     assert _until_(lambda: h.url is not None or h.problem is not None) and h.problem is None
     assert h.url == "https://claude.ai/code/session_01FAKEcloud" and s.cloud == "session_01FAKEcloud" and h.qr() is not None
-    assert docview.front_matter(open(s.md_url).read())[0]["cloud"] == "session_01FAKEcloud", "where it went, in its file"
+    assert thinkview.front_matter(open(s.md_url).read())[0]["cloud"] == "session_01FAKEcloud", "where it went, in its file"
     assert github.log().splitlines()[0] == "hyp: What is alpha?, to the cloud", "the conversation pushed first"
     told = next(r["cloud"] for r in cli.runs() if "cloud" in r)
     assert told.startswith(claude.HYP_MARK) and "**You** (turn 1):\n\nWhat is alpha?\n\n**Claude:**\n\nHello there." in told, \
@@ -1961,7 +1961,7 @@ def test_a_cloud_handoff_says_what_is_missing(cli, tree, monkeypatch, setup, sai
 
 def test_docs_hands_off_to_the_cloud_by_default_and_takes_it_back_when_reopened_after_a_restart(app, saved, github, monkeypatch):
     tree, url = saved
-    assert docs.HypDocs.KEPT["hand off to the cloud"] is True
+    assert think.HypThink.KEPT["hand off to the cloud"] is True
     app.settings.update({"hand off to the cloud": True, "sessions on remote": True})
     app.__click_point__(_turn_(app, url, 0), 0.0)
     window = app.center
@@ -1969,7 +1969,7 @@ def test_docs_hands_off_to_the_cloud_by_default_and_takes_it_back_when_reopened_
     assert isinstance(window.handoff, claude.CloudHandoff) and "in the cloud" in app.status
     assert _until_(lambda: window.session.cloud is not None)
 
-    restarted = docs.HypDocs(engine=None, worker=Worker(), args=app.args)  # hyp started again: what it held, gone
+    restarted = think.HypThink(engine=None, worker=Worker(), args=app.args)  # hyp started again: what it held, gone
     restarted.run_async = lambda fn, then: then(fn())
     restarted.engine, restarted.snap = app.engine, app.snap
     restarted.settings.update({"sessions on remote": False, "hand off to the cloud": True})
@@ -1979,7 +1979,7 @@ def test_docs_hands_off_to_the_cloud_by_default_and_takes_it_back_when_reopened_
     assert back.handoff is None and back.note == "1 turn from the cloud", "taken back, as its file said where it was"
     assert back.session.turns[-1] == ("And from the phone?", "Answered in the cloud.")
     assert back.session.cloud == "session_01FAKEcloud" and not back.session.away, "back, its cloud session kept"
-    fields = docview.front_matter(open(url).read())[0]
+    fields = thinkview.front_matter(open(url).read())[0]
     assert (fields["cloud"], fields["away"], fields["cloud_seen"]) == ("session_01FAKEcloud", False, 1)
     assert "Answered in the cloud." in open(url).read()
 
@@ -2021,7 +2021,7 @@ def test_all_to_the_cloud_sends_every_branch_whole_named_from_its_first_turn_to_
     assert "(turn 1):\n\nWhat is alpha?" in branch and "(turn 2):\n\nOr gamma?" in branch and "And beta?" not in branch, \
         "a branch: its parent's turns up to where it goes on from, then its own"
     for f in (url, b.md_url):
-        fields = docview.front_matter(open(f).read())[0]
+        fields = thinkview.front_matter(open(f).read())[0]
         assert fields["cloud"] == "session_01FAKEcloud" and fields["away"] is True
     app.snap = _snap_of_(tree)
     assert "its branch is in the cloud" in app.__point_tooltip__(_turn_(app, url, 0)), "every turn of it says so"
@@ -2039,7 +2039,7 @@ def test_all_to_the_cloud_sends_every_branch_whole_named_from_its_first_turn_to_
     app.all_to_cloud()
     _settle_(app)
     assert len([r for r in cli.runs() if "cloud" in r]) == begun, "sent again: it goes on in its cloud session"
-    assert docview.front_matter(open(url).read())[0]["away"] is True
+    assert thinkview.front_matter(open(url).read())[0]["away"] is True
 
 
 def test_a_turn_cut_short_is_no_turn_of_its_own_in_the_file_or_claude_codes_record(cli):
@@ -2068,7 +2068,7 @@ def test_a_turn_cut_short_is_no_turn_of_its_own_in_the_file_or_claude_codes_reco
     ("Supercalifragilisticexpialidocious, again", "Supercalifragilisticex…"),
 ])
 def test_a_long_conversation_title_is_cut_at_a_word_before_its_turns_names(title, short):
-    assert docs._short_title_(title) == short
+    assert think._short_title_(title) == short
 
 
 @pytest.fixture
@@ -2119,7 +2119,7 @@ def test_both_going_on_the_cloud_turns_come_as_a_branch_which_keeps_the_cloud_se
     assert n == 1 and branch is not None and branch.above.md_url == s.md_url and branch.fork == 1
     assert branch.path() == [("apple", "seen:apple"), ("cherry", "From the phone, meanwhile.")], "going on from where they parted"
     assert branch.cloud == "session_01FAKEcloud" and s.cloud is None, "the cloud session the branch's now"
-    assert docview.front_matter(open(branch.md_url).read())[0]["cloud"] == "session_01FAKEcloud", "and in its file"
+    assert thinkview.front_matter(open(branch.md_url).read())[0]["cloud"] == "session_01FAKEcloud", "and in its file"
     assert s.path() == [("apple", "seen:apple"), ("banana", "seen:apple|banana")], "the Mac's line as it was"
     begun = len([r for r in cli.runs() if "cloud" in r])
     h = claude.CloudHandoff(s)

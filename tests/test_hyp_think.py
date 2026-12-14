@@ -1,4 +1,4 @@
-"""hyp --docs: a directory's markdowns and pdfs, found, read, laid out, and placed in windows on layers of their own."""
+"""hyp --think: a directory's markdowns and pdfs, found, read, laid out, and placed in windows on layers of their own."""
 
 import os
 import sys
@@ -12,7 +12,7 @@ import pytest
 
 pygame = pytest.importorskip("pygame", reason="hyp is the [hyp] extra")
 
-from hyp import docs, docview, poincare
+from hyp import think, thinkview, poincare
 
 pygame.init()
 
@@ -39,18 +39,18 @@ def tree(tmp_path):
 
 
 def test_markdowns_and_pdfs_are_found_and_the_rest_skipped(tree):
-    fs, infos, cut = docs.find_docs(str(tree))
+    fs, infos, cut = think.find_docs(str(tree))
     assert [os.path.relpath(i["name"], tree) for i in infos] == ["a.md", "sub/b.markdown", "sub/c.pdf"]
     assert not cut
 
 
 def test_past_the_limit_the_scan_stops_and_says_so(tree):
-    _, infos, cut = docs.find_docs(str(tree), limit=2)
+    _, infos, cut = think.find_docs(str(tree), limit=2)
     assert len(infos) == 2 and cut
 
 
 def test_a_document_is_labeled_by_its_name_and_embedded_by_its_text(tree):
-    by_name = {d.summary: d for d in docs.documents(str(tree), progress=lambda m: None)}
+    by_name = {d.summary: d for d in think.documents(str(tree), progress=lambda m: None)}
     a = by_name["a.md"]
     assert a.key == str(tree / "a.md") and a.extra["kind"] == "markdown"
     assert a.embed.startswith("a.md\n\n# Alpha") and a.extra["mtime"] == pytest.approx(os.path.getmtime(tree / "a.md"))
@@ -59,13 +59,13 @@ def test_a_document_is_labeled_by_its_name_and_embedded_by_its_text(tree):
 
 def test_an_unchanged_document_is_not_read_again(tree, monkeypatch):
     cache, reads = {}, []
-    real = docs.read_text
-    monkeypatch.setattr(docs, "read_text", lambda fs, info, kind: reads.append(info["name"]) or real(fs, info, kind))
-    docs.documents(str(tree), progress=lambda m: None, cache=cache)
+    real = think.read_text
+    monkeypatch.setattr(think, "read_text", lambda fs, info, kind: reads.append(info["name"]) or real(fs, info, kind))
+    think.documents(str(tree), progress=lambda m: None, cache=cache)
     assert len(reads) == 3
     (tree / "a.md").write_text("# Alpha, longer now\n")
     os.utime(tree / "a.md", (time.time() + 10, time.time() + 10))
-    again = {d.summary: d for d in docs.documents(str(tree), progress=lambda m: None, cache=cache)}
+    again = {d.summary: d for d in think.documents(str(tree), progress=lambda m: None, cache=cache)}
     assert len(reads) == 4 and "longer now" in again["a.md"].text
 
 
@@ -76,7 +76,7 @@ def test_an_unchanged_document_is_not_read_again(tree, monkeypatch):
     ({}, None),
 ])
 def test_modification_times_however_a_filesystem_names_them(info, expected):
-    assert docs._mtime_(info) == expected
+    assert think._mtime_(info) == expected
 
 
 @pytest.mark.parametrize("url, top, name, expected", [
@@ -86,13 +86,13 @@ def test_modification_times_however_a_filesystem_names_them(info, expected):
 ])
 def test_a_remote_documents_url_keeps_its_host(url, top, name, expected):
     """fsspec's unstrip_protocol drops an ssh url's host: the url could not be opened again."""
-    fs = NS(protocol=url.split("://")[0], hyp_prefix=docs._prefix_(url, top))
-    assert docs.url_of(fs, name) == expected
+    fs = NS(protocol=url.split("://")[0], hyp_prefix=think._prefix_(url, top))
+    assert think.url_of(fs, name) == expected
 
 
 def test_the_corpus_is_kept_apart_from_the_directory_scanned(tree):
-    data = docs.HypDocs.__default_data__(NS(dir=str(tree)))
-    assert data.startswith(os.path.join(os.path.expanduser("~"), ".hyp", "docs")) and str(tree) not in data
+    data = think.HypThink.__default_data__(NS(dir=str(tree)))
+    assert data.startswith(os.path.join(os.path.expanduser("~"), ".hyp", "think")) and str(tree) not in data
 
 
 # -- markdown ------------------------------------------------------------------
@@ -125,7 +125,7 @@ graph TD; A-->B;
 
 
 def test_markdown_is_parsed_into_its_blocks():
-    blocks = docview.parse_markdown(MARKDOWN)
+    blocks = thinkview.parse_markdown(MARKDOWN)
     assert [b.kind for b in blocks] == ["heading", "para", "para", "para", "para", "para", "code", "mermaid", "table", "rule"]
     one, nested, first, quoted = blocks[2:6]
     assert (one.prefix, one.indent) == ("•", 1) and (nested.prefix, nested.indent) == ("–", 2)
@@ -135,7 +135,7 @@ def test_markdown_is_parsed_into_its_blocks():
 
 
 def test_a_diagram_without_mmdc_is_shown_as_its_source(tmp_path):
-    doc = docview.MarkdownDoc(MARKDOWN, mermaid=docview.Mermaid(command="", cache=str(tmp_path)))
+    doc = thinkview.MarkdownDoc(MARKDOWN, mermaid=thinkview.Mermaid(command="", cache=str(tmp_path)))
     laid = doc.layout(600, 1.0)
     assert laid.height > 200 and not doc.pending()
 
@@ -148,8 +148,8 @@ def test_a_diagram_is_rendered_by_mmdc_off_the_ui_thread(tmp_path):
                     "out = sys.argv[sys.argv.index('-o') + 1]\n"
                     "pygame.image.save(pygame.Surface((40, 20)), out)\n")
     fake.chmod(0o755)
-    mermaid = docview.Mermaid(command=str(fake), cache=str(tmp_path / "cache"))
-    doc = docview.MarkdownDoc("```mermaid\ngraph TD; A-->B;\n```\n", mermaid=mermaid)
+    mermaid = thinkview.Mermaid(command=str(fake), cache=str(tmp_path / "cache"))
+    doc = thinkview.MarkdownDoc("```mermaid\ngraph TD; A-->B;\n```\n", mermaid=mermaid)
     doc.layout(600, 1.0)
     deadline = time.monotonic() + 30
     while doc.version == 0:  # done() is called once the diagram's state is settled
@@ -164,7 +164,7 @@ def test_a_failed_diagram_says_why(tmp_path):
     fake = tmp_path / "mmdc"
     fake.write_text("#!/bin/sh\necho 'Parse error on line 1' >&2\nexit 1\n")
     fake.chmod(0o755)
-    mermaid = docview.Mermaid(command=str(fake), cache=str(tmp_path / "cache"))
+    mermaid = thinkview.Mermaid(command=str(fake), cache=str(tmp_path / "cache"))
     assert mermaid.render("bad", lambda: None) == "pending"
     deadline = time.monotonic() + 30
     while mermaid.state("bad") == "pending":
@@ -178,7 +178,7 @@ def test_a_failed_diagram_says_why(tmp_path):
 
 def test_a_pdf_is_laid_out_page_under_page_and_drawn(tmp_path):
     _pdf_(tmp_path / "p.pdf", pages=3)
-    doc = docview.PdfDoc((tmp_path / "p.pdf").read_bytes())
+    doc = thinkview.PdfDoc((tmp_path / "p.pdf").read_bytes())
     laid = doc.layout(400, 1.0)
     assert len(doc.tops) == 3 and laid.height >= 3 * (400 - 2 * doc.GAP) * 792 / 612, "as wide as the window, margins aside"
     surf = pygame.Surface((400, 300))
@@ -187,23 +187,23 @@ def test_a_pdf_is_laid_out_page_under_page_and_drawn(tmp_path):
 
 
 def test_the_window_scrolls_both_ways_and_zooms():
-    window = docview.DocWindow("t")
-    window.set_doc(docview.MarkdownDoc("```\n" + "x" * 400 + "\n```\n" + "line\n\n" * 200, mermaid=docview.Mermaid(command="")))
+    window = thinkview.DocWindow("t")
+    window.set_doc(thinkview.MarkdownDoc("```\n" + "x" * 400 + "\n```\n" + "line\n\n" * 200, mermaid=thinkview.Mermaid(command="")))
     surf = pygame.Surface((500, 400))
-    font = pygame.font.SysFont(docview.SANS, 15)
+    font = pygame.font.SysFont(thinkview.SANS, 15)
     window.draw(surf, (0, 0, 500, 400), font, font)
     key = lambda k, mod=0: window.handle(pygame.event.Event(pygame.KEYDOWN, key=k, mod=mod))  # noqa: E731
     key(pygame.K_END)
     assert window.sy == window._size[1] - window.body.height > 0
     key(pygame.K_RIGHT)
-    assert window.sx == docview.SCROLL_PX
+    assert window.sx == thinkview.SCROLL_PX
     key(pygame.K_HOME)
     assert window.sx == window.sy == 0
     key(pygame.K_EQUALS)
-    assert window.zoom == pytest.approx(docview.ZOOM_STEP)
+    assert window.zoom == pytest.approx(thinkview.ZOOM_STEP)
     key(pygame.K_MINUS)
     key(pygame.K_MINUS)
-    assert window.zoom == pytest.approx(1 / docview.ZOOM_STEP)
+    assert window.zoom == pytest.approx(1 / thinkview.ZOOM_STEP)
     key(pygame.K_0)
     assert window.zoom == 1.0
     assert key(pygame.K_ESCAPE) == "close"
@@ -216,9 +216,9 @@ def test_the_window_scrolls_both_ways_and_zooms():
 def app(tree):
     from hyp.app import Worker
 
-    a = docs.HypDocs(engine=None, worker=Worker())
+    a = think.HypThink(engine=None, worker=Worker())
     a.run_async = lambda fn, then: then(fn())
-    found = docs.documents(str(tree), progress=lambda m: None)
+    found = think.documents(str(tree), progress=lambda m: None)
     a.snap = NS(positions=np.array([0.1 + 0.1j, -0.4 + 0.2j, 0.3 - 0.5j]), summaries=[d.summary for d in found],
                 texts=[d.text for d in found], neighbors=np.array([[1], [0], [0]]), points=[dict(d.extra) for d in found])
     return a
@@ -226,7 +226,7 @@ def app(tree):
 
 def test_a_left_click_opens_a_document_in_the_center(app):
     app.__click_point__(0, 0.0)
-    assert app.center is not None and app.center.title == "a.md" and isinstance(app.center.doc, docview.MarkdownDoc)
+    assert app.center is not None and app.center.title == "a.md" and isinstance(app.center.doc, thinkview.MarkdownDoc)
     assert app.layers[-1] == "center"
     app.draw(0)
     assert app.center.rect == app.slot_rect("center")
@@ -235,14 +235,14 @@ def test_a_left_click_opens_a_document_in_the_center(app):
 def test_a_right_click_offers_quarters_halves_and_the_center_as_icons(app):
     app.__context_point__(2, (100, 100))
     picker = app.popup
-    assert isinstance(picker, docs.TilePicker)
-    assert {slot for row in docs.PICKER for slot in row} == {*docs.SLOTS, "center"}
+    assert isinstance(picker, think.TilePicker)
+    assert {slot for row in think.PICKER for slot in row} == {*think.SLOTS, "center"}
     app.draw(0)
     icons = picker._icons_()
     assert icons["top left"].x < icons["top half"].x < icons["top right"].x
     assert icons["top left"].y < icons["left half"].y < icons["bottom left"].y
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=icons["bottom left"].center), 0.0)
-    assert app.popup is None and isinstance(app.tiles["bottom left"].doc, docview.PdfDoc)
+    assert app.popup is None and isinstance(app.tiles["bottom left"].doc, thinkview.PdfDoc)
 
 
 def test_a_click_off_the_icons_places_nothing(app):
@@ -260,7 +260,7 @@ def test_a_right_click_in_the_points_menu_offers_the_placements(app):
     k = [v for _, v in items].index(2)
     row = (menu.list.x + 20, menu.list.y + 4 + k * menu.row_h + menu.row_h // 2)
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=row), 0.0)
-    assert not menu.open and isinstance(app.popup, docs.TilePicker)
+    assert not menu.open and isinstance(app.popup, think.TilePicker)
     app.draw(0)
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.popup._icons_()["center"].center), 0.0)
     assert app.center is not None and app.center.title == app.snap.summaries[2]
@@ -331,7 +331,7 @@ def test_docs_and_dir_are_checked():
     with pytest.raises(SystemExit):
         main(["--dir", "/somewhere"])
     with pytest.raises(SystemExit):
-        main(["--docs", "--journal"])
+        main(["--think", "--journal"])
 
 
 def test_a_click_on_a_layer_brings_it_to_the_front(app):

@@ -74,7 +74,7 @@ def read(fs, path):
 
 
 def document(entry, names=None):
-    """`(markdown, images)`: *entry*'s DATADICTs -- those *names* names, or all -- laid out, for a `docview.MarkdownDoc`;
+    """`(markdown, images)`: *entry*'s DATADICTs -- those *names* names, or all -- laid out, for a `thinkview.MarkdownDoc`;
     `images` the plots, `{name: png}`."""
     fs = entry.pretty._fs_(entry)
     parts, images = [], {}
@@ -92,6 +92,15 @@ def document(entry, names=None):
             continue
         parts += lay_out(data, list(marker.__dict__.get('schema') or {}), name, images)
     return "\n\n".join(parts), images
+
+
+def file_document(entry, path):
+    """`(markdown, images)`: the json or yaml file at *path* of *entry*'s datablock, laid out as a DATADICT is, its
+    keys in its own order -- whatever it holds, with no schema to read it by."""
+    images = {}
+    name = posixpath.basename(path)
+    data = read(entry.pretty._fs_(entry), path)
+    return "\n\n".join([f"## {name}"] + lay_out(data, [], name, images)), images
 
 
 def lay_out(data, order, name, images):

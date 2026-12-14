@@ -417,6 +417,16 @@ class TestPackedWorkdirs:
         subprocess.run(['git', '-C', str(clone), 'checkout', '-q', sha], check=True)
         assert kube._packed_source_('/elsewhere', packs) == '/elsewhere'
 
+    def test_an_unpacked_archive_goes_and_a_launch_finding_its_tree_sends_none(self, cluster, kubectl, tree, remote):
+        run = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'}, pack=True)
+        p = run.record['workdirs'][str(tree)]
+        archive = remote / '.dbx-packs' / os.path.basename(p['archive'])
+        lines = kube._unpack_lines_([dict(archive=str(archive), target=str(remote / 'code'), digest=p['digest'])])
+        subprocess.run(['bash', '-c', '\n'.join(['set -euo pipefail', *lines])], check=True, capture_output=True)
+        assert not archive.exists() and (remote / 'code' / 'data.txt').read_text() == 'abc'
+        again = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'}, pack=True)
+        assert not again.record['workdirs'][str(tree)]['uploaded'] and not archive.exists()
+
     def test_launches_racing_on_one_archive_both_succeed(self, cluster, kubectl, tree, remote, monkeypatch):
         plan = kube._pack_plan_(cluster, str(tree), '/mnt/team/code', {})
         exists = fsspec.implementations.local.LocalFileSystem.exists

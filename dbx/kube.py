@@ -919,6 +919,10 @@ def _pack_plan_(c: KubeCluster, src: str, target: str, options: dict) -> dict:
 def _send_pack_(c: KubeCluster, plan: dict) -> dict:
     """Pack *plan*'s tree and upload it, unless the cluster has its archive already; what was done."""
     fs, rpath = fsspec.core.url_to_fs(c.url(plan['archive']), **c.fsspec_options())
+    tree = fs._strip_protocol(c.url(f"{_pack_tree_(plan)}/.dbx-pack"))
+    if fs.exists(tree):                                 # unpacked by a Job before, which removed the archive
+        print(f"[pack] {os.path.basename(plan['archive'])}: unpacked on {c.name} already", file=sys.stderr, flush=True)
+        return dict(target=plan['target'], archive=plan['archive'], digest=plan['digest'], uploaded=False, bytes=0)
     if fs.exists(rpath):
         print(f"[pack] {os.path.basename(plan['archive'])}: on {c.name} already", file=sys.stderr, flush=True)
         return dict(target=plan['target'], archive=plan['archive'], digest=plan['digest'], uploaded=False,
@@ -999,7 +1003,9 @@ def _unpack_lines_(packs: list) -> list:
     beside it, `.dbx-packs/<target name>-<digest>`, and the target made a link to that tree, under a lock.
 
     A tree in use is never replaced or removed: a Job running from the target when another links it to a newer tree
-    keeps its files, as the older tree stays (removed after a week unused, each Job touching its own). A target that is
+    keeps its files, as the older tree stays (removed after a week unused, each Job touching its own). The archive
+    goes once its tree is there -- a launch finding the tree sends none (`_send_pack_`) -- and archives a week old,
+    and stray uploads a day old, go too. A target that is
     still a directory, from before trees were kept by digest, is moved into `.dbx-packs/` as `<target name>-old-*`.
 
     The lock is a directory, as mkdir is atomic across NFS clients; its holder touches it every minute, and one
@@ -1017,7 +1023,8 @@ def _unpack_lines_(packs: list) -> list:
              '    rm -rf "$2".unpack-* "$2".old-* "$v".unpack-*',
              '    if [ ! -e "$v/.dbx-pack" ]; then',
              '      t="$(mktemp -d "$v.unpack-XXXXXX")"; chmod 755 "$t"',
-             '      tar -xzf "$1" -C "$t"; echo "$3" > "$t/.dbx-pack"; mv -T "$t" "$v"',
+             '      if [ ! -e "$1" ]; then echo "[dbx] $1 is gone and $v not there (unused a week): submit again" >&2; exit 1; fi',
+             '      tar -xzf "$1" -C "$t"; echo "$3" > "$t/.dbx-pack"; mv -T "$t" "$v"; rm -f "$1"',
              '      echo "[dbx] unpacked $1 -> $v"',
              '    fi',
              '    touch "$v"',
@@ -1028,6 +1035,8 @@ def _unpack_lines_(packs: list) -> list:
              '    fi',
              '    find "$d" -mindepth 1 -maxdepth 1 -type d \\( -name "$b-????????????????" -o -name "$b-old-??????" \\) \\',
              '      -mtime +7 ! -path "$v" -exec rm -rf {} + || true',
+             '    find "$(dirname "$1")" -maxdepth 1 -type f \\( -name "*.tar.gz" -mtime +7 -o -name "*.partial-*" -mtime +1 \\) \\',
+             '      -delete 2>/dev/null || true',
              '  )',
              '}']
     return lines + [f"dbx_unpack {shlex.quote(p['archive'])} {shlex.quote(p['target'])} {p['digest']}" for p in packs]

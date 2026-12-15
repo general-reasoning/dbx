@@ -2390,14 +2390,13 @@ class HypDbxJournal(Hyp):
                 show()
 
         def read():
-            path_, options = dashboard.split_location(path, _dbx_().default_storage_options())
             try:
-                with fsspec.open(path_, "r", **options) as f:
-                    return f.read()
+                return dashboard.read(path)
             except Exception as e:
                 from .app import _ssh_diagnosis_
 
-                if diagnosis := _ssh_diagnosis_(path_, options):
+                url, options = dashboard.split_location(path, _dbx_().default_storage_options())
+                if diagnosis := _ssh_diagnosis_(url, options):
                     raise RuntimeError(f"{e} -- {diagnosis}") from e
                 raise
 

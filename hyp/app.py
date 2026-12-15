@@ -2742,7 +2742,7 @@ def main(argv=None):
                               "sessions links to their datablocks and dbx.exec commands, each read from the datalake its row "
                               "names -- a datalake given as a path, on the dashboard's host. Without PATH, and without "
                               "--dashboard too: dbx/DASHBOARD.md under the current directory, else $DBX_DASHBOARD; the "
-                              "dashboard button opens it again. A location -- PATH, $DBX_DASHBOARD, a datalake of the "
+                              "dashboard button opens it again. With DBX_DATALAKE unset, the dashboard's home datalake is the journal's. A location -- PATH, $DBX_DASHBOARD, a datalake of the "
                               "dashboard's header -- may end in its own storage options, `url|key=val;key=val` (quoted), "
                               "over DBX_STORAGE_OPTIONS key by key")
     journal.add_argument("--filter", default=None, metavar="'KEY=PATTERN, ...'",
@@ -2810,6 +2810,17 @@ def main(argv=None):
             args.dashboard = os.path.abspath(os.path.expanduser(args.dashboard))  # before the run in the background
             if not os.path.isfile(args.dashboard):
                 ap.error(f"--dashboard {args.dashboard}: no such file")
+    if args.dashboard and not os.environ.get("DBX_DATALAKE"):
+        # No DBX_DATALAKE: the dashboard's home datalake is the journal's. Its rows' own datalakes are still each row's links'.
+        from .dashboard import home_datalake, read
+
+        try:
+            lake = home_datalake(args.dashboard, read(args.dashboard))
+        except Exception as e:
+            ap.error(f"--dashboard {args.dashboard}: cannot read it for its datalake, DBX_DATALAKE unset: {e}")
+        if not lake:
+            ap.error(f"--dashboard {args.dashboard}: no datalake in its header, and DBX_DATALAKE unset")
+        os.environ["DBX_DATALAKE"] = lake  # for the run in the background too
     if args.filter and args.journal is None:
         ap.error("--filter filters a journal: --journal [ANCHOR] --filter 'key=pattern, ...'")
     if args.journal is not None:

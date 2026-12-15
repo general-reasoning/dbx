@@ -125,3 +125,27 @@ def test_header_lakes_keep_their_options():
     _, _, links = dashboard.links(text)
     got = {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
     assert got["67388d86"] == ("session", "67388d86-aaaa", f"{LAMBDA}|port=2222")
+
+
+def test_home_datalake():
+    assert dashboard.home_datalake("ssh://ws/a/D.md", TEXT) == f"ssh://ws{HOME}"
+    assert dashboard.home_datalake("ssh://ws/a/D.md|port=2", TEXT) == f"ssh://ws{HOME}|port=2"
+    assert dashboard.home_datalake("/a/D.md", TEXT) == HOME
+    assert dashboard.home_datalake("/a/D.md", "# no header") is None
+
+
+def test_cli_datalake_from_dashboard(tmp_path, monkeypatch):
+    from hyp import app
+
+    monkeypatch.setattr(app, "_detach_", lambda argv: 0)
+    monkeypatch.setattr(app.sys.stdout, "isatty", lambda: True)
+    monkeypatch.delenv(app.READY_FD, raising=False)
+    monkeypatch.delenv("DBX_DATALAKE", raising=False)
+    monkeypatch.delenv("DBX_DASHBOARD", raising=False)
+    (tmp_path / "D.md").write_text(TEXT)
+    try:
+        app.main(["--journal", "--dash", str(tmp_path / "D.md")])
+    except SystemExit:
+        pass
+    assert app.os.environ["DBX_DATALAKE"] == HOME
+    monkeypatch.delenv("DBX_DATALAKE")

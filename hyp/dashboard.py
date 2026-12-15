@@ -46,6 +46,36 @@ def split_location(location, defaults=None):
     return location_options(str(location), dict(defaults or {}))
 
 
+def read(location):
+    """The dashboard at *location* -- a path, or an fsspec url, `|options` and all -- as text."""
+    import fsspec
+    from dbx.databits import parse_storage_options
+    from dbx import env
+
+    url, options = split_location(location, parse_storage_options(env.DBX_STORAGE_OPTIONS))
+    with fsspec.open(url, "r", **options) as f:
+        return f.read()
+
+
+def home_datalake(location, text):
+    """The header's `datalake` of the dashboard *text* at *location*, as a `DBX_DATALAKE` readable here; None without one.
+
+    A path is on the dashboard's own host: put under its url's `protocol://host`,
+    with its `|options` where it has none of its own.
+    """
+    head = header(text)
+    if not head or not head["datalake"]:
+        return None
+    lake, own = str(head["datalake"]), "|" in str(head["datalake"])
+    url, _ = split_location(str(location))
+    m = re.match(r"^([a-z0-9+]+://[^/]+)/", url)
+    if m and lake.startswith("/"):
+        lake = m[1] + lake
+        if not own and (rest := str(location)[len(url):]):
+            lake += rest
+    return lake
+
+
 def header(text):
     """The dashboard's header, `{version, datalake, datalakes, anchor_prefix}`, or None for a markdown that is no dashboard."""
     m = HEADER.match(text)

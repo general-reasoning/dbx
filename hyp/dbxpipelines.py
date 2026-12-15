@@ -1240,7 +1240,7 @@ EXEC_SHOWN = ("exec", "datetime", "exec:start:datetime", "exec:end:datetime", "s
               "output_captures", "buildjournal_entries")
 
 
-def session_execs(lake, url, n_workers=16):
+def session_execs(lake, url, n_workers=16, storage_options=None):
     """The exec journal of the datalake *lake* as `{session: [command]}`: each `dbx.exec` command a dict of its columns, newest first.
 
     Read, as the side files are, through *url* -- an entry's `journal_entry_path`.
@@ -1248,7 +1248,8 @@ def session_execs(lake, url, n_workers=16):
     """
 
     dbx = _dbx_()
-    df = dbx.execjournal(datalake=rebase(lake, url), storage_options=dbx.default_storage_options(), n_workers=n_workers, index=None)
+    options = dbx.default_storage_options() if storage_options is None else storage_options
+    df = dbx.execjournal(datalake=rebase(lake, url), storage_options=options, n_workers=n_workers, index=None)
     out = {}
     for _, r in pd.DataFrame(df).iterrows():
         command = {k: v for k, v in r.items() if not _is_blank_(v)}
@@ -2389,14 +2390,14 @@ class HypDbxJournal(Hyp):
                 show()
 
         def read():
-            options = _dbx_().default_storage_options()
+            path_, options = dashboard.split_location(path, _dbx_().default_storage_options())
             try:
-                with fsspec.open(path, "r", **options) as f:
+                with fsspec.open(path_, "r", **options) as f:
                     return f.read()
             except Exception as e:
                 from .app import _ssh_diagnosis_
 
-                if diagnosis := _ssh_diagnosis_(path, options):
+                if diagnosis := _ssh_diagnosis_(path_, options):
                     raise RuntimeError(f"{e} -- {diagnosis}") from e
                 raise
 
@@ -2413,16 +2414,25 @@ class HypDbxJournal(Hyp):
         """A click on a dashboard link: a datablock's window, as its anchor's journal has it, or a dbx session's commands, as the exec journal has them.
 
         A datalake the dashboard gives as a path is on the dashboard's own host:
-        read through its url -- `ssh://host/...` -- when it is one (`rebase`).
+        read through its url -- `ssh://host/...` -- when it is one (`rebase`),
+        with its options. A datalake's own `|options` go over DBX_STORAGE_OPTIONS
+        (`dashboard.split_location`). They reach the journal read here; what the
+        windows opened from it read later uses DBX_STORAGE_OPTIONS.
         """
-        link = (*link[:-1], rebase(link[-1], self.dashboard))
+        defaults = _dbx_().default_storage_options()
+        home, home_options = dashboard.split_location(self.dashboard, defaults)
+        lake, options = dashboard.split_location(link[-1], defaults)
+        if lake != rebase(lake, home) and "|" not in str(link[-1]):
+            lake, options = rebase(lake, home), home_options
+        link = (*link[:-1], lake)
         if link[0] == "datablock":
             _, anchor, h, lake = link
             self.status = f"reading {anchor}'s journal for {h[:8]} …"
 
             def read():
                 dbx = _dbx_()
-                df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, n_workers=self.n_workers, index=None))
+                df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, storage_options=options, n_workers=self.n_workers,
+                                                        index=None))
                 return df[df["hash"].astype(str).str.startswith(h)] if len(df) else df
 
             def then(rows):
@@ -2454,7 +2464,7 @@ class HypDbxJournal(Hyp):
         execs = self.execs.get(lake)
         if execs:
             return then(execs)
-        self.run_async(lambda: session_execs(lake, lake, self.n_workers), then)
+        self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then)
 
     # Helpers -----------------------------------------------------------------
 

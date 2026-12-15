@@ -10,6 +10,10 @@ The dashboard is a markdown a project keeps of its cluster jobs (sctx's
     anchor_prefix: <the package of the bare class names>
     -->
 
+A location -- the dashboard's own, `DBX_DASHBOARD`, or a datalake of its
+header -- may carry its storage options after a `|`: `ssh://host/path|key=val;key=val`
+(`split_location`); quote it in a shell.
+
 Its tables are found by their header rows, their columns by name, any others
 ignored. A job table -- `| cluster | job | agent | entrypoint | anchor | hash |
 dbx session | ... |` -- has the entry datablock's class, its hash's first
@@ -33,6 +37,20 @@ HOME = "home"
 BACKTICKED = re.compile(r"`([^`]*)`")
 HEX = re.compile(r"^[0-9a-f]{8,}$")
 CLASS_HASH = re.compile(r"\b([A-Za-z_]\w*):([0-9a-f]{8,})\b")
+
+
+def split_location(location, defaults=None):
+    """*location*, `url|key=val;key=val`, as `(url, options)`: its own options over *defaults*, key by key.
+
+    Split at the last `|` only where what follows it is options -- every part
+    `key=val` -- so a path that holds a `|` is left whole.
+    """
+    from dbx.databits import parse_storage_options
+
+    url, sep, rest = str(location).rpartition("|")
+    if sep and rest and all("=" in part for part in rest.split(";") if part):
+        return url, {**(defaults or {}), **parse_storage_options(rest)}
+    return str(location), dict(defaults or {})
 
 
 def header(text):

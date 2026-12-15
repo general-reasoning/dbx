@@ -82,4 +82,46 @@ def test_cli_needs_journal_and_a_file(tmp_path, monkeypatch):
         main(["--dashboard", str(tmp_path / "D.md")])  # no --journal
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit):
-        main(["--journal", "--dashboard"])  # no dbx/DASHBOARD.md here
+        main(["--journal", "--dashboard"])  # no dbx/DASHBOARD.md here, no DBX_DASHBOARD
+
+
+def test_cli_dashboard_precedence(tmp_path, monkeypatch):
+    from hyp import app
+
+    seen = []
+    monkeypatch.setattr(app, "_detach_", lambda argv: 0)
+    monkeypatch.setattr(app.sys.stdout, "isatty", lambda: True)
+    monkeypatch.delenv(app.READY_FD, raising=False)
+    monkeypatch.setattr(app.argparse.ArgumentParser, "parse_args",
+                        lambda self, argv, _p=app.argparse.ArgumentParser.parse_args: seen.append(_p(self, argv)) or seen[-1])
+    monkeypatch.chdir(tmp_path)
+
+    def dashboard_of(*argv):
+        try:
+            app.main(["--journal", *argv])
+        except SystemExit:
+            pass
+        return seen[-1].dashboard
+
+    monkeypatch.delenv("DBX_DASHBOARD", raising=False)
+    assert dashboard_of() is None
+    monkeypatch.setenv("DBX_DASHBOARD", "ssh://h/D.md|port=2")
+    assert dashboard_of() == "ssh://h/D.md|port=2"
+    (tmp_path / "dbx").mkdir()
+    (tmp_path / "dbx" / "DASHBOARD.md").write_text("x")
+    assert dashboard_of() == str(tmp_path / "dbx" / "DASHBOARD.md")
+    assert dashboard_of("--dash", "ssh://other/D.md") == "ssh://other/D.md"
+
+
+def test_split_location():
+    assert dashboard.split_location("ssh://h/a/D.md|config=c;port=22", {"port": "2", "x": "1"}) == \
+        ("ssh://h/a/D.md", {"port": "22", "x": "1", "config": "c"})
+    assert dashboard.split_location("/a/D.md", {"x": "1"}) == ("/a/D.md", {"x": "1"})
+    assert dashboard.split_location("/a|b/D.md") == ("/a|b/D.md", {})
+
+
+def test_header_lakes_keep_their_options():
+    text = TEXT.replace(f"lambda: {LAMBDA}", f"lambda: '{LAMBDA}|port=2222'")
+    _, _, links = dashboard.links(text)
+    got = {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
+    assert got["67388d86"] == ("session", "67388d86-aaaa", f"{LAMBDA}|port=2222")

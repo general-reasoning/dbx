@@ -1,15 +1,18 @@
-"""A markdown written in hyp --think: begun from what a right click on empty disk typed, edited in a window of its own, saved as a document.
+"""A file written in hyp --think -- a markdown, or any other kind -- begun from a right click on empty disk, edited in a window of its own.
 
-A right click on empty disk offers **Markdown**: what is typed in its box,
-on Enter, becomes a new markdown in the directory scanned, `<first line>.md`,
-and opens in the middle -- the size of a Claude session's window -- as text
+A right click on empty disk offers **File**: what is typed in its box, on
+Enter, becomes a new file in the directory scanned. A file's name, with its
+extension -- `solver.py`, `kernel.cpp`, `notes.md` -- makes that file,
+empty; anything else begins a new markdown, `<first line>.md`. It opens in
+the middle -- the size of a Claude session's window -- as text
 to go on writing in (`NoteWindow`): Enter starts a new line there. It is
 saved, and the disk brought up to date with it, as it begins, at Cmd+S, and
 as its window closes; its point is then any document's.
 
 Its title is its file's name, edited in place as a Claude session's is;
-keeping it renames the file. Its **preview** button splits the window: the
-markdown rendered above -- mermaid diagrams too -- as it is written below.
+keeping it renames the file. A markdown's **preview** button splits the
+window: the markdown rendered above -- mermaid diagrams too -- as it is
+written below.
 """
 
 import posixpath
@@ -20,20 +23,37 @@ import pygame
 
 from .thinkview import BAR, DIM, EDGE, FONTS, TEXT, AreaEdit, DocWindow, EditableTitle, MarkdownDoc, Message
 
-# A name's longest, before its `.md`.
+# A name's longest, before its extension.
 NAME_CHARS = 60
+# A file's name, as typed: no spaces, and an extension -- `solver.py`, `kernel.cpp`, `notes.md`.
+FILE_NAME = re.compile(r"^[\w.+-]+\.[A-Za-z][A-Za-z0-9_+-]{0,11}$")
+MARKDOWN = (".md", ".markdown")
 
 
 class Note:
-    """A markdown being written: its text, and where it is saved -- named, at the first save, by its first line, in *root*."""
+    """A file being written -- a markdown, or any kind *suffix* names -- its text, and where it is saved: named, at the first
+    save, by the name given or its first line, in *root*."""
 
-    def __init__(self, root, text="", storage_options=None):
+    def __init__(self, root, text="", storage_options=None, suffix=".md"):
         self.root = str(root).rstrip("/") or "/"
         self.storage_options = storage_options or {}
+        self.suffix = suffix
         self.text = text
         self.saved = None  # the text as last saved; None before the first save
         self.url = None  # where it is saved; None before the first save
         self._named_ = None  # a name given before the first save, its stem: taken then, not the first line's
+
+    @classmethod
+    def named(cls, root, name, storage_options=None):
+        """A new file named *name* -- `solver.py` -- empty, in *root*."""
+        stem, suffix = posixpath.splitext(name.strip())
+        note = cls(root, "", storage_options, suffix=suffix)
+        note._named_ = stem
+        return note
+
+    def markdown(self):
+        """Whether it is a markdown: previewed, as no other kind is."""
+        return self.suffix.lower() in MARKDOWN
 
     def dirty(self):
         """Whether the text is not as saved: unsaved, or changed since."""
@@ -44,9 +64,9 @@ class Note:
         fs, root = fsspec.url_to_fs(self.root, **self.storage_options)
         if self.url is None:
             stem = self._named_ or _stem_(self.text)
-            name, n = f"{stem}.md", 2
+            name, n = f"{stem}{self.suffix}", 2
             while fs.exists(posixpath.join(root, name)):
-                name, n = f"{stem}-{n}.md", n + 1
+                name, n = f"{stem}-{n}{self.suffix}", n + 1
             self.url = posixpath.join(self.root, name)
         fs.makedirs(root, exist_ok=True)
         with fsspec.open(self.url, "w", **self.storage_options) as f:
@@ -56,32 +76,37 @@ class Note:
 
     def name(self):
         """Its file's name, or what it will be named."""
-        return f"{self.stem()}.md"
+        return f"{self.stem()}{self.suffix}"
 
     def stem(self):
-        """Its file's name less its `.md`: as saved, as given, or by its first line."""
+        """Its file's name less its extension: as saved, as given, or by its first line."""
         if self.url:
-            return posixpath.basename(self.url)[: -len(".md")]
+            return posixpath.splitext(posixpath.basename(self.url))[0]
         return self._named_ or _stem_(self.text)
 
     def rename(self, stem):
-        """Name it *stem*, `.md` after: the file moved, where it is saved; the name taken at its first save, where not.
+        """Name it *stem*, its extension after -- or, *stem* a name with one, that name, of that kind: the file moved, where it is saved; the name taken at its first save, where not.
 
         Whether it changed: a blank name changes nothing. A name another file
         has is refused -- `FileExistsError` -- not written over.
         """
-        stem = re.sub(r"\.md$", "", stem.strip().replace("/", "-")).strip()
-        if not stem or stem == self.stem():
+        stem = stem.strip().replace("/", "-")
+        suffix = self.suffix
+        if FILE_NAME.match(stem):
+            stem, suffix = posixpath.splitext(stem)
+        stem = stem.strip()
+        if not stem or (stem, suffix) == (self.stem(), self.suffix):
             return False
         fs, root = fsspec.url_to_fs(self.root, **self.storage_options)
-        if fs.exists(posixpath.join(root, f"{stem}.md")):
-            raise FileExistsError(f"{stem}.md is taken: another name")
+        if fs.exists(posixpath.join(root, f"{stem}{suffix}")):
+            raise FileExistsError(f"{stem}{suffix} is taken: another name")
         if self.url is None:
-            self._named_ = stem
+            self._named_, self.suffix = stem, suffix
             return True
         old = fsspec.url_to_fs(self.url, **self.storage_options)[1]
-        fs.mv(old, posixpath.join(posixpath.dirname(old), f"{stem}.md"))
-        self.url = posixpath.join(posixpath.dirname(self.url), f"{stem}.md")
+        fs.mv(old, posixpath.join(posixpath.dirname(old), f"{stem}{suffix}"))
+        self.url = posixpath.join(posixpath.dirname(self.url), f"{stem}{suffix}")
+        self.suffix = suffix
         return True
 
 
@@ -134,7 +159,8 @@ class NoteWindow(EditableTitle, DocWindow):
         """Returns "close" or None."""
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.close.collidepoint(ev.pos):
             return "close"
-        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.preview_button.collidepoint(ev.pos):
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.note.markdown() \
+                and self.preview_button.collidepoint(ev.pos):
             self.keep_title()
             self.toggle_preview()
             return None
@@ -190,9 +216,11 @@ class NoteWindow(EditableTitle, DocWindow):
 
     def draw(self, surf, rect, font, small):
         self.sync()
+        self.previewed = self.previewed and self.note.markdown()
         label = small.render("preview" if not self.previewed else "hide preview", True, TEXT)
-        self.header_reserve = label.get_width() + 22
-        self.title = "" if self.naming is not None else f"{self.TITLE_PREFIX}{self.note.name()}"
+        self.header_reserve = label.get_width() + 22 if self.note.markdown() else 0
+        prefix = self.TITLE_PREFIX if self.note.markdown() else "File · "
+        self.title = "" if self.naming is not None else f"{prefix}{self.note.name()}"
         state = "unsaved" if self.note.dirty() else "saved"
         keys = "Enter: keep this name · Esc: put it back" if self.naming is not None else "Cmd+S: save · Esc: close and save"
         where = self.note.url or posixpath.join(self.note.root, self.note.name())
@@ -201,10 +229,13 @@ class NoteWindow(EditableTitle, DocWindow):
         super().draw(surf, rect, font, small)
         self._draw_title_(surf, font, small)
         zoom_w = small.size(f"{self.zoom:.0%}")[0]
-        self.preview_button = label.get_rect(topright=(self.close.x - zoom_w - 22, self.rect.y + 12)).inflate(10, 4)
-        hot = self.preview_button.collidepoint(pygame.mouse.get_pos())
-        pygame.draw.rect(surf, (52, 60, 76) if hot or self.previewed else (36, 42, 54), self.preview_button, border_radius=4)
-        surf.blit(label, label.get_rect(center=self.preview_button.center))
+        if self.note.markdown():
+            self.preview_button = label.get_rect(topright=(self.close.x - zoom_w - 22, self.rect.y + 12)).inflate(10, 4)
+            hot = self.preview_button.collidepoint(pygame.mouse.get_pos())
+            pygame.draw.rect(surf, (52, 60, 76) if hot or self.previewed else (36, 42, 54), self.preview_button, border_radius=4)
+            surf.blit(label, label.get_rect(center=self.preview_button.center))
+        else:
+            self.preview_button = pygame.Rect(0, 0, 0, 0)
         body = self.body
         if body.width < 40 or body.height < 20:
             return

@@ -30,7 +30,6 @@ def tree(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "b.markdown").write_text("# Beta\n")
     _pdf_(tmp_path / "sub" / "c.pdf")
-    (tmp_path / "notes.txt").write_text("not a document")
     for skipped in (".git", "node_modules", "__pycache__"):
         (tmp_path / skipped).mkdir()
         (tmp_path / skipped / "x.md").write_text("# skipped")
@@ -38,10 +37,23 @@ def tree(tmp_path):
     return tmp_path
 
 
-def test_markdowns_and_pdfs_are_found_and_the_rest_skipped(tree):
+def test_files_of_text_of_any_kind_are_found_and_the_rest_skipped(tree):
+    (tree / "notes.txt").write_text("a file of text: a point too")
+    (tree / "solver.py").write_text("print('hi')\n")
+    (tree / "image.png").write_bytes(b"\x89PNG\r\n")
+    (tree / "blob").write_bytes(b"\0\1\2")
     fs, infos, cut = think.find_docs(str(tree))
-    assert [os.path.relpath(i["name"], tree) for i in infos] == ["a.md", "sub/b.markdown", "sub/c.pdf"]
+    assert [os.path.relpath(i["name"], tree) for i in infos] == ["a.md", "blob", "notes.txt", "solver.py", "sub/b.markdown",
+                                                                  "sub/c.pdf"], "an image no; a file of no known kind, till read"
     assert not cut
+    found = {d.summary: d for d in think.documents(str(tree), progress=lambda m: None)}
+    assert "blob" not in found, "read, it was no text: no point"
+    assert found["solver.py"].extra["kind"] == think.CODE and "print('hi')" in found["solver.py"].text
+
+
+def test_a_file_of_code_is_shown_as_a_block_of_its_language():
+    assert think.code_fence("/a/solver.py", "x = 1\n") == "```python\nx = 1\n```\n"
+    assert think.code_fence("/a/k.cpp", "a ``` b") == "````cpp\na ``` b\n````\n", "a fence longer than any inside"
 
 
 def test_past_the_limit_the_scan_stops_and_says_so(tree):

@@ -14,7 +14,7 @@ import numpy as np
 import pygame
 import pytest
 
-from hyp import claude, think, thinkview
+from hyp import claude, notes, think, thinkview
 from hyp.app import Worker
 from hyp.engine import Engine
 from hyp.store import Store
@@ -643,7 +643,7 @@ def _right_click_empty_disk_(app, kind="claude"):
     pos = (w.rect.left - 30, w.rect.centery) if w is not None else app.area().center
     assert app.layer_at(pos) == "disk"
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=pos), 0)
-    assert [v for _, v in app.popup.current()] == ["claude", "markdown"], "Claude or Markdown"
+    assert [v for _, v in app.popup.current()] == ["claude", "file", "upload"], "Claude, a new file, or one uploaded"
     app.popup.select(kind)
     app.popup = None
     return app.box
@@ -1154,7 +1154,7 @@ def test_markdown_from_empty_disk_opens_in_the_middle_to_go_on_writing_and_is_sa
     from hyp import notes
 
     tree, _ = saved
-    box = _right_click_empty_disk_(app, "markdown")
+    box = _right_click_empty_disk_(app, "file")
     assert "markdown" in box.hint
     app.handle(pygame.event.Event(pygame.TEXTINPUT, text="My notes: on QBism"), 0)
     app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"), 0)
@@ -1908,6 +1908,43 @@ def test_a_cloud_handoff_pushes_the_conversation_and_begins_a_cloud_session_give
     assert "Reply only: Ready." in told
     _until_(lambda: h.pid is None)
     assert h.pid is None, "what began it here is done: the cloud session goes on"
+
+
+def test_a_file_named_with_its_extension_is_made_of_that_kind_and_checked_in_as_it_closes(app, saved, github):
+    tree, _ = saved
+    _right_click_empty_disk_(app, "file")
+    app.handle(pygame.event.Event(pygame.TEXTINPUT, text="solver.py"), 0)
+    app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"), 0)
+    window = app.center
+    assert isinstance(window, notes.NoteWindow) and (tree / "solver.py").read_text() == "", "made, empty, as named"
+    app.draw(0)
+    assert window.title == "File · solver.py" and not window.preview_button.width, "no markdown: nothing to preview"
+    window.edit.text = "print('hi')\n"
+    app._close_(window)
+    _until_(lambda: "checked in" in (app.status or ""))
+    assert (tree / "solver.py").read_text() == "print('hi')\n"
+    assert github.log().splitlines()[0] == "hyp: solver.py", "committed and pushed: for a cloud session to see"
+
+
+def test_an_uploaded_file_is_copied_in_and_checked_in_and_one_of_a_name_taken_refused(app, saved, github, tmp_path):
+    tree, _ = saved
+    local = tmp_path / "elsewhere" / "kernel.cpp"
+    local.parent.mkdir()
+    local.write_text("int main() {}\n")
+    _right_click_empty_disk_(app, "upload")
+    app.upload(f"'{local}'")
+    _until_(lambda: "uploaded" in (app.status or ""))
+    assert (tree / "kernel.cpp").read_text() == "int main() {}\n"
+    assert "checked in" in app.status and github.log().splitlines()[0] == "hyp: kernel.cpp, uploaded"
+    local.write_text("changed\n")
+    app.handle(pygame.event.Event(pygame.DROPFILE, file=str(local)), 0)
+    assert "already" in app.status and (tree / "kernel.cpp").read_text() == "int main() {}\n", "a name taken: refused"
+    other = tmp_path / "elsewhere" / "util.h"
+    other.write_text("#pragma once\n")
+    app.handle(pygame.event.Event(pygame.DROPFILE, file=str(other)), 0)
+    assert (tree / "util.h").exists() and "uploaded util.h" in app.status, "dropped on the window: uploaded"
+    app.upload(str(tmp_path / "missing.py"))
+    assert app.status.startswith("upload: no file at")
 
 
 def test_the_repository_is_spelled_as_dir_is_on_a_disk_that_ignores_case(tree, github):

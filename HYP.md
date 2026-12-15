@@ -7,8 +7,8 @@ lists. It has two main modes:
 
 - **`--journal`**: a dbx datalake, read from its journals -- every pipeline
   created in it, every datablock of one class, or every `dbx.exec` command.
-- **`--think`**: a directory's markdowns and pdfs, and the Claude conversations
-  you have about them.
+- **`--think`**: a directory's files -- markdowns, pdfs, code, any text --
+  and the Claude conversations you have about them.
 
 hyp ships with dbx as a package of its own. Nothing in dbx imports `hyp`;
 `hyp` imports dbx only to read a datalake.
@@ -339,19 +339,36 @@ hyp --think                        # the current directory
 hyp --think --dir ssh://host/notes # any directory, local or an fsspec url
 ```
 
-Every `.md`, `.markdown` and `.pdf` under `--dir` is a point, embedded by its
-name and the start of its text (a pdf's first 30 pages). Hidden directories,
+Every `.md`, `.markdown` and `.pdf` under `--dir` is a point, and so is every
+other file of text -- `solver.py`, `kernel.cpp`, a `Makefile` -- up to 1 MB:
+images, archives, binaries and the like are not, nor is a file found to hold
+no text. Each is embedded by its name and the start of its text (a pdf's
+first 30 pages). Hidden directories,
 `node_modules`, `__pycache__`, `site-packages`, `venv`, `env`, `build` and
 `dist` are skipped, and at most 5,000 files are taken. An unchanged file is
-not read again. hyp writes nothing into the directory except the markdowns
-and Claude sessions you make there.
+not read again. hyp writes nothing into the directory except the files and
+Claude sessions you make or upload there.
 
 - **left click** opens a document, filling the window;
 - **right click** places it on a 3×3 grid (quarters, halves, center), or
   **ask Claude about it** starts a conversation about it;
-- **right click on empty disk**: **Claude**, a new conversation, or
-  **Markdown**, a new note named by its first line, opened to write in.
-  Cmd+S saves and embeds it; **preview** shows it rendered beside its source.
+- **right click on empty disk**:
+  - **Claude**, a new conversation;
+  - **File**, a new file to write in: type its name with its extension --
+    `solver.py`, `kernel.cpp`, `notes.md` -- or, for a markdown, its first
+    line, which names it. Cmd+S saves and embeds it; a markdown's
+    **preview** shows it rendered beside its source;
+  - **Upload**, a file of this computer's copied into `--dir`: type or paste
+    its path -- or drag the file onto the window. A file of that name
+    already in `--dir` is not written over: the upload is refused.
+
+  Where `--dir` is the repository conversations are handed off to the cloud
+  from (its `.hyp-github`, below), a file made here is committed and pushed
+  as its window closes, and an uploaded one at once -- so a cloud
+  conversation can read it, change it and commit the change, which **take
+  back** brings here.
+
+Any file of text other than a markdown is shown as code.
 
 Markdowns are rendered -- headings, lists, quotes, code, tables, links, and
 ` ```mermaid ` diagrams if `mmdc` is installed

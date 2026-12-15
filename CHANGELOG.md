@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **hyp --think: files of any kind, and uploads.** Every file of text under
+  `--dir` is a point -- code too, shown as a code block -- not only markdowns
+  and pdfs. A right click on empty disk offers **File** -- a name with its
+  extension (`solver.py`) makes that file to write in; anything else, a
+  markdown, as before -- and **Upload**, a local file copied into `--dir` -- or dropped on the
+  window -- refused if one of its name is there.
+  Where `--dir` is the cloud handoff's repository, each is committed and
+  pushed (a written file as its window closes), for cloud conversations to
+  read and change.
+- **hyp --think: Claude Code's errors read as it wrote them.** Its screen
+  places words by moving the cursor; those moves are spaces again, and the
+  message is kept to 400 characters, not cut to its last 160.
 - **hyp --think: a handoff from a --dir spelled in another case.** On macOS
   `--dir ~/think` is the repository git calls `~/THINK`; the handoff's
   `git add` was given `../think/...`, outside it, and failed. The repository

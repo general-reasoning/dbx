@@ -1016,6 +1016,23 @@ def push_files(root, paths, message):
     _git_(top, "push", remote, branch)
 
 
+def check_in(root, url, message):
+    """The file at *url*, under --dir *root*, committed with *message* and pushed: what the window says of it.
+
+    A --dir that is no repository hyp hands off from -- no GITHUB_FILE, or a
+    url -- keeps the file, unchecked in, and says nothing; one that is, but
+    fails, raises `Failed`, saying why.
+    """
+    if "://" in str(root) or github_repo(root) is None:
+        return None
+    top = repository(root)[0]
+    rel = os.path.relpath(url, top)
+    if rel.startswith(".."):
+        raise Failed(f"{url} is not in {top}: not checked in")
+    push_files(root, [rel], message)
+    return f"checked in and pushed: {rel}"
+
+
 def _conversation_files_(session, top):
     """The files a conversation's turns are in, oldest first, relative to *top*, each with how many of its turns are the conversation's: `[(path, how)]`.
 
@@ -1042,7 +1059,7 @@ def _conversation_files_(session, top):
     return out
 
 
-def _said_(screen, chars=160):
+def _said_(screen, chars=400):
     """What Claude Code's *screen* last said, to say why something failed: its last lines of words, its status bar and
     prompt -- usage, effort, rules -- left out, which would read as the reason."""
     lines = [" ".join(line.split()) for line in screen.splitlines()]
@@ -1335,7 +1352,12 @@ def _text_(content):
 
 
 def _plain_(text):
-    """A terminal's output as text: its escape sequences and carriage returns gone."""
+    """A terminal's output as text: its escape sequences and carriage returns gone -- a move right a space for each column
+    it moves, and a move to another line a line break, as Claude Code's screen draws the spaces between words by moving."""
+    text = re.sub(r"\x1b\[(\d*)C", lambda m: " " * int(m[1] or 1), text)
+    text = re.sub(r"\x1b\[\d*G", " ", text)  # to a column: where it put the next word, past a space
+    text = re.sub(r"\x1b[78]", "", text)  # the cursor kept and put back
+    text = re.sub(r"\x1b\[\d*(;\d*)?[Hf]|\x1b\[\d*[BE]", "\n", text)
     return re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>]|\r", "", text)
 
 

@@ -47,6 +47,18 @@ from .app import Button, Hyp, TextBox
 from .thinkview import BAR, DIM, EDGE, TEXT, DocWindow, MarkdownDoc, Message, PdfDoc, front_matter, pdf_text
 
 KINDS = {".md": "markdown", ".markdown": "markdown", ".pdf": "pdf"}
+CODE = "text"  # a point's kind: any other file of text -- solver.py, kernel.cpp, a Makefile -- shown as code
+TEXT_FILE_BYTES = 1 << 20  # a larger file of any other kind is no point: a data file, most likely
+# Kinds of file never read as text: a point's text is what a file says, and these say nothing readable.
+BINARY = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".ico", ".heic", ".svgz", ".mp3", ".mp4",
+          ".mov", ".wav", ".flac", ".ogg", ".avi", ".mkv", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".tar",
+          ".rar", ".jar", ".whl", ".egg", ".so", ".dylib", ".dll", ".a", ".o", ".obj", ".exe", ".bin", ".class", ".pyc",
+          ".pyo", ".npy", ".npz", ".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".h5", ".hdf5", ".parquet", ".arrow",
+          ".feather", ".pkl", ".pickle", ".db", ".sqlite", ".sqlite3", ".lock", ".doc", ".docx", ".xls", ".xlsx", ".ppt",
+          ".pptx", ".key", ".pages", ".numbers", ".ttf", ".otf", ".woff", ".woff2", ".dmg", ".iso", ".DS_Store"}
+# A code fence's language, by a file's extension, where it is not the extension itself.
+FENCE = {".py": "python", ".js": "javascript", ".ts": "typescript", ".rs": "rust", ".rb": "ruby", ".sh": "bash",
+         ".h": "c", ".hpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".yml": "yaml", ".tex": "latex", ".jl": "julia"}
 # Directories never scanned, besides hidden ones.
 SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", "venv", "env", "build", "dist"}
 MAX_DOCS = 5_000
@@ -224,12 +236,22 @@ def find_docs(root, storage_options=None, limit=MAX_DOCS):
             if e.get("type") == "directory":
                 if base not in SKIP_DIRS:
                     subdirs.append((name, depth + 1))
-            elif posixpath.splitext(base)[1].lower() in KINDS:
+            elif kind_of(base, e.get("size")) is not None:
                 found.append(e)
                 if len(found) >= limit:
                     return fs, sorted(found, key=lambda e: e["name"]), True
         stack.extend(reversed(subdirs))
     return fs, sorted(found, key=lambda e: e["name"]), False
+
+
+def kind_of(name, size=None):
+    """What a file named *name*, of *size* bytes, is as a point: a markdown, a pdf, any other file of text, or None -- none."""
+    ext = posixpath.splitext(name)[1].lower()
+    if ext in KINDS:
+        return KINDS[ext]
+    if ext in BINARY or (size or 0) > TEXT_FILE_BYTES:
+        return None
+    return CODE
 
 
 def _prefix_(url, top):
@@ -258,9 +280,13 @@ def url_of(fs, name):
 
 
 def read_text(fs, info, kind):
-    """The text of the document *info* names: a markdown's, or a pdf's first pages'."""
+    """The text of the document *info* names: a markdown's, or a pdf's first pages', or any other file's of text -- None
+    for one that turns out to be no text."""
     if kind == "markdown":
         return fs.cat_file(info["name"]).decode("utf-8", "replace")
+    if kind == CODE:
+        data = fs.cat_file(info["name"])
+        return None if b"\0" in data[:8192] else data.decode("utf-8", "replace")
     if (info.get("size") or 0) > PDF_TEXT_BYTES:
         return ""
     return pdf_text(fs.cat_file(info["name"]))
@@ -284,16 +310,21 @@ def documents(root, progress=print, n_workers=16, cache=None, storage_options=No
 
     def one(info):
         url, base = url_of(fs, info["name"]), posixpath.basename(info["name"].rstrip("/"))
-        kind = KINDS[posixpath.splitext(base)[1].lower()]
+        kind = kind_of(base)
         mtime, size = _mtime_(info), info.get("size")
         known = cache.get(url)
         if known and known.get("mtime") == mtime and known.get("size") == size:
             text = known.get("text", "")
+            if text is None:
+                return []
         else:
             try:
                 text = read_text(fs, info, kind)
             except Exception as e:  # unreadable: placed by its name, saying why
                 text = f"({type(e).__name__}: {e})"
+            if text is None:  # no text after all: no point, and not read again till it changes
+                cache[url] = {"mtime": mtime, "size": size, "text": None}
+                return []
             fields = front_matter(text)[0] if kind == "markdown" and text.startswith("---") else None
             text = text[: SESSION_CHARS if claude.is_session(fields) else TEXT_CHARS]
             cache[url] = {"mtime": mtime, "size": size, "text": text}
@@ -464,10 +495,21 @@ def load(url, kind, storage_options=None):
     try:
         with fsspec.open(url, "rb", **(storage_options or {})) as f:
             data = f.read()
-        return PdfDoc(data) if kind == "pdf" else MarkdownDoc(data.decode("utf-8", "replace"))
+        if kind == "pdf":
+            return PdfDoc(data)
+        text = data.decode("utf-8", "replace")
+        return MarkdownDoc(code_fence(url, text) if kind == CODE else text)
     except Exception as e:
         traceback.print_exc()
         return Message(f"could not read {url}: {type(e).__name__}: {e}")
+
+
+def code_fence(url, text):
+    """*text*, the file at *url*'s, as a markdown code block: its language by its extension, a fence longer than any in it."""
+    ext = posixpath.splitext(str(url))[1].lower()
+    lang = FENCE.get(ext, ext.lstrip("."))
+    ticks = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
+    return f"{ticks}{lang}\n{text.rstrip(chr(10))}\n{ticks}\n"
 
 
 def _named_lines_(reply, n):
@@ -508,7 +550,11 @@ class HypThink(Hyp):
     BOX_HINT = "Enter: ask Claude, in a new session   Shift+Enter: newline   Esc: cancel"
     # What a right click on empty disk offers, and what its box then says it does on Enter.
     NEW = {"claude": ("Claude: ask it, in a new session", BOX_HINT),
-           "markdown": ("Markdown: a new document, to write", "Enter: a new markdown, to go on writing   Shift+Enter: newline   Esc: cancel")}
+           "file": ("File: a new one, of any kind -- solver.py, notes.md, or a markdown's first line",
+                    "Enter: a file so named -- solver.py, kernel.cpp -- or a new markdown, begun with what is typed"
+                    "   Shift+Enter: newline   Esc: cancel"),
+           "upload": ("Upload: a file of this computer's, into the directory -- and its repository",
+                      "Enter: copy in the file at this path   Esc: cancel")}
     HINT = ("click: open, or go on from a turn · right-click: place · drag: move · scroll: zoom · Tab: next layer"
             " · double-click outside: reset")
     LAYERS = ("disk", "tiles", "center")
@@ -637,12 +683,23 @@ class HypThink(Hyp):
         self.open_popup([(label, kind) for kind, (label, _) in self.NEW.items()], lambda kind: self._type_new_(kind, pos), pos)
 
     def __submit_text__(self, text):
-        """A text typed on empty disk: asked of Claude, as the first turn of a new session; or a new markdown's beginning."""
-        if self.box_kind == "markdown":
-            self.open_note(text.strip() + "\n")
+        """A text typed on empty disk: asked of Claude, as the first turn of a new session; a new file's name, or a new
+        markdown's beginning; or the path of a file to upload."""
+        if self.box_kind == "file":
+            if notes.FILE_NAME.match(text.strip()):
+                self.open_file(text.strip())
+            else:
+                self.open_note(text.strip() + "\n")
+            return
+        if self.box_kind == "upload":
+            self.upload(text.strip())
             return
         window = self._new_claude_()
         self._send_claude_(window, text.strip())
+
+    def __drop_file__(self, path):
+        """A file dragged onto the window and dropped: uploaded, as Upload's box would."""
+        self.upload(path)
 
     def __point_datetime__(self, i):
         """When a document was last changed; a branch's last turn, when it was saved: its front matter's `updated`; any other turn, none."""
@@ -703,15 +760,54 @@ class HypThink(Hyp):
 
     def open_note(self, text):
         """A new markdown, begun with *text*: saved at once, in the directory scanned, and opened in the middle to go on writing."""
-        args = self.args
+        self._open_written_(notes.Note(self.root(self.args), text))
+
+    def open_file(self, name):
+        """A new file named *name* -- `solver.py` -- empty: saved at once, in the directory scanned, and opened in the middle to write."""
+        self._open_written_(notes.Note.named(self.root(self.args), name))
+
+    def upload(self, path):
+        """The file at *path*, on this computer, copied into the directory scanned under its own name -- refused, a file
+        of that name there already -- checked in where the directory is a repository hyp hands off from, and the disk brought up to date."""
+        local = os.path.abspath(os.path.expanduser(path.strip().strip("'\"")))
+        if not os.path.isfile(local):
+            self.status = f"upload: no file at {local}"
+            return
+        root, engine, put = self.root(self.args), self.engine, self.worker.events.put
+        name = os.path.basename(local)
+        fs, top = fsspec.url_to_fs(root)
+        if fs.exists(posixpath.join(top, name)):
+            self.status = f"upload: {name} is in {root} already -- not copied: rename one of them first"
+            return
+
+        def job():
+            fs.put_file(local, posixpath.join(top, name))
+            url = posixpath.join(root, name)
+            said = self._check_in_(url, f"hyp: {name}, uploaded")
+            if engine is not None:
+                engine.refresh(self.worker.status)
+                put(("snapshot", (engine.snapshot(), None)))
+            return " · ".join(p for p in (f"uploaded {name}", said) if p)
+
+        self.run_async(job, lambda said: setattr(self, "status", said))
+
+    def _open_written_(self, note):
+        """*note*, a file to write, saved at once and opened in the middle -- in place of the center's window."""
         # As sessions are, with fsspec's own options; a name kept, the file renamed and the disk brought up to date.
-        window = notes.NoteWindow(notes.Note(self.root(args), text), self._save_note_, lambda w: self._file_(w.note))
+        window = notes.NoteWindow(note, self._save_note_, lambda w: self._file_(w.note))
         if self.center is not None:
             self._close_(self.center)
         self.center, self.expanded = window, False
         self.bring_to_front("center")
         self.focus = window
         self._file_(window.note)
+
+    def _check_in_(self, url, message):
+        """The file at *url* committed and pushed, where the directory is a repository hyp hands off from: what to say of it."""
+        try:
+            return claude.check_in(self.root(self.args), url, message)
+        except claude.Failed as e:
+            return f"not checked in: {e}"
 
     def move(self, window, slot):
         """Put the open *window* at *slot* -- "center", filling the area, or one of SLOTS -- in place of the windows it would overlap there."""
@@ -1014,18 +1110,30 @@ class HypThink(Hyp):
         if turn and window.session.plan:
             window.session.plan_account = window.account
 
-    def _file_(self, session):
-        """Save *session* and bring the disk up to date with it -- its new turn embedded, the layout nudged -- in the background, the window usable meanwhile."""
+    def _file_(self, session, check_in=False):
+        """Save *session* and bring the disk up to date with it -- its new turn embedded, the layout nudged -- in the background,
+        the window usable meanwhile. With *check_in*, a file written here (`notes.Note`) is also committed and pushed, where
+        the directory is a repository hyp hands off from -- and only once it has changed since it last was."""
         engine, put = self.engine, self.worker.events.put
+        changed = session.dirty() if check_in else True  # filed as asked, but for a closing file's, saved only if changed
+        checking = check_in and session.text != getattr(session, "checked_in", None)
+        if not changed and not checking:
+            return
 
         def job():
-            url = session.save()
-            if engine is not None:
+            url = session.save() if changed or session.url is None else session.url
+            said = None
+            if checking:
+                said = self._check_in_(url, f"hyp: {posixpath.basename(url)}")
+                if not (said or "").startswith("not "):
+                    session.checked_in = session.saved
+            if engine is not None and changed:
                 engine.refresh(self.worker.status)  # a turn added moves points; a title given only relabels: shown anew either way
                 put(("snapshot", (engine.snapshot(), None)))
-            return url
+            return " · ".join(p for p in (f"saved and embedded {posixpath.basename(url)}" if changed else None, said) if p) \
+                or f"{posixpath.basename(url)}: as it was"
 
-        self.run_async(job, lambda url: setattr(self, "status", f"saved and embedded {posixpath.basename(url)}"))
+        self.run_async(job, lambda said: setattr(self, "status", said))
 
     def _name_turns_(self):
         """The turns on the disk Claude has not named yet, named -- WORDS_BATCH at a time, in the background -- and the disk relabeled.
@@ -1127,8 +1235,9 @@ class HypThink(Hyp):
         return kept if isinstance(kept, dict) else {}
 
     def _close_(self, window):
-        if isinstance(window, notes.NoteWindow) and window.dirty():
-            self._file_(window.note)  # what is not saved, saved as it closes
+        if isinstance(window, notes.NoteWindow):
+            window.sync()
+            self._file_(window.note, check_in=True)  # saved as it closes, and checked in: for a cloud session to see
         if isinstance(window, claude.ClaudeWindow):
             handing = window.handoff is None and self.settings.get("sessions on remote") and window.session.resumable \
                 and not window.busy()

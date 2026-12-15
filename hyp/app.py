@@ -1602,6 +1602,10 @@ class Hyp:
         """What the box a right click on empty disk opens does with *text*, on Enter: here, embed it as a point of its own."""
         self.submit(text)
 
+    def __drop_file__(self, path):
+        """A file of this computer's, at *path*, dragged onto the window and dropped: here, nothing -- the window says so."""
+        self.status = f"dropped {os.path.basename(path)}: this corpus takes no files"
+
     def __click_point__(self, i, now):
         """Left click on point *i*: slide it to the center."""
         z = self.display(self.positions(now)[i], self.view.isometry(now))
@@ -1951,6 +1955,9 @@ class Hyp:
             # Everything waits on the job; Esc stops it.
             if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
                 self.interrupt()
+            return
+        if ev.type == pygame.DROPFILE:
+            self.__drop_file__(ev.file)
             return
         if any(c.handle(ev) for c in self.controls if c.visible()) and not self.viewers:
             return

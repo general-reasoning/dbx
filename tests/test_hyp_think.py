@@ -61,12 +61,23 @@ def test_past_the_limit_the_scan_stops_and_says_so(tree):
     assert len(infos) == 2 and cut
 
 
-def test_a_document_is_labeled_by_its_name_and_embedded_by_its_text(tree):
+def test_a_document_is_labeled_by_its_path_and_embedded_by_its_text(tree):
     by_name = {d.summary: d for d in think.documents(str(tree), progress=lambda m: None)}
     a = by_name["a.md"]
     assert a.key == str(tree / "a.md") and a.extra["kind"] == "markdown"
     assert a.embed.startswith("a.md\n\n# Alpha") and a.extra["mtime"] == pytest.approx(os.path.getmtime(tree / "a.md"))
-    assert by_name["c.pdf"].extra["kind"] == "pdf"
+    assert by_name["sub/c.pdf"].extra["kind"] == "pdf" and by_name["sub/c.pdf"].extra["rel"] == "sub/c.pdf", \
+        "labeled by its path from --dir"
+
+
+def test_a_directory_is_a_point_of_its_own_named_by_its_path_and_what_is_under_it(tree):
+    (tree / "sub" / "deep").mkdir()
+    (tree / "sub" / "deep" / "x.py").write_text("x = 1\n")
+    dirs = {d.summary: d for d in think.documents(str(tree), progress=lambda m: None) if d.extra["kind"] == think.DIR}
+    assert set(dirs) == {"sub/", "sub/deep/"}, "every directory with a document under it, at any depth"
+    d = dirs["sub/"]
+    assert d.extra["rel"] == "sub" and d.extra["files"] == 3 and d.key == str(tree / "sub") + "/"
+    assert "- b.markdown" in d.text and "- deep/x.py" in d.text and d.embed.startswith("sub/")
 
 
 def test_an_unchanged_document_is_not_read_again(tree, monkeypatch):

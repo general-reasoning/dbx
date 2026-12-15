@@ -43,10 +43,12 @@ import fsspec
 import pygame
 
 from . import claude, notes
-from .app import Button, Hyp, TextBox
+from .app import Button, Hyp, PathBar, TextBox
 from .thinkview import BAR, DIM, EDGE, TEXT, DocWindow, MarkdownDoc, Message, PdfDoc, front_matter, pdf_text
 
 KINDS = {".md": "markdown", ".markdown": "markdown", ".pdf": "pdf"}
+DIR = "dir"  # a point's kind: a directory under --dir, embedded by its path and the names of what is under it
+DIR_FILES = 200  # of the files under a directory, the most named in its text, and embedded
 CODE = "text"  # a point's kind: any other file of text -- solver.py, kernel.cpp, a Makefile -- shown as code
 TEXT_FILE_BYTES = 1 << 20  # a larger file of any other kind is no point: a data file, most likely
 # Kinds of file never read as text: a point's text is what a file says, and these say nothing readable.
@@ -308,8 +310,11 @@ def documents(root, progress=print, n_workers=16, cache=None, storage_options=No
     cache = {} if cache is None else cache
     progress(f"reading {len(infos):,} documents")
 
+    top = fsspec.url_to_fs(canonical(root), **(storage_options or {}))[1].rstrip("/")
+
     def one(info):
         url, base = url_of(fs, info["name"]), posixpath.basename(info["name"].rstrip("/"))
+        rel = posixpath.relpath(info["name"].rstrip("/"), top)
         kind = kind_of(base)
         mtime, size = _mtime_(info), info.get("size")
         known = cache.get(url)
@@ -328,7 +333,7 @@ def documents(root, progress=print, n_workers=16, cache=None, storage_options=No
             fields = front_matter(text)[0] if kind == "markdown" and text.startswith("---") else None
             text = text[: SESSION_CHARS if claude.is_session(fields) else TEXT_CHARS]
             cache[url] = {"mtime": mtime, "size": size, "text": text}
-        extra, summary = {"path": url, "kind": kind, "mtime": mtime, "size": size}, base
+        extra, summary = {"path": url, "kind": kind, "mtime": mtime, "size": size, "rel": rel}, rel
         fields, body = front_matter(text) if kind == "markdown" and text.startswith("---") else (None, text)
         body = body.strip() if fields is not None else text  # the front matter is no part of what a document says
         embed = f"{base}\n\n{body[:EMBED_CHARS]}"
@@ -338,7 +343,26 @@ def documents(root, progress=print, n_workers=16, cache=None, storage_options=No
 
     with ThreadPoolExecutor(max_workers=n_workers) as ex:
         found = [doc for docs in ex.map(one, infos) for doc in docs]
-    return _relate_turns_(found)
+    return _relate_turns_(found) + _dir_docs_(fs, top, [posixpath.relpath(i["name"].rstrip("/"), top) for i in infos])
+
+
+def _dir_docs_(fs, top, rels):
+    """A point for each directory with a document under it, at any depth: its path, relative to --dir, and the files under it."""
+    under = {}
+    for rel in rels:
+        parts = rel.split("/")[:-1]
+        for n in range(1, len(parts) + 1):
+            under.setdefault("/".join(parts[:n]), []).append(rel)
+    out = []
+    for d, files in sorted(under.items()):
+        named = [posixpath.relpath(f, d) for f in files[:DIR_FILES]]
+        more = f"\n… and {len(files) - DIR_FILES:,} more" if len(files) > DIR_FILES else ""
+        listing = "\n".join(f"- {f}" for f in named) + more
+        url = url_of(fs, posixpath.join(top, d))
+        extra = {"path": url, "kind": DIR, "rel": d, "files": len(files)}
+        out.append(Doc(key=url.rstrip("/") + "/", text=f"# {d}/\n\n{listing}"[:TEXT_CHARS],
+                       embed=f"{d}/\n\n{listing}"[:EMBED_CHARS], summary=f"{d}/", extra=extra))
+    return out
 
 
 def _turn_docs_(url, fields, body, names):
@@ -616,7 +640,16 @@ class HypThink(Hyp):
         self.focus = None  # the window keys go to, when the mouse is over none: the one last clicked
         self.capture = None  # the window a drag began in
         # A Claude session is opened by a right click: on empty disk, or on a document. Every turn sent to the cloud, by a button.
-        self.controls = [Button("all to the cloud", self.all_to_cloud)]
+        self.cwd = ""  # the directory open, relative to --dir: "" for --dir itself
+        self.folded = False  # its directories shown, not its files
+        self.sessions_shown = True  # Claude conversations' turns shown, wherever the directory open is
+        self.fold_button = Button("fold", self.toggle_fold)
+        self.sessions_button = Button("hide sessions", self.toggle_sessions)
+        # Where in --dir's tree the disk is, each part of the path a click back up to it.
+        self.path_bar = PathBar(self.path_parts, lambda n: self.open_dir("/".join(self.cwd.split("/")[:n]) if n else ""))
+        self.left_controls = [self.path_bar]
+        # Drawn right to left, from the points menu: the directory's buttons nearest the disk's own.
+        self.controls = [Button("all to the cloud", self.all_to_cloud), self.sessions_button, self.fold_button]
         self.claude_account = None  # who Claude Code runs as, as last read: when a session's window opens, and after each turn
         self.handoffs = {}  # session id -> its Handoff, while a session closed here goes on on the phone
         # Every session not open here is on remote -- handed off as hyp starts, and as its window closes -- and one
@@ -639,6 +672,9 @@ class HypThink(Hyp):
         something is sent from it.
         """
         point = self.snap.points[i] if self.snap.points else {}
+        if point.get("kind") == DIR:
+            self.open_dir(point["rel"])
+            return
         if point.get("kind") != TURN:
             self.place(i, "center")
             return
@@ -651,7 +687,11 @@ class HypThink(Hyp):
         self.run_async(at_turn, self.open_claude)
 
     def __context_point__(self, i, pos):
-        """Right click on a document -- on the disk, or in the points menu: where to place it, or ask Claude about it, as a `TilePicker` at the mouse."""
+        """Right click on a document -- on the disk, or in the points menu: where to place it, or ask Claude about it, as a
+        `TilePicker` at the mouse. On a directory: open it, as a click does."""
+        if (self.snap.points[i] if self.snap.points else {}).get("kind") == DIR:
+            self.open_dir(self.snap.points[i]["rel"])
+            return
         self.popup = TilePicker(lambda slot: self.place(i, slot), pos, on_claude=lambda: self.ask_about(i))
 
     def __setting_changed__(self, name):
@@ -700,6 +740,45 @@ class HypThink(Hyp):
     def __drop_file__(self, path):
         """A file dragged onto the window and dropped: uploaded, as Upload's box would."""
         self.upload(path)
+
+    def __point_shown__(self, i):
+        """A Claude conversation's turn: while sessions are shown. A directory, under the one open: folded. A file under it: unfolded."""
+        point = self.snap.points[i] if self.snap.points else {}
+        kind, rel = point.get("kind"), point.get("rel")
+        if kind == TURN:
+            return self.sessions_shown
+        if rel is None:  # a text typed in as a point of its own: no place in the tree
+            return True
+        if not (not self.cwd or rel.startswith(self.cwd + "/")):
+            return False
+        return self.folded if kind == DIR else not self.folded
+
+    def path_parts(self):
+        """The directory open, as the path bar shows it: --dir's name, then each directory down to it."""
+        name = posixpath.basename(self.root(self.args).rstrip("/")) or self.root(self.args)
+        return [name, *(self.cwd.split("/") if self.cwd else [])]
+
+    def open_dir(self, rel):
+        """The directory *rel*, relative to --dir -- "" for --dir itself -- open: its files shown, at every depth, and no others."""
+        self.cwd, self.folded = rel.strip("/"), False
+        self.fold_button.label = "fold"
+        self.reshow()
+
+    def up(self):
+        """The directory open's parent, open."""
+        self.open_dir(posixpath.dirname(self.cwd))
+
+    def toggle_fold(self):
+        """Folded: the directories under the one open shown, not its files; unfolded, the files."""
+        self.folded = not self.folded
+        self.fold_button.label = "unfold" if self.folded else "fold"
+        self.reshow()
+
+    def toggle_sessions(self):
+        """Claude conversations' turns hidden, or shown again."""
+        self.sessions_shown = not self.sessions_shown
+        self.sessions_button.label = "hide sessions" if self.sessions_shown else "show sessions"
+        self.reshow()
 
     def __point_datetime__(self, i):
         """When a document was last changed; a branch's last turn, when it was saved: its front matter's `updated`; any other turn, none."""
@@ -760,11 +839,14 @@ class HypThink(Hyp):
 
     def open_note(self, text):
         """A new markdown, begun with *text*: saved at once, in the directory scanned, and opened in the middle to go on writing."""
-        self._open_written_(notes.Note(self.root(self.args), text))
+        self._open_written_(notes.Note(posixpath.join(self.root(self.args), self.cwd).rstrip("/"), text))
 
     def open_file(self, name):
-        """A new file named *name* -- `solver.py` -- empty: saved at once, in the directory scanned, and opened in the middle to write."""
-        self._open_written_(notes.Note.named(self.root(self.args), name))
+        """A new file named *name* -- `solver.py`, or `path/to/solver.py`, its directories made -- empty, in the directory
+        open (or, *name* beginning `/`, in --dir): saved at once, and opened in the middle to write."""
+        rel = name.lstrip("/") if name.startswith("/") else posixpath.join(self.cwd, name)
+        where = posixpath.join(self.root(self.args), posixpath.dirname(rel)).rstrip("/")
+        self._open_written_(notes.Note.named(where, posixpath.basename(rel)))
 
     def upload(self, path):
         """The file at *path*, on this computer, copied into the directory scanned under its own name -- refused, a file
@@ -773,7 +855,7 @@ class HypThink(Hyp):
         if not os.path.isfile(local):
             self.status = f"upload: no file at {local}"
             return
-        root, engine, put = self.root(self.args), self.engine, self.worker.events.put
+        root, engine, put = posixpath.join(self.root(self.args), self.cwd).rstrip("/"), self.engine, self.worker.events.put
         name = os.path.basename(local)
         fs, top = fsspec.url_to_fs(root)
         if fs.exists(posixpath.join(top, name)):
@@ -781,9 +863,10 @@ class HypThink(Hyp):
             return
 
         def job():
+            fs.makedirs(top, exist_ok=True)
             fs.put_file(local, posixpath.join(top, name))
             url = posixpath.join(root, name)
-            said = self._check_in_(url, f"hyp: {name}, uploaded")
+            said = self._check_in_(url, f"hyp: {posixpath.join(self.cwd, name)}, uploaded")
             if engine is not None:
                 engine.refresh(self.worker.status)
                 put(("snapshot", (engine.snapshot(), None)))

@@ -349,18 +349,32 @@ first 30 pages). Hidden directories,
 not read again. hyp writes nothing into the directory except the files and
 Claude sessions you make or upload there.
 
+Each file is labeled by its path relative to `--dir`, and every directory
+with a file under it is a point too, embedded by its path and the names of
+the files under it. The top bar steers what the disk shows:
+
+- **fold** / **unfold**: unfolded (the default), every file under the
+  directory open, at any depth; folded, only the directories under it;
+- a **click on a directory** opens it: only what is under it is shown. The
+  top bar shows where you are as a path, `THINK / qm / meas`: a click on
+  any part of it goes back up to that directory, `THINK` to `--dir`;
+- **hide sessions** / **show sessions**: the Claude conversations' turns,
+  shown wherever you are, hidden or shown again.
+
 - **left click** opens a document, filling the window;
 - **right click** places it on a 3×3 grid (quarters, halves, center), or
   **ask Claude about it** starts a conversation about it;
 - **right click on empty disk**:
   - **Claude**, a new conversation;
-  - **File**, a new file to write in: type its name with its extension --
-    `solver.py`, `kernel.cpp`, `notes.md` -- or, for a markdown, its first
-    line, which names it. Cmd+S saves and embeds it; a markdown's
+  - **File**, a new file to write in, in the directory open: type its name
+    with its extension -- `solver.py`, `kernel.cpp`, `notes.md` -- or a path
+    to one, `path/to/solver.py`, its directories made as needed (a leading
+    `/`: from `--dir` rather than the directory open); or, for a markdown,
+    its first line, which names it. Cmd+S saves and embeds it; a markdown's
     **preview** shows it rendered beside its source;
-  - **Upload**, a file of this computer's copied into `--dir`: type or paste
-    its path -- or drag the file onto the window. A file of that name
-    already in `--dir` is not written over: the upload is refused.
+  - **Upload**, a file of this computer's copied into the directory open:
+    type or paste its path -- or drag the file onto the window. A file of
+    that name already there is not written over: the upload is refused.
 
   Where `--dir` is the repository conversations are handed off to the cloud
   from (its `.hyp-github`, below), a file made here is committed and pushed

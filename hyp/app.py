@@ -577,6 +577,55 @@ class Button:
         pass
 
 
+class PathBar:
+    """Where in a tree the view is, in the top bar -- `THINK / qm / meas` -- each part a button: a click on one calls
+    *on_pick(n)*, *n* the number of parts after the first that it keeps (0 for the first, the top).
+
+    *parts()* gives the parts, asked as it is drawn.
+    """
+
+    SEP = " / "
+
+    def __init__(self, parts, on_pick):
+        self.parts, self.on_pick = parts, on_pick
+        self.rects = []  # each part's, as last drawn
+        self.visible = lambda: True
+
+    def handle(self, ev):
+        """Whether *ev* was a click on one of its parts: that part picked."""
+        if ev.type != pygame.MOUSEBUTTONDOWN or ev.button != 1:
+            return False
+        for n, rect in enumerate(self.rects):
+            if rect.collidepoint(ev.pos):
+                self.on_pick(n)
+                return True
+        return False
+
+    def width(self, font):
+        parts = self.parts()
+        return sum(font.size(p)[0] + 8 for p in parts) + font.size(self.SEP)[0] * (len(parts) - 1)
+
+    def draw_button(self, surf, font, x, y, color, max_width=None):
+        parts, start, self.rects = self.parts(), x, []
+        mouse = pygame.mouse.get_pos()
+        for n, part in enumerate(parts):
+            if n:
+                sep = font.render(self.SEP, True, color)
+                surf.blit(sep, (x, y))
+                x += sep.get_width()
+            img = font.render(part, True, LABEL if n == len(parts) - 1 else color)
+            rect = pygame.Rect(x, y - 2, img.get_width() + 8, img.get_height() + 4)
+            if n < len(parts) - 1 or rect.collidepoint(mouse):  # where it is, plain; above it, buttons to go back to
+                pygame.draw.rect(surf, (52, 60, 76) if rect.collidepoint(mouse) else (36, 42, 54), rect, border_radius=4)
+            surf.blit(img, (x + 4, y))
+            self.rects.append(rect)
+            x += rect.width
+        return x - start
+
+    def draw_list(self, surf, font):
+        pass
+
+
 class TextField:
     """A one-line text field in the top bar: *label*, then its text; a click edits it, Enter calls *on_submit(text)*, Esc puts it back.
 
@@ -1468,7 +1517,7 @@ class DiskViewer:
             r2 = np.abs(z) ** 2
             mx, my = pygame.mouse.get_pos()
             if self.rect.collidepoint(mx, my):
-                d2 = (sx - mx) ** 2 + (sy - my) ** 2
+                d2 = np.where(self.shown(), (sx - mx) ** 2 + (sy - my) ** 2, np.inf)
                 i = int(np.argmin(d2))
                 if d2[i] <= HOVER_PX**2:
                     self.hover = i
@@ -1593,6 +1642,10 @@ class Hyp:
     def __where__(self):
         """What the paths shown are relative to -- first in the status line -- or None for nothing: here, nothing."""
         return None
+
+    def __point_shown__(self, i):
+        """Whether point *i* is on the disk: here, every one. A corpus that hides some calls `reshow()` as what it hides changes."""
+        return True
 
     def __context_empty__(self, pos):
         """A right click on empty disk, at screen *pos*: here, a box to type a text in, at *pos* (`__submit_text__`)."""
@@ -1804,13 +1857,15 @@ class Hyp:
         self.layers_menu = Dropdown("layers", self._layers_items_, self._arrange_)
         self.points_menu = Dropdown("points", self._points_items_, self.go_to, empty="no points",
                                     on_context=lambda i, pos: self.__context_point__(i, pos))
-        self._points_ = (None, None, [])  # (snapshot, settings, items): what the points menu last listed
+        self._points_ = (None, None, None, [])  # (snapshot, settings, reshown, items): what the points menu last listed
+        self._reshown_ = 0  # bumped as what `__point_shown__` says changes: `shown()` asks it again
         self.popup = None  # a menu opened on the disk, at the mouse: see open_popup
         self.popup_under = []  # the windows open when it opened, drawn under it: any other is drawn over it
         self.reload_button = Button("reload", self.reload)
         self.reembed_button = Button("re-embed", self.reembed)
         # A specialization's own controls in the top bar, right to left from the points menu: see draw_chrome.
         self.controls = []
+        self.left_controls = []  # as controls are, on the top bar's left, after the layers menu
         # Back to front. A specialization adds layers of its own: see __draw_layer__.
         self.layers = ["disk"]
         self.grid = _grid_()
@@ -1959,7 +2014,7 @@ class Hyp:
         if ev.type == pygame.DROPFILE:
             self.__drop_file__(ev.file)
             return
-        if any(c.handle(ev) for c in self.controls if c.visible()) and not self.viewers:
+        if any(c.handle(ev) for c in [*self.controls, *self.left_controls] if c.visible()) and not self.viewers:
             return
         if self._copy_equivalent_(ev):
             return
@@ -2155,8 +2210,8 @@ class Hyp:
         """Every point, by its label and second line in full, alphabetically: at most POINTS_MENU_LIMIT of them."""
         if self.snap is None:
             return []
-        known = (self.snap, tuple(self.settings.items()))
-        if self._points_[:2] != known:
+        known = (self.snap, tuple(self.settings.items()), self._reshown_)
+        if self._points_[:3] != known:
             def text(i):
                 sub = self.sublabel(i, full=True)
                 sub = sub.replace("\n", " · ") if sub else sub  # one line, in a menu
@@ -2164,11 +2219,26 @@ class Hyp:
                 t = f"{label}  ·  {sub}" if sub else label
                 return t if len(t) <= POINTS_MENU_CHARS else t[: POINTS_MENU_CHARS - 1] + "…"
 
-            items = sorted(((text(i), i) for i in range(len(self.snap.positions))), key=lambda t: t[0].lower())
+            on = self.shown()
+            items = sorted(((text(i), i) for i in range(len(self.snap.positions)) if on[i]), key=lambda t: t[0].lower())
             if len(items) > POINTS_MENU_LIMIT:
                 items = items[:POINTS_MENU_LIMIT] + [(f"… and {len(items) - POINTS_MENU_LIMIT:,} more, not listed", None)]
             self._points_ = (*known, items)
-        return self._points_[2]
+        return self._points_[3]
+
+    def shown(self):
+        """`[bool]`, a point each: whether it is on the disk (`__point_shown__`) -- asked again only for new points or after `reshow()`."""
+        n = len(self.snap.positions) if self.snap is not None else 0
+        key = (self.snap, self._reshown_)
+        if getattr(self, "_shown_", (None, None))[0] != key:
+            self._shown_ = (key, np.array([bool(self.__point_shown__(i)) for i in range(n)], dtype=bool))
+        return self._shown_[1]
+
+    def reshow(self):
+        """What `__point_shown__` says has changed: the disk, its links and the points menu, drawn anew by it."""
+        self._reshown_ += 1
+        if self.hover is not None and not self.shown()[self.hover]:
+            self.hover = None
 
     def go_to(self, i, now=None):
         """Slide point *i* to the center of the disk, however far it is; a pick of the points menu."""
@@ -2251,18 +2321,24 @@ class Hyp:
                     self.hover = i
 
             t = np.linspace(0, 1, 40)
+            on = self.shown()
             for i, j in self.links():
+                if not (on[i] and on[j]):
+                    continue
                 line = P.geodesic(data[j], data[i], t)  # from the point it grew from, to it
                 self.polyline(line, M, LINK)
                 self.arrowhead(line, M, LINK)
 
             if self.hover is not None:
                 for j in self.snap.neighbors[self.hover]:
-                    self.polyline(P.geodesic(data[self.hover], data[j], t), M, EDGE)
+                    if on[j]:
+                        self.polyline(P.geodesic(data[self.hover], data[j], t), M, EDGE)
 
             # Far points first, so the near ones draw over them; size follows
             # the conformal factor, so distance reads as shrinkage.
             for i in np.argsort(-r2):
+                if not on[i]:
+                    continue
                 col = self.point_color(data[i])
                 rad = 1.5 + 6.0 * (1.0 - r2[i])
                 pygame.draw.circle(surf, col, (sx[i], sy[i]), rad)
@@ -2270,7 +2346,7 @@ class Hyp:
                     pygame.draw.circle(surf, EDGE, (sx[i], sy[i]), rad + 3, 2)
 
             placed = []
-            for i in np.argsort(r2)[:MAX_LABELS]:
+            for i in [k for k in np.argsort(r2) if on[k]][:MAX_LABELS]:
                 if r2[i] > LABEL_RADIUS**2:
                     break
                 img = self.label(i, self.__point_label__(i), self.sublabel(i))
@@ -2356,7 +2432,10 @@ class Hyp:
         x = 14 + self.reload_button.draw_button(surf, self.small, 14, 10, STATUS) + 12
         x += self.reembed_button.draw_button(surf, self.small, x, 10, STATUS) + 12
         if len(self.layers) > 1:
-            self.layers_menu.draw_button(surf, self.small, x, 10, STATUS)
+            x += self.layers_menu.draw_button(surf, self.small, x, 10, STATUS) + 12
+        for control in self.left_controls:
+            if control.visible():
+                x += control.draw_button(surf, self.small, x, 10, STATUS) + 12
         key, fn = self.__text_rendering__()
         over = self._over_popup_()
         for viewer in self.viewers:

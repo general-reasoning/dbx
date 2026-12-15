@@ -1947,6 +1947,55 @@ def test_an_uploaded_file_is_copied_in_and_checked_in_and_one_of_a_name_taken_re
     assert app.status.startswith("upload: no file at")
 
 
+def _tree_app_(app):
+    """*app*'s disk as a directory tree: a.md, sub/b.md, sub/deep/c.py, and the saved conversation's turn."""
+    tree = app.root(app.args)
+    pts = [{"kind": "markdown", "rel": "a.md", "path": f"{tree}/a.md"},
+           {"kind": "markdown", "rel": "sub/b.md", "path": f"{tree}/sub/b.md"},
+           {"kind": "text", "rel": "sub/deep/c.py", "path": f"{tree}/sub/deep/c.py"},
+           {"kind": think.DIR, "rel": "sub", "path": f"{tree}/sub"},
+           {"kind": think.DIR, "rel": "sub/deep", "path": f"{tree}/sub/deep"},
+           {"kind": think.TURN, "path": f"{tree}/s.md", "turn": 0}]
+    app.snap = NS(points=pts, positions=np.zeros(len(pts), dtype=complex))
+    app.reshow()
+    return lambda: [p.get("rel", "turn") for p, on in zip(pts, app.shown()) if on]
+
+
+def test_folded_the_directories_show_unfolded_the_files_and_a_directory_opened_its_own(app):
+    shown = _tree_app_(app)
+    assert shown() == ["a.md", "sub/b.md", "sub/deep/c.py", "turn"], "unfolded: every file, at every depth, and the sessions"
+    app.toggle_fold()
+    assert shown() == ["sub", "sub/deep", "turn"] and app.fold_button.label == "unfold"
+    app.__click_point__(3, 0)
+    assert app.cwd == "sub" and shown() == ["sub/b.md", "sub/deep/c.py", "turn"], "a directory opened: its files alone"
+    assert app.path_parts() == [os.path.basename(app.root(app.args)), "sub"]
+    app.toggle_fold()
+    assert shown() == ["sub/deep", "turn"], "folded, the directories under it, not itself"
+    app.toggle_sessions()
+    assert shown() == ["sub/deep"] and app.sessions_button.label == "show sessions"
+    app.open_dir("sub/deep")
+    app.path_bar.draw_button(app.screen, app.small, 300, 10, (200, 200, 200))  # as the top bar draws it
+    assert len(app.path_bar.rects) == 3, "the top, sub, deep: each a part of the path in the top bar"
+    app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.path_bar.rects[1].center), 0)
+    assert app.cwd == "sub", "a click on a part of the path: back up to it"
+    app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.path_bar.rects[0].center), 0)
+    assert app.cwd == "" and not app.folded and app.path_parts() == [os.path.basename(app.root(app.args))]
+
+
+def test_a_new_file_and_an_upload_land_in_the_directory_open(app, saved, tmp_path):
+    tree, _ = saved
+    _tree_app_(app)
+    app.open_dir("sub")
+    app.open_file("path/to/solver.py")
+    assert (tree / "sub" / "path" / "to" / "solver.py").exists(), "its directories made, under the one open"
+    app.open_file("/top.py")
+    assert (tree / "top.py").exists(), "a leading /: from --dir"
+    local = tmp_path / "k.cpp"
+    local.write_text("int main() {}\n")
+    app.handle(pygame.event.Event(pygame.DROPFILE, file=str(local)), 0)
+    assert (tree / "sub" / "k.cpp").read_text() == "int main() {}\n", "dropped into the directory open"
+
+
 def test_the_repository_is_spelled_as_dir_is_on_a_disk_that_ignores_case(tree, github):
     other = str(tree).swapcase()
     if not os.path.isdir(other):

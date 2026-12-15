@@ -26,7 +26,7 @@ from .thinkview import BAR, DIM, EDGE, FONTS, TEXT, AreaEdit, DocWindow, Editabl
 # A name's longest, before its extension.
 NAME_CHARS = 60
 # A file's name, as typed: no spaces, and an extension -- `solver.py`, `kernel.cpp`, `notes.md`.
-FILE_NAME = re.compile(r"^[\w.+-]+\.[A-Za-z][A-Za-z0-9_+-]{0,11}$")
+FILE_NAME = re.compile(r"^/?(?:[\w.+-]+/)*[\w.+-]+\.[A-Za-z][A-Za-z0-9_+-]{0,11}$")  # or a path to one: path/to/solver.py
 MARKDOWN = (".md", ".markdown")
 
 

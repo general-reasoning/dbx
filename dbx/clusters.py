@@ -468,7 +468,7 @@ class Runner:
         check = options.get('dry_run') == 'cluster'
         datalake = self._run_datalake_(options.get('env') or {})
         if method in ('build', 'build_tree') and not self._force_ and not check \
-                and datalake == self._pipeline_.datalake and entry.valid():
+                and _env_.split_location(datalake)[0] == self._pipeline_.datalake and entry.valid():
             return self.RUN(self._cluster_, None, {}, on=self._pipeline_, skipped=f"{entry.anchorkeypath} is valid here")
         shipped = self._pipeline_.quote()
         call = ''.join([f", {a!r}" for a in args] + [f", {k}={v!r}" for k, v in kwargs.items()])

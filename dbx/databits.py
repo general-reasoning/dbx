@@ -406,8 +406,21 @@ def parse_storage_options(raw: str | None) -> dict:
 
 
 def default_storage_options() -> dict:
-    """Return storage options from `DBX_STORAGE_OPTIONS` env var, or `{}`."""
-    return parse_storage_options(_env_.DBX_STORAGE_OPTIONS)
+    """Return storage options from `DBX_STORAGE_OPTIONS` env var, or `{}`: under those `DBX_DATALAKE` ends in, if any.
+
+    `DBX_DATALAKE='url|key=val;key=val'`: its own options over `DBX_STORAGE_OPTIONS`, key by key (`location_options`).
+    """
+    return location_options(os.environ.get('DBX_DATALAKE') or '')[1]
+
+
+def location_options(location: str, defaults: dict | None = None) -> 'tuple[str, dict]':
+    """*location* -- `url`, or `url|key=val;key=val` -- as `(url, storage options)`: its own over *defaults*, key by key.
+
+    *defaults* defaults to `DBX_STORAGE_OPTIONS`'s.
+    """
+    url, own = _env_.split_location(location)
+    defaults = parse_storage_options(_env_.DBX_STORAGE_OPTIONS) if defaults is None else defaults
+    return url, {**defaults, **parse_storage_options(own)}
 
 
 def UNSAFE_allowed(what: str, *, OVERRIDE: bool = False):

@@ -411,7 +411,7 @@ class KubeRunner(Runner):
         return dict(id=manifest['metadata']['name'], job=manifest['metadata']['name'], cluster=c.name,
                     context=c.context, namespace=c.namespace, image=container['image'],
                     revision=manifest['metadata']['annotations'].get('dbx/revision'),
-                    datalake={e['name']: e['value'] for e in container['env']}.get('DBX_DATALAKE'),
+                    datalake=_bare_({e['name']: e['value'] for e in container['env']}.get('DBX_DATALAKE')),
                     manifest=manifest)
 
     def _dry_run_(self, record: dict, dry_run) -> None:
@@ -452,7 +452,7 @@ class KubeRunner(Runner):
         container['env'] = ([{'name': k, 'value': updates.get(k, v)} for k, v in env.items()]
                             + [{'name': k, 'value': v} for k, v in updates.items() if k not in env])
         return dict(record, id=name, job=name, manifest=manifest,
-                    datalake=updates.get('DBX_DATALAKE', record.get('datalake')))
+                    datalake=_bare_(updates.get('DBX_DATALAKE', record.get('datalake'))))
 
 
 KubeCluster.MODE, KubeCluster.RUNNER = 'kube', KubeRunner
@@ -461,6 +461,12 @@ KubeCluster.MODE, KubeCluster.RUNNER = 'kube', KubeRunner
 # --------------------------------------------------------------------------------------------- #
 # Clusters, and what is on them
 # --------------------------------------------------------------------------------------------- #
+
+
+def _bare_(datalake):
+    """A pod's `DBX_DATALAKE` without the storage options it may end in: what a record names."""
+    return _env_.split_location(datalake)[0] if datalake else datalake
+
 
 def cluster(c: 'str | KubeCluster') -> KubeCluster:
     """*c* itself when a KubeCluster, else the one of that name among the `dbx.clusters` entry points'."""
@@ -905,7 +911,7 @@ def _pack_plan_(c: KubeCluster, src: str, target: str, options: dict) -> dict:
     """
     src, target = os.path.abspath(src), os.path.normpath(target)
     held = [m for m in c.mounts if os.path.normpath(m) == target or os.path.normpath(m).startswith(f"{target}/")]
-    datalake = ((options.get('env') or {}).get('DBX_DATALAKE') or _env_.DBX_DATALAKE or '').rstrip('/')
+    datalake = (_bare_((options.get('env') or {}).get('DBX_DATALAKE')) or _env_.DBX_DATALAKE or '').rstrip('/')
     if held or (datalake and (datalake == target or datalake.startswith(f"{target}/"))):
         raise ValueError(f"Workdir target {target} would be replaced when its pack is unpacked, and it holds "
                          f"{held or datalake}: pack a narrower tree")

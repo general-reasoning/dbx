@@ -40,17 +40,10 @@ CLASS_HASH = re.compile(r"\b([A-Za-z_]\w*):([0-9a-f]{8,})\b")
 
 
 def split_location(location, defaults=None):
-    """*location*, `url|key=val;key=val`, as `(url, options)`: its own options over *defaults*, key by key.
+    """*location*, `url|key=val;key=val`, as `(url, options)`: its own options over *defaults*, key by key (`dbx.location_options`)."""
+    from dbx.databits import location_options
 
-    Split at the last `|` only where what follows it is options -- every part
-    `key=val` -- so a path that holds a `|` is left whole.
-    """
-    from dbx.databits import parse_storage_options
-
-    url, sep, rest = str(location).rpartition("|")
-    if sep and rest and all("=" in part for part in rest.split(";") if part):
-        return url, {**(defaults or {}), **parse_storage_options(rest)}
-    return str(location), dict(defaults or {})
+    return location_options(str(location), dict(defaults or {}))
 
 
 def header(text):

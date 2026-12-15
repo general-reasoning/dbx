@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **hyp --think: a new directory.** A right click on empty disk offers
+  **Directory**: made empty in the directory open (`ml/vae`, its parents
+  too) and opened; in the cloud's repository, a `.gitkeep` checked in to
+  keep it. An empty directory is a point too.
 - **hyp --think: the directory tree on the disk.** A file is labeled by its
   path from `--dir`, and each directory is a point of its own. **fold**
   shows the directories under the one open, **unfold** its files at every

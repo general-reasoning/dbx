@@ -350,7 +350,7 @@ not read again. hyp writes nothing into the directory except the files and
 Claude sessions you make or upload there.
 
 Each file is labeled by its path relative to `--dir`, and every directory
-with a file under it is a point too, embedded by its path and the names of
+is a point too, an empty one included, embedded by its path and the names of
 the files under it. The top bar steers what the disk shows:
 
 - **fold** / **unfold**: unfolded (the default), every file under the
@@ -372,6 +372,9 @@ the files under it. The top bar steers what the disk shows:
     `/`: from `--dir` rather than the directory open); or, for a markdown,
     its first line, which names it. Cmd+S saves and embeds it; a markdown's
     **preview** shows it rendered beside its source;
+  - **Directory**, a new one, empty, in the directory open -- `results`, or
+    `ml/vae`, its parents made -- and opened. In the cloud's repository it
+    holds an empty `.gitkeep`, checked in, as git keeps no empty directory;
   - **Upload**, a file of this computer's copied into the directory open:
     type or paste its path -- or drag the file onto the window. A file of
     that name already there is not written over: the upload is refused.

@@ -643,7 +643,8 @@ def _right_click_empty_disk_(app, kind="claude"):
     pos = (w.rect.left - 30, w.rect.centery) if w is not None else app.area().center
     assert app.layer_at(pos) == "disk"
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=pos), 0)
-    assert [v for _, v in app.popup.current()] == ["claude", "file", "upload"], "Claude, a new file, or one uploaded"
+    assert [v for _, v in app.popup.current()] == ["claude", "file", "dir", "upload"], \
+        "Claude, a new file, a new directory, or one uploaded"
     app.popup.select(kind)
     app.popup = None
     return app.box
@@ -1994,6 +1995,24 @@ def test_a_new_file_and_an_upload_land_in_the_directory_open(app, saved, tmp_pat
     local.write_text("int main() {}\n")
     app.handle(pygame.event.Event(pygame.DROPFILE, file=str(local)), 0)
     assert (tree / "sub" / "k.cpp").read_text() == "int main() {}\n", "dropped into the directory open"
+
+
+def test_a_new_directory_is_made_empty_opened_and_checked_in_with_a_gitkeep(app, saved, github):
+    tree, _ = saved
+    _right_click_empty_disk_(app, "dir")  # on the disk as it is; the tree's points only after
+    _tree_app_(app)
+    app.handle(pygame.event.Event(pygame.TEXTINPUT, text="ml/vae"), 0)
+    app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"), 0)
+    assert (tree / "ml" / "vae").is_dir() and app.cwd == "ml/vae", "made, its parents too, and opened"
+    assert "checked in" in app.status and github.log().splitlines()[0] == "hyp: ml/vae/, a new directory"
+    assert os.listdir(tree / "ml" / "vae") == [".gitkeep"], "git keeps no empty directory: a hidden file, no point"
+    app.make_dir("/ml/vae")
+    assert "there already" in app.status
+    app.make_dir("../out")
+    assert app.cwd == "ml/out", "up from the directory open, and still under --dir: made"
+    app.open_dir("")
+    app.make_dir("../out")
+    assert "no name" in app.status and not (tree.parent / "out").exists(), "above --dir: refused"
 
 
 def test_the_repository_is_spelled_as_dir_is_on_a_disk_that_ignores_case(tree, github):

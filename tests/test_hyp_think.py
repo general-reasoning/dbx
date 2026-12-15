@@ -78,6 +78,9 @@ def test_a_directory_is_a_point_of_its_own_named_by_its_path_and_what_is_under_i
     d = dirs["sub/"]
     assert d.extra["rel"] == "sub" and d.extra["files"] == 3 and d.key == str(tree / "sub") + "/"
     assert "- b.markdown" in d.text and "- deep/x.py" in d.text and d.embed.startswith("sub/")
+    (tree / "empty").mkdir()
+    dirs = {d.summary: d for d in think.documents(str(tree), progress=lambda m: None) if d.extra["kind"] == think.DIR}
+    assert dirs["empty/"].extra["files"] == 0 and "(empty)" in dirs["empty/"].text, "an empty directory: a point too"
 
 
 def test_an_unchanged_document_is_not_read_again(tree, monkeypatch):

@@ -219,6 +219,7 @@ def find_docs(root, storage_options=None, limit=MAX_DOCS):
     """
     fs, top = fsspec.url_to_fs(canonical(root), **(storage_options or {}))
     fs.hyp_prefix = _prefix_(canonical(root), top)
+    fs.hyp_dirs = []  # every directory walked, but the top: an empty one is a point too
     found, seen, stack = [], set(), [(top, 0)]
     while stack:
         d, depth = stack.pop()
@@ -238,6 +239,7 @@ def find_docs(root, storage_options=None, limit=MAX_DOCS):
             if e.get("type") == "directory":
                 if base not in SKIP_DIRS:
                     subdirs.append((name, depth + 1))
+                    fs.hyp_dirs.append(name)
             elif kind_of(base, e.get("size")) is not None:
                 found.append(e)
                 if len(found) >= limit:
@@ -343,12 +345,14 @@ def documents(root, progress=print, n_workers=16, cache=None, storage_options=No
 
     with ThreadPoolExecutor(max_workers=n_workers) as ex:
         found = [doc for docs in ex.map(one, infos) for doc in docs]
-    return _relate_turns_(found) + _dir_docs_(fs, top, [posixpath.relpath(i["name"].rstrip("/"), top) for i in infos])
+    return _relate_turns_(found) + _dir_docs_(fs, top, [posixpath.relpath(i["name"].rstrip("/"), top) for i in infos],
+                                              [posixpath.relpath(d, top) for d in getattr(fs, "hyp_dirs", [])])
 
 
-def _dir_docs_(fs, top, rels):
-    """A point for each directory with a document under it, at any depth: its path, relative to --dir, and the files under it."""
-    under = {}
+def _dir_docs_(fs, top, rels, dirs=()):
+    """A point for each directory -- of *dirs*, every one walked, and each with a document under it, at any depth: its
+    path, relative to --dir, and the files under it."""
+    under = {d: [] for d in dirs}
     for rel in rels:
         parts = rel.split("/")[:-1]
         for n in range(1, len(parts) + 1):
@@ -357,7 +361,7 @@ def _dir_docs_(fs, top, rels):
     for d, files in sorted(under.items()):
         named = [posixpath.relpath(f, d) for f in files[:DIR_FILES]]
         more = f"\n… and {len(files) - DIR_FILES:,} more" if len(files) > DIR_FILES else ""
-        listing = "\n".join(f"- {f}" for f in named) + more
+        listing = "\n".join(f"- {f}" for f in named) + more or "(empty)"
         url = url_of(fs, posixpath.join(top, d))
         extra = {"path": url, "kind": DIR, "rel": d, "files": len(files)}
         out.append(Doc(key=url.rstrip("/") + "/", text=f"# {d}/\n\n{listing}"[:TEXT_CHARS],
@@ -577,6 +581,8 @@ class HypThink(Hyp):
            "file": ("File: a new one, of any kind -- solver.py, notes.md, or a markdown's first line",
                     "Enter: a file so named -- solver.py, kernel.cpp -- or a new markdown, begun with what is typed"
                     "   Shift+Enter: newline   Esc: cancel"),
+           "dir": ("Directory: a new one, empty, in the directory open -- then opened",
+                   "Enter: a directory so named -- results, or ml/vae, its parents made   Esc: cancel"),
            "upload": ("Upload: a file of this computer's, into the directory -- and its repository",
                       "Enter: copy in the file at this path   Esc: cancel")}
     HINT = ("click: open, or go on from a turn · right-click: place · drag: move · scroll: zoom · Tab: next layer"
@@ -731,6 +737,9 @@ class HypThink(Hyp):
             else:
                 self.open_note(text.strip() + "\n")
             return
+        if self.box_kind == "dir":
+            self.make_dir(text.strip())
+            return
         if self.box_kind == "upload":
             self.upload(text.strip())
             return
@@ -847,6 +856,37 @@ class HypThink(Hyp):
         rel = name.lstrip("/") if name.startswith("/") else posixpath.join(self.cwd, name)
         where = posixpath.join(self.root(self.args), posixpath.dirname(rel)).rstrip("/")
         self._open_written_(notes.Note.named(where, posixpath.basename(rel)))
+
+    def make_dir(self, name):
+        """A new directory *name* -- `results`, or `ml/vae`, its parents made -- empty, in the directory open (or, *name*
+        beginning `/`, in --dir), opened. Where --dir is a repository hyp hands off from, an empty `.gitkeep` in it, checked
+        in: git keeps no empty directory. One there already is refused."""
+        rel = posixpath.normpath(name.lstrip("/") if name.startswith("/") else posixpath.join(self.cwd, name)).strip("/")
+        if not name.strip("/ ") or rel.startswith("..") or any(p.startswith(".") for p in rel.split("/")):
+            self.status = f"directory: {name!r} is no name for one under --dir"
+            return
+        root = self.root(self.args)
+        fs, top = fsspec.url_to_fs(root)
+        where = posixpath.join(top, rel)
+        if fs.exists(where):
+            self.status = f"directory: {rel} is there already"
+            return
+        fs.makedirs(where, exist_ok=True)
+        self.open_dir(rel)
+        engine, put = self.engine, self.worker.events.put
+
+        def job():
+            said = None
+            if claude.github_repo(root) is not None and "://" not in root:
+                keep = posixpath.join(where, ".gitkeep")
+                fs.touch(keep)
+                said = self._check_in_(posixpath.join(root, rel, ".gitkeep"), f"hyp: {rel}/, a new directory")
+            if engine is not None:
+                engine.refresh(self.worker.status)
+                put(("snapshot", (engine.snapshot(), None)))
+            return " · ".join(p for p in (f"made {rel}/", said) if p)
+
+        self.run_async(job, lambda said: setattr(self, "status", said))
 
     def upload(self, path):
         """The file at *path*, on this computer, copied into the directory scanned under its own name -- refused, a file

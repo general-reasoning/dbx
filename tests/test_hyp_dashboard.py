@@ -1,0 +1,85 @@
+from hyp import dashboard
+
+HOME = "/lake"
+LAMBDA = "sftp://host/lake"
+TEXT = f"""<!-- dbx-dashboard: 1
+datalake: {HOME}
+datalakes:
+  lambda: {LAMBDA}
+anchor_prefix: pkg.
+-->
+# DASHBOARD
+
+## Running
+
+| cluster | job | agent | entrypoint | anchor | hash | dbx session | when | comment |
+|---|---|---|---|---|---|---|---|---|
+| Lambda | `f1bae` | sctx | `run('p')` | Eval | `2eb65a0e` | `67388d86` | now | x <!-- dbx: lake=lambda hash=2eb65a0e{'1' * 56} session=67388d86-aaaa --> |
+| Crusoe + Lambda | `a1` / `b2` | vx | `run('q')` | Eval | `c1b41cf3` | `7a65493b` / `4cfde8fd` | now | <!-- dbx: lake=home hash=-- session=7a65493b-bbbb --> <!-- dbx: lake=lambda hash=-- session=4cfde8fd-cccc --> |
+| Crusoe | `0a931` | vx | `run('r')` | -- | -- | -- | then | none |
+
+## Shipments
+
+| direction | datablocks | what | size | dbx session | state | comment |
+|---|---|---|---|---|---|---|
+| Lambda → here | `Train:79fc7add`, `Clips:7a3917dc` | weights | 9 GB | `35c818c0` | done | |
+"""
+
+
+def by_text():
+    head, shown, links = dashboard.links(TEXT)
+    return head, shown, {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
+
+
+def test_header():
+    head, _, _ = by_text()
+    assert head == {"version": 1, "datalake": HOME, "datalakes": {"lambda": LAMBDA}, "anchor_prefix": "pkg."}
+
+
+def test_comments_hidden_and_full_values_used():
+    _, shown, got = by_text()
+    assert "dbx:" not in shown
+    assert got["2eb65a0e"] == ("datablock", "pkg.Eval", "2eb65a0e" + "1" * 56, LAMBDA)
+    assert got["67388d86"] == ("session", "67388d86-aaaa", LAMBDA)
+
+
+def test_twins_each_their_own_lake():
+    _, _, got = by_text()
+    assert got["c1b41cf3"] == ("datablock", "pkg.Eval", "c1b41cf3", HOME)  # hash=--: the prefix
+    assert got["7a65493b"] == ("session", "7a65493b-bbbb", HOME)
+    assert got["4cfde8fd"] == ("session", "4cfde8fd-cccc", LAMBDA)
+
+
+def test_shipments_class_hash():
+    _, _, got = by_text()
+    assert got["Train:79fc7add"] == ("datablock", "pkg.Train", "79fc7add", HOME)
+    assert got["Clips:7a3917dc"] == ("datablock", "pkg.Clips", "7a3917dc", HOME)
+    assert got["35c818c0"] == ("session", "35c818c0", HOME)
+
+
+def test_no_links_without_values_or_header():
+    _, _, got = by_text()
+    assert not any(k[0] == "datablock" and k[1] == "pkg.--" for k in got.values())
+    head, shown, links = dashboard.links(TEXT.split("-->", 1)[1])
+    assert head is None and links == {}
+    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 1", "dbx-dashboard: 2"))
+    assert head["version"] == 2 and links == {}
+
+
+def test_without_comment_a_cluster_names_its_lake():
+    text = TEXT.replace(f"<!-- dbx: lake=lambda hash=2eb65a0e{'1' * 56} session=67388d86-aaaa -->", "")
+    _, _, links = dashboard.links(text)
+    got = {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
+    assert got["2eb65a0e"] == ("datablock", "pkg.Eval", "2eb65a0e", LAMBDA)
+
+
+def test_cli_needs_journal_and_a_file(tmp_path, monkeypatch):
+    import pytest
+    from hyp.app import main
+
+    monkeypatch.delenv("DBX_DASHBOARD", raising=False)
+    with pytest.raises(SystemExit):
+        main(["--dashboard", str(tmp_path / "D.md")])  # no --journal
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        main(["--journal", "--dashboard"])  # no dbx/DASHBOARD.md here

@@ -1033,6 +1033,32 @@ def check_in(root, url, message):
     return f"checked in and pushed: {rel}"
 
 
+def tracked(root, urls):
+    """Which of the files at *urls*, under --dir *root*, git keeps -- committed, so a deletion can be undone -- as a set;
+    None where --dir is no repository hyp hands off from."""
+    if "://" in str(root) or github_repo(root) is None:
+        return None
+    try:
+        top = repository(root)[0]
+        rels = {os.path.relpath(u, top): u for u in urls}
+        kept = _git_(top, "ls-files", "--", *rels).splitlines()
+    except Failed:
+        return None
+    return {rels[k] for k in kept if k in rels}
+
+
+def remove_files(root, urls, message):
+    """The files at *urls*, deleted here already, their deletion committed with *message* and pushed -- those git kept:
+    `(the commit's short hash, [their paths from the repository's top])`; `(None, [])` where none was kept."""
+    keep = tracked(root, urls) or set()
+    if not keep:
+        return None, []
+    top = repository(root)[0]
+    rels = [os.path.relpath(u, top) for u in urls if u in keep]
+    push_files(root, rels, message)
+    return _git_(top, "rev-parse", "--short", "HEAD"), rels
+
+
 def _conversation_files_(session, top):
     """The files a conversation's turns are in, oldest first, relative to *top*, each with how many of its turns are the conversation's: `[(path, how)]`.
 

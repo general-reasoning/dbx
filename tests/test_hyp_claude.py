@@ -13,6 +13,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 import numpy as np
 import pygame
 import pytest
+import subprocess
 
 from hyp import claude, notes, think, thinkview
 from hyp.app import Worker
@@ -643,8 +644,8 @@ def _right_click_empty_disk_(app, kind="claude"):
     pos = (w.rect.left - 30, w.rect.centery) if w is not None else app.area().center
     assert app.layer_at(pos) == "disk"
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=pos), 0)
-    assert [v for _, v in app.popup.current()] == ["claude", "file", "dir", "upload"], \
-        "Claude, a new file, a new directory, or one uploaded"
+    assert [v for _, v in app.popup.current()] == ["claude", "file", "dir"], \
+        "Claude, a new file, or a new directory: a file of this computer's is dropped on the window"
     app.popup.select(kind)
     app.popup = None
     return app.box
@@ -1932,7 +1933,6 @@ def test_an_uploaded_file_is_copied_in_and_checked_in_and_one_of_a_name_taken_re
     local = tmp_path / "elsewhere" / "kernel.cpp"
     local.parent.mkdir()
     local.write_text("int main() {}\n")
-    _right_click_empty_disk_(app, "upload")
     app.upload(f"'{local}'")
     _until_(lambda: "uploaded" in (app.status or ""))
     assert (tree / "kernel.cpp").read_text() == "int main() {}\n"
@@ -2013,6 +2013,68 @@ def test_a_new_directory_is_made_empty_opened_and_checked_in_with_a_gitkeep(app,
     app.open_dir("")
     app.make_dir("../out")
     assert "no name" in app.status and not (tree.parent / "out").exists(), "above --dir: refused"
+
+
+def _delete_menu_(app, i):
+    """Point *i*'s right click, then its picker's delete row: the menu asking again, as its lines."""
+    app.__context_point__(i, (100, 100))
+    picker = app.popup
+    app.draw(0)
+    picker.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=picker.delete_row().center))
+    return [t for t, _ in app.popup.current()]
+
+
+def _point_of_(app, path):
+    return next(k for k, p in enumerate(app.snap.points) if p.get("path") == str(path))
+
+
+def test_a_committed_file_deleted_after_a_warning_its_deletion_pushed_and_how_to_bring_it_back_said(app, saved, github):
+    tree, _ = saved
+    (tree / "solver.py").write_text("x = 1\n")
+    claude.push_files(str(tree), ["solver.py"], "solver")
+    app.snap = NS(points=[{"kind": "text", "path": str(tree / "solver.py"), "rel": "solver.py"}],
+                  positions=np.zeros(1, dtype=complex), summaries=["solver.py"], texts=[""], neighbors=[[]])
+    app.reshow()
+    lines = _delete_menu_(app, 0)
+    assert lines[0] == "Delete solver.py?" and "git can bring it back" in lines[1] and lines[-2:] == ["Delete it", "Cancel: keep it"]
+    app.popup.select(None)  # Cancel
+    assert (tree / "solver.py").exists(), "cancelled: kept"
+    _delete_menu_(app, 0)
+    app.popup.select("delete")
+    assert not (tree / "solver.py").exists() and github.log().splitlines()[0] == "hyp: deleted solver.py"
+    assert "to bring it back: git -C" in app.status and "~1 -- solver.py" in app.status
+    restore = app.status.split("to bring it back: ")[1].split()
+    subprocess.run(restore, check=True, capture_output=True)
+    assert (tree / "solver.py").read_text() == "x = 1\n", "and it does"
+
+
+def test_a_file_git_does_not_keep_is_deleted_only_after_a_louder_warning(app, saved, github):
+    tree, _ = saved
+    (tree / "scratch.md").write_text("# not committed\n")
+    app.snap = NS(points=[{"kind": "markdown", "path": str(tree / "scratch.md"), "rel": "scratch.md"}],
+                  positions=np.zeros(1, dtype=complex), summaries=["scratch.md"], texts=[""], neighbors=[[]])
+    app.reshow()
+    assert any("CANNOT be brought back" in t for t in _delete_menu_(app, 0))
+    app.popup.select("delete")
+    assert not (tree / "scratch.md").exists() and "gone for good" in app.status
+
+
+def test_a_conversation_is_deleted_with_its_branches_and_refused_while_in_the_cloud(app, three, tree):
+    branch = claude.Session.load(three.md_url, str(tree)).branch(1)
+    branch.send("date")
+    burl = branch.save()
+    pts = [{"kind": think.TURN, "path": three.md_url, "turn": 0},
+           {"kind": think.TURN, "path": burl, "turn": 0, "above": three.md_url}]
+    app.snap = NS(points=pts, positions=np.zeros(2, dtype=complex), summaries=["a", "b"], texts=["", ""], neighbors=[[], []])
+    app.reshow()
+    pts[0]["away"] = True
+    app.ask_delete(0, (10, 10))
+    assert "in the cloud" in app.status and os.path.exists(three.md_url)
+    pts[0]["away"] = False
+    lines = _delete_menu_(app, 0)
+    assert lines[0].startswith("Delete the conversation") and "1 branch going on from it" in lines[1]
+    app.popup.select("delete")
+    assert not os.path.exists(three.md_url) and not os.path.exists(burl), "it, and the branch that went on from it"
 
 
 def test_the_repository_is_spelled_as_dir_is_on_a_disk_that_ignores_case(tree, github):

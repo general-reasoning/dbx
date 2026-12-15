@@ -363,7 +363,14 @@ the files under it. The top bar steers what the disk shows:
 
 - **left click** opens a document, filling the window;
 - **right click** places it on a 3×3 grid (quarters, halves, center), or
-  **ask Claude about it** starts a conversation about it;
+  **ask Claude about it** starts a conversation about it, or **delete …**
+  deletes it -- a conversation's turn, the whole conversation and every
+  branch going on from it. A menu asks again first, saying what goes and
+  whether git can bring it back: where `--dir` is the cloud's repository
+  and the file is committed, its deletion is committed and pushed, and the
+  status line gives the `git checkout` that restores it; otherwise it warns
+  that it **cannot** be brought back. A conversation in the cloud, or open
+  in a window, is not deleted: take it back, or close it, first;
 - **right click on empty disk**:
   - **Claude**, a new conversation;
   - **File**, a new file to write in, in the directory open: type its name
@@ -375,9 +382,10 @@ the files under it. The top bar steers what the disk shows:
   - **Directory**, a new one, empty, in the directory open -- `results`, or
     `ml/vae`, its parents made -- and opened. In the cloud's repository it
     holds an empty `.gitkeep`, checked in, as git keeps no empty directory;
-  - **Upload**, a file of this computer's copied into the directory open:
-    type or paste its path -- or drag the file onto the window. A file of
-    that name already there is not written over: the upload is refused.
+
+  To upload a file of this computer's, drag it onto the window: it is copied
+  into the directory open. A file of that name already there is not written
+  over: the upload is refused.
 
   Where `--dir` is the repository conversations are handed off to the cloud
   from (its `.hyp-github`, below), a file made here is committed and pushed

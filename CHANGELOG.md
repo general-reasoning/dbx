@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **hyp --think: delete a file or a conversation.** A right click on a
+  point offers **delete …**: a menu asks again, naming what goes -- a
+  conversation's branches with it -- and whether git can bring it back.
+  Committed, the deletion is committed and pushed and the status line
+  gives the `git checkout` that restores it; not, it warns it cannot be
+  undone. Refused for a conversation in the cloud or open in a window.
+  **Upload** leaves the menu: a file dropped on the window is uploaded.
 - **hyp --think: a new directory.** A right click on empty disk offers
   **Directory**: made empty in the directory open (`ml/vae`, its parents
   too) and opened; in the cloud's repository, a `.gitkeep` checked in to
@@ -22,8 +29,8 @@ All notable changes to this project will be documented in this file.
   `--dir` is a point -- code too, shown as a code block -- not only markdowns
   and pdfs. A right click on empty disk offers **File** -- a name with its
   extension (`solver.py`) makes that file to write in; anything else, a
-  markdown, as before -- and **Upload**, a local file copied into `--dir` -- or dropped on the
-  window -- refused if one of its name is there.
+  markdown, as before -- and a local file dropped on the window is copied into `--dir`,
+  refused if one of its name is there.
   Where `--dir` is the cloud handoff's repository, each is committed and
   pushed (a written file as its window closes), for cloud conversations to
   read and change.

@@ -105,20 +105,25 @@ class TilePicker:
     A popup as `Hyp.open_popup` opens one: *open* until a click picks an icon
     or lands elsewhere, or Esc. The slot under the mouse is named beneath.
     With *on_claude*, a row beneath the icons asks Claude about the document
-    instead: a click on it calls `on_claude()`.
+    instead: a click on it calls `on_claude()`. With *on_delete*, a row
+    beneath that, in red, asks to delete it: `on_delete()`, which asks again.
     """
 
     ICON = (36, 26)
     PAD = 6
     CLAUDE = "ask Claude about it"
+    DELETE = "delete …"
+    DANGER = (240, 120, 110)
     ROW = 20  # the Claude row's height
 
-    def __init__(self, on_select, pos, on_claude=None):
+    def __init__(self, on_select, pos, on_claude=None, on_delete=None):
         self.on_select = on_select
         self.on_claude = on_claude
+        self.on_delete = on_delete
         self.open = True
         iw, ih = self.ICON
-        self.rect = pygame.Rect(pos[0], pos[1], 3 * iw + 4 * self.PAD, 3 * ih + 4 * self.PAD + 18 + (self.ROW if on_claude else 0))
+        rows = (on_claude is not None) + (on_delete is not None)
+        self.rect = pygame.Rect(pos[0], pos[1], 3 * iw + 4 * self.PAD, 3 * ih + 4 * self.PAD + 18 + self.ROW * rows)
         self.icons = {}  # slot -> its rect, as last drawn
 
     def _icons_(self):
@@ -133,17 +138,27 @@ class TilePicker:
         """The Claude row's rect, beneath the icons and their label; empty without *on_claude*."""
         if self.on_claude is None:
             return pygame.Rect(0, 0, 0, 0)
+        below = self.ROW if self.on_delete is not None else 0
+        return pygame.Rect(self.rect.x + 2, self.rect.bottom - self.ROW - 2 - below, self.rect.width - 4, self.ROW)
+
+    def delete_row(self):
+        """The delete row's rect, the last; empty without *on_delete*."""
+        if self.on_delete is None:
+            return pygame.Rect(0, 0, 0, 0)
         return pygame.Rect(self.rect.x + 2, self.rect.bottom - self.ROW - 2, self.rect.width - 4, self.ROW)
 
     def handle(self, ev):
         if ev.type == pygame.MOUSEBUTTONDOWN:
             slot = self.slot_at(ev.pos) if ev.button == 1 else None
             claude_hit = ev.button == 1 and self.claude_row().collidepoint(ev.pos)
+            delete_hit = ev.button == 1 and self.delete_row().collidepoint(ev.pos)
             self.open = False
             if slot is not None:
                 self.on_select(slot)
             elif claude_hit:
                 self.on_claude()
+            elif delete_hit:
+                self.on_delete()
         elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
             self.open = False
         return True
@@ -166,13 +181,19 @@ class TilePicker:
             pygame.draw.rect(surf, EDGE if hot else TEXT, part, border_radius=2)
             pygame.draw.rect(surf, EDGE if hot else BAR, r, 1, border_radius=3)
         label = font.render(hover or "place it …", True, TEXT if hover else DIM)
-        below = self.rect.bottom - 4 - (self.ROW if self.on_claude else 0)
+        below = self.rect.bottom - 4 - self.ROW * ((self.on_claude is not None) + (self.on_delete is not None))
         surf.blit(label, label.get_rect(midbottom=(self.rect.centerx, below)))
         row = self.claude_row()
         if row.width:
             hot = row.collidepoint(pygame.mouse.get_pos())
             pygame.draw.rect(surf, (52, 60, 76) if hot else (24, 28, 36), row, border_radius=3)
             text = font.render(self.CLAUDE, True, EDGE if hot else TEXT)
+            surf.blit(text, text.get_rect(center=row.center))
+        row = self.delete_row()
+        if row.width:
+            hot = row.collidepoint(pygame.mouse.get_pos())
+            pygame.draw.rect(surf, (70, 36, 40) if hot else (24, 28, 36), row, border_radius=3)
+            text = font.render(self.DELETE, True, self.DANGER)
             surf.blit(text, text.get_rect(center=row.center))
 
 
@@ -582,9 +603,7 @@ class HypThink(Hyp):
                     "Enter: a file so named -- solver.py, kernel.cpp -- or a new markdown, begun with what is typed"
                     "   Shift+Enter: newline   Esc: cancel"),
            "dir": ("Directory: a new one, empty, in the directory open -- then opened",
-                   "Enter: a directory so named -- results, or ml/vae, its parents made   Esc: cancel"),
-           "upload": ("Upload: a file of this computer's, into the directory -- and its repository",
-                      "Enter: copy in the file at this path   Esc: cancel")}
+                   "Enter: a directory so named -- results, or ml/vae, its parents made   Esc: cancel")}
     HINT = ("click: open, or go on from a turn · right-click: place · drag: move · scroll: zoom · Tab: next layer"
             " · double-click outside: reset")
     LAYERS = ("disk", "tiles", "center")
@@ -698,7 +717,10 @@ class HypThink(Hyp):
         if (self.snap.points[i] if self.snap.points else {}).get("kind") == DIR:
             self.open_dir(self.snap.points[i]["rel"])
             return
-        self.popup = TilePicker(lambda slot: self.place(i, slot), pos, on_claude=lambda: self.ask_about(i))
+        point = self.snap.points[i] if self.snap.points else {}
+        deletable = point.get("path") and point.get("kind") in (*KINDS.values(), CODE, TURN)
+        self.popup = TilePicker(lambda slot: self.place(i, slot), pos, on_claude=lambda: self.ask_about(i),
+                                on_delete=(lambda: self.ask_delete(i, pos)) if deletable else None)
 
     def __setting_changed__(self, name):
         """A setting of KEPT toggled: kept with the corpus. Web access reaches the sessions open, from their next turn on."""
@@ -730,7 +752,7 @@ class HypThink(Hyp):
 
     def __submit_text__(self, text):
         """A text typed on empty disk: asked of Claude, as the first turn of a new session; a new file's name, or a new
-        markdown's beginning; or the path of a file to upload."""
+        markdown's beginning; or a new directory's name."""
         if self.box_kind == "file":
             if notes.FILE_NAME.match(text.strip()):
                 self.open_file(text.strip())
@@ -739,9 +761,6 @@ class HypThink(Hyp):
             return
         if self.box_kind == "dir":
             self.make_dir(text.strip())
-            return
-        if self.box_kind == "upload":
-            self.upload(text.strip())
             return
         window = self._new_claude_()
         self._send_claude_(window, text.strip())
@@ -856,6 +875,73 @@ class HypThink(Hyp):
         rel = name.lstrip("/") if name.startswith("/") else posixpath.join(self.cwd, name)
         where = posixpath.join(self.root(self.args), posixpath.dirname(rel)).rstrip("/")
         self._open_written_(notes.Note.named(where, posixpath.basename(rel)))
+
+    def ask_delete(self, i, pos):
+        """Point *i*'s file -- or, a turn, its whole conversation and every branch going on from it -- to delete, asked
+        again first, at *pos*: what goes, and whether git can bring it back. Refused, a conversation in the cloud or open."""
+        point = self.snap.points[i]
+        urls = self._conversation_urls_(point["path"]) if point.get("kind") == TURN else [point["path"]]
+        root = self.root(self.args)
+        names = [posixpath.relpath(u, root) if str(u).startswith(root.rstrip("/") + "/") else u for u in urls]
+        if point.get("kind") == TURN:
+            away = [p for p in self.snap.points if p.get("kind") == TURN and p.get("path") in urls and p.get("away")]
+            if away:
+                self.status = "delete: not while it is in the cloud -- open it here to take it back first"
+                return
+            if any(isinstance(w, claude.ClaudeWindow) and w.session.md_url in urls for w in self.windows()):
+                self.status = "delete: its window is open -- close it first"
+                return
+        kept = claude.tracked(root, urls)
+        what = (f"the conversation {names[0]}" if point.get("kind") == TURN else names[0])
+        items = [(f"Delete {what}?", None)]
+        if len(urls) > 1:
+            items.append((f"  and {len(urls) - 1} branch{'es' * (len(urls) > 2)} going on from it: {', '.join(names[1:4])}"
+                          + (" …" if len(urls) > 4 else ""), None))
+        if kept is None:
+            items.append(("  !! --dir is no repository hyp checks in to: it CANNOT be brought back", None))
+        elif set(urls) - kept:
+            items.append(("  !! not committed to git: it CANNOT be brought back", None))
+        else:
+            items.append(("  its deletion is committed and pushed; git can bring it back", None))
+        items += [("Delete it", "delete"), ("Cancel: keep it", None)]
+        self.open_popup(items, lambda pick: self.delete(urls, names) if pick == "delete" else None, pos)
+
+    def delete(self, urls, names):
+        """The files at *urls* -- *names*, as said -- deleted, the deletion checked in where git keeps them, and the disk
+        brought up to date; the status saying how to bring them back."""
+        root, engine, put = self.root(self.args), self.engine, self.worker.events.put
+
+        def job():
+            for url in urls:
+                fs, path = fsspec.url_to_fs(url)
+                if fs.exists(path):
+                    fs.rm(path)
+            try:
+                commit, rels = claude.remove_files(root, urls, f"hyp: deleted {', '.join(names)}")
+            except claude.Failed as e:
+                commit, rels, said = None, [], f"not checked in: {e}"
+            else:
+                said = None
+            if engine is not None:
+                engine.refresh(self.worker.status)
+                put(("snapshot", (engine.snapshot(), None)))
+            back = f"to bring it back: git -C {root} checkout {commit}~1 -- {' '.join(rels)}" if commit else \
+                "not under git: gone for good"
+            return " · ".join(p for p in (f"deleted {', '.join(names)}", said or back) if p)
+
+        self.run_async(job, lambda said: setattr(self, "status", said))
+
+    def _conversation_urls_(self, url):
+        """The conversation at *url*'s file, and every branch going on from it, at any depth: their files."""
+        out, todo = [], [url]
+        while todo:
+            u = todo.pop(0)
+            if u in out:
+                continue
+            out.append(u)
+            todo += sorted({p["path"] for p in self.snap.points
+                            if p.get("kind") == TURN and p.get("above") and p.get("above").split("#")[0] == u})
+        return out
 
     def make_dir(self, name):
         """A new directory *name* -- `results`, or `ml/vae`, its parents made -- empty, in the directory open (or, *name*

@@ -325,8 +325,9 @@ def test_a_packed_directory_arrives_as_one_archive_and_its_first_check_there_unp
     from dbx.datablocks import PACK_SUFFIX
     there = Cfg(datalake=str(tmp_path / 'there'))
     assert there.hash == block.hash and not there.valid()
-    block.UNSAFE_ship({t: there.path(t) for t in ('configs', 'facts')}, OVERRIDE=True, show_progress=False, pack=True)
-    configs = pathlib.Path(there.path('configs'))
+    targets = {t: there.path(t) for t in ('configs', 'facts')}
+    block.UNSAFE_ship(targets, OVERRIDE=True, show_progress=False, pack=True)
+    configs = pathlib.Path(targets['configs'])
     assert pathlib.Path(str(configs) + PACK_SUFFIX).is_file() and not configs.exists()
 
     assert there.valid()
@@ -338,9 +339,18 @@ def test_a_packed_directory_arrives_as_one_archive_and_its_first_check_there_unp
 
 
 def _shipped_packed_(block, tmp_path):
+    """The datablock there, and its configs' path, asked for before the ship: asked for after, it unpacks."""
     there = Cfg(datalake=str(tmp_path / 'there'))
-    block.UNSAFE_ship({t: there.path(t) for t in ('configs', 'facts')}, OVERRIDE=True, show_progress=False, pack=True)
-    return there
+    targets = {t: there.path(t) for t in ('configs', 'facts')}
+    block.UNSAFE_ship(targets, OVERRIDE=True, show_progress=False, pack=True)
+    return there, targets['configs']
+
+
+def test_a_packed_directory_is_unpacked_for_a_reader_that_never_checks_it(block, tmp_path):
+    """A backend handed a topic's path lists its files, not an archive beside it: `path` unpacks it."""
+    there, configs = _shipped_packed_(block, tmp_path)
+    assert sorted(os.listdir(there.path('configs'))) == ['data']
+    assert there.path('configs', ensure_dirpath=True) == configs           # asked for to write: not unpacked again
 
 
 def test_a_stale_lock_while_another_process_unpacks_is_waited_out(block, tmp_path, monkeypatch):
@@ -348,17 +358,17 @@ def test_a_stale_lock_while_another_process_unpacks_is_waited_out(block, tmp_pat
     import errno
     import fcntl
     from dbx import datablocks
-    there = _shipped_packed_(block, tmp_path)
+    there, configs = _shipped_packed_(block, tmp_path)
     other = Cfg(datalake=str(tmp_path / 'there'))
     real = fcntl.flock
 
     def flock(f, op):
         monkeypatch.setattr(datablocks.fcntl, 'flock', real)
-        assert other._unpack_shipped_(other.path('configs'))          # the other run, first
+        assert other._unpack_shipped_(configs)          # the other run, first
         raise OSError(errno.ESTALE, 'Stale file handle')
     monkeypatch.setattr(datablocks.fcntl, 'flock', flock)
     monkeypatch.setattr(datablocks.time, 'sleep', lambda s: None)
-    assert there._unpack_shipped_(there.path('configs')) is False
+    assert there._unpack_shipped_(configs) is False
     assert there.valid() and (pathlib.Path(there.path('configs')) / 'data' / 'bc.yaml').is_file()
 
 
@@ -366,7 +376,7 @@ def test_a_stale_lock_with_the_archive_still_there_is_tried_again(block, tmp_pat
     import errno
     import fcntl
     from dbx import datablocks
-    there = _shipped_packed_(block, tmp_path)
+    there, configs = _shipped_packed_(block, tmp_path)
     real, calls = fcntl.flock, []
 
     def flock(f, op):
@@ -376,20 +386,20 @@ def test_a_stale_lock_with_the_archive_still_there_is_tried_again(block, tmp_pat
         return real(f, op)
     monkeypatch.setattr(datablocks.fcntl, 'flock', flock)
     monkeypatch.setattr(datablocks.time, 'sleep', lambda s: None)
-    assert there._unpack_shipped_(there.path('configs')) is True and len(calls) == 2
+    assert there._unpack_shipped_(configs) is True and len(calls) == 2
     assert there.valid()
 
 
 def test_another_os_error_while_unpacking_is_raised(block, tmp_path, monkeypatch):
     import errno
     from dbx import datablocks
-    there = _shipped_packed_(block, tmp_path)
+    there, configs = _shipped_packed_(block, tmp_path)
 
     def flock(f, op):
         raise OSError(errno.EACCES, 'Permission denied')
     monkeypatch.setattr(datablocks.fcntl, 'flock', flock)
     with pytest.raises(PermissionError):
-        there._unpack_shipped_(there.path('configs'))
+        there._unpack_shipped_(configs)
 
 
 def test_a_packed_directory_shipped_again_replaces_the_one_unpacked_before(block, tmp_path):

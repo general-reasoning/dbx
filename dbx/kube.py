@@ -628,7 +628,8 @@ def _manifest_(command: str,
     clones = [f"/tmp/dbx-pins/{_slug_(os.path.basename(source.rstrip('/')).removesuffix('.git'), 40)}-{sha[:12]}"
               for source, sha in pins]
     for (source, sha), d in reversed(list(zip(pins, clones))):  # dbx first on PYTHONPATH: prepended last.
-        script += [f"git clone --quiet {shlex.quote(source)} {d}", f"git -C {d} checkout --quiet {sha}",
+        script += [f"git clone --quiet {shlex.quote(_packed_source_(source, packs))} {d}",
+                   f"git -C {d} checkout --quiet {sha}",
                    f'export PYTHONPATH={d}${{PYTHONPATH:+:$PYTHONPATH}}']
     if pins:
         script += [f"export DBX_GIT_REPO={':'.join(clones)}",
@@ -897,9 +898,9 @@ def _pack_plan_(c: KubeCluster, src: str, target: str, options: dict) -> dict:
     """What packing workdir *src* for *target* on *c* is: its digest, the archive's name and where the Job finds it.
 
     The digest is of every file's relative path, size, mtime, mode and link target -- not its bytes --
-    so planning is a walk, not a read. The archive goes in `.dbx-packs/` beside *target*. The target
-    is REPLACED by the tree when unpacked, so a mount point, or a path holding one or the datalake,
-    is refused.
+    so planning is a walk, not a read. The archive goes in `.dbx-packs/` beside *target*, and so does the tree
+    unpacked from it. The target is REPLACED by a link to that tree, so a mount point, or a path holding one or the
+    datalake, is refused.
     """
     src, target = os.path.abspath(src), os.path.normpath(target)
     held = [m for m in c.mounts if os.path.normpath(m) == target or os.path.normpath(m).startswith(f"{target}/")]
@@ -918,6 +919,10 @@ def _pack_plan_(c: KubeCluster, src: str, target: str, options: dict) -> dict:
 def _send_pack_(c: KubeCluster, plan: dict) -> dict:
     """Pack *plan*'s tree and upload it, unless the cluster has its archive already; what was done."""
     fs, rpath = fsspec.core.url_to_fs(c.url(plan['archive']), **c.fsspec_options())
+    tree = fs._strip_protocol(c.url(f"{_pack_tree_(plan)}/.dbx-pack"))
+    if fs.exists(tree):                                 # unpacked by a Job before, which removed the archive
+        print(f"[pack] {os.path.basename(plan['archive'])}: unpacked on {c.name} already", file=sys.stderr, flush=True)
+        return dict(target=plan['target'], archive=plan['archive'], digest=plan['digest'], uploaded=False, bytes=0)
     if fs.exists(rpath):
         print(f"[pack] {os.path.basename(plan['archive'])}: on {c.name} already", file=sys.stderr, flush=True)
         return dict(target=plan['target'], archive=plan['archive'], digest=plan['digest'], uploaded=False,
@@ -932,9 +937,29 @@ def _send_pack_(c: KubeCluster, plan: dict) -> dict:
                 tar.add(os.path.join(plan['src'], rel), arcname=rel, recursive=False)
         size = os.path.getsize(local)
         fs.makedirs(os.path.dirname(rpath), exist_ok=True)
-        _upload_(fs, local, f"{rpath}.partial", f"[pack] {os.path.basename(plan['archive'])}")
-        fs.mv(f"{rpath}.partial", rpath)
+        partial = f"{rpath}.partial-{uuid.uuid4().hex[:8]}"         # its own: launches race on one archive
+        _upload_(fs, local, partial, f"[pack] {os.path.basename(plan['archive'])}")
+        try:
+            fs.mv(partial, rpath)
+        except OSError:
+            if not fs.exists(rpath):
+                raise
+            fs.rm(partial)                                          # another launch put the same tree there first
     return dict(target=plan['target'], archive=plan['archive'], digest=plan['digest'], uploaded=True, bytes=size)
+
+
+def _pack_tree_(p: dict) -> str:
+    """Where the Job unpacks pack *p*: its own tree, which its target links to only until another Job's newer one."""
+    return f"{os.path.dirname(p['target'])}/.dbx-packs/{os.path.basename(p['target'])}-{p['digest']}"
+
+
+def _packed_source_(source: str, packs: list | None) -> str:
+    """The repo *source* a pin clones, as this Job's pack of it (the repo, or its `.git`) if it sent one: its own
+    tree, not whatever another session's Job has linked the target to by the time this one clones."""
+    for p in packs or []:
+        if p['target'] in (os.path.normpath(source), os.path.join(os.path.normpath(source), '.git')):
+            return _pack_tree_(p)
+    return source
 
 
 def _pack_walk_(src: str):
@@ -974,17 +999,45 @@ def _upload_(fs, local: str, rpath: str, desc: str) -> None:
 
 
 def _unpack_lines_(packs: list) -> list:
-    """The Job's shell lines making each pack's target its tree: unpacked into a sibling, then swapped in, under a
-    lock, unless the target's `.dbx-pack` already names that digest."""
+    """The Job's shell lines making each pack's target its tree: the archive unpacked, once, into a tree of its own
+    beside it, `.dbx-packs/<target name>-<digest>`, and the target made a link to that tree, under a lock.
+
+    A tree in use is never replaced or removed: a Job running from the target when another links it to a newer tree
+    keeps its files, as the older tree stays (removed after a week unused, each Job touching its own). The archive
+    goes once its tree is there -- a launch finding the tree sends none (`_send_pack_`) -- and archives a week old,
+    and stray uploads a day old, go too. A target that is
+    still a directory, from before trees were kept by digest, is moved into `.dbx-packs/` as `<target name>-old-*`.
+
+    The lock is a directory, as mkdir is atomic across NFS clients; its holder touches it every minute, and one
+    untouched for 5 minutes is a dead holder's. The lines hold no `$$`: Kubernetes makes it `$` in a command."""
     lines = ['dbx_unpack() {  # archive target digest',
-             '  mkdir -p "$(dirname "$2")"',
-             '  ( flock 9',
-             '    if [ "$(cat "$2/.dbx-pack" 2>/dev/null)" != "$3" ]; then',
-             '      t="$2.unpack-$$"; rm -rf "$t"; mkdir -p "$t"; tar -xzf "$1" -C "$t"; echo "$3" > "$t/.dbx-pack"',
-             '      if [ -e "$2" ]; then mv "$2" "$2.old-$$"; fi; mv "$t" "$2"; rm -rf "$2.old-$$"',
-             '      echo "[dbx] unpacked $1 -> $2"',
+             '  (',
+             '    d="$(dirname "$2")/.dbx-packs"; b="$(basename "$2")"; v="$d/$b-$3"; l="$2.dbx-pack.lock.d"',
+             '    mkdir -p "$d"',
+             '    until mkdir "$l" 2>/dev/null; do',
+             '      if [ -n "$(find "$l" -maxdepth 0 -mmin +5 2>/dev/null)" ]; then rmdir "$l" 2>/dev/null || true; fi',
+             '      sleep 5',
+             '    done',
+             '    ( while sleep 60; do touch "$l"; done ) >/dev/null 2>&1 & h=$!',
+             '    trap \'kill "$h"; rmdir "$l"\' EXIT',
+             '    rm -rf "$2".unpack-* "$2".old-* "$v".unpack-*',
+             '    if [ ! -e "$v/.dbx-pack" ]; then',
+             '      t="$(mktemp -d "$v.unpack-XXXXXX")"; chmod 755 "$t"',
+             '      if [ ! -e "$1" ]; then echo "[dbx] $1 is gone and $v not there (unused a week): submit again" >&2; exit 1; fi',
+             '      tar -xzf "$1" -C "$t"; echo "$3" > "$t/.dbx-pack"; mv -T "$t" "$v"; rm -f "$1"',
+             '      echo "[dbx] unpacked $1 -> $v"',
              '    fi',
-             '  ) 9>"$2.dbx-pack.lock"',
+             '    touch "$v"',
+             '    if [ "$(readlink "$2" 2>/dev/null)" != ".dbx-packs/$b-$3" ]; then',
+             '      if [ -e "$2" ] && [ ! -L "$2" ]; then o="$(mktemp -u "$d/$b-old-XXXXXX")"; mv -T "$2" "$o"; touch "$o"; fi',
+             '      s="$(mktemp -u "$2.link-XXXXXX")"; ln -s ".dbx-packs/$b-$3" "$s"; mv -T "$s" "$2"',
+             '      echo "[dbx] linked $2 -> $v"',
+             '    fi',
+             '    find "$d" -mindepth 1 -maxdepth 1 -type d \\( -name "$b-????????????????" -o -name "$b-old-??????" \\) \\',
+             '      -mtime +7 ! -path "$v" -exec rm -rf {} + || true',
+             '    find "$(dirname "$1")" -maxdepth 1 -type f \\( -name "*.tar.gz" -mtime +7 -o -name "*.partial-*" -mtime +1 \\) \\',
+             '      -delete 2>/dev/null || true',
+             '  )',
              '}']
     return lines + [f"dbx_unpack {shlex.quote(p['archive'])} {shlex.quote(p['target'])} {p['digest']}" for p in packs]
 

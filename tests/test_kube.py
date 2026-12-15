@@ -4,12 +4,14 @@ kubectl is never run: `dbx.kube._kubectl_` is replaced by a fake that records wh
 answers as the cluster would.
 """
 import ast
+import concurrent.futures
 import json
 import os
 import subprocess
 import sys
 from dataclasses import dataclass
 
+import fsspec.implementations.local
 import pytest
 
 import dbx
@@ -354,6 +356,86 @@ class TestPackedWorkdirs:
         assert (target / '.dbx-pack').read_text().strip() == p['digest']
         second = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True)
         assert 'unpacked' not in second.stdout
+
+    def test_concurrent_unpacks_leave_one_tree_and_no_leftovers(self, cluster, kubectl, tree, remote, tmp_path):
+        run = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'}, pack=True)
+        p = run.record['workdirs'][str(tree)]
+        target = tmp_path / 'there' / 'code'
+        target.mkdir(parents=True)
+        (tmp_path / 'there' / 'code.old-$').mkdir()          # left by the unpack whose `$$` Kubernetes made `$`
+        lines = kube._unpack_lines_([dict(archive=str(remote / '.dbx-packs' / os.path.basename(p['archive'])),
+                                          target=str(target), digest=p['digest'])])
+        script = '\n'.join(['set -euo pipefail', *lines])
+        assert '$$' not in script
+        jobs = [subprocess.Popen(['bash', '-c', script], stdout=subprocess.PIPE, text=True) for _ in range(6)]
+        outs = [j.communicate()[0] for j in jobs]
+        assert [j.returncode for j in jobs] == [0] * 6 and sum('unpacked' in o for o in outs) == 1
+        assert (target / 'data.txt').read_text() == 'abc'
+        assert sorted(os.listdir(tmp_path / 'there')) == ['.dbx-packs', 'code']
+        assert os.readlink(target) == f".dbx-packs/code-{p['digest']}"
+
+    def test_a_new_tree_leaves_the_one_in_use(self, cluster, kubectl, tree, remote, tmp_path):
+        target = tmp_path / 'there' / 'code'
+
+        def unpack():
+            run = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'}, pack=True)
+            p = run.record['workdirs'][str(tree)]
+            lines = kube._unpack_lines_([dict(archive=str(remote / '.dbx-packs' / os.path.basename(p['archive'])),
+                                              target=str(target), digest=p['digest'])])
+            subprocess.run(['bash', '-c', '\n'.join(['set -euo pipefail', *lines])], check=True, capture_output=True)
+            return p['digest']
+        first = unpack()
+        in_use = open(target / 'data.txt')                    # a Job running from the target
+        (tree / 'data.txt').write_text('abcd')
+        second = unpack()
+        assert first != second and (target / 'data.txt').read_text() == 'abcd'
+        assert in_use.read() == 'abc' and (tmp_path / 'there' / '.dbx-packs' / f"code-{first}" / 'data.txt').exists()
+
+    def test_a_pinned_clone_reads_its_own_pack_not_the_one_linked_since(self, cluster, kubectl, remote, tmp_path):
+        def repo(name, *messages):
+            r = tmp_path / name
+            subprocess.run(['git', 'init', '-q', str(r)], check=True)
+            for m in messages:
+                subprocess.run(['git', '-C', str(r), '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q',
+                                '--allow-empty', '-m', m], check=True)
+            return r
+        newer, older = repo('newer', 'a', 'b'), repo('older', 'x')
+        sha = subprocess.run(['git', '-C', str(newer), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        source = str(tmp_path / 'there' / 'repo')
+        packs = []
+        for r in (newer, older):                              # another session's older .git, unpacked after ours
+            run = cluster.submit('true', workdirs={str(r / '.git'): '/mnt/team/repo/.git'}, pack=True)
+            p = run.record['workdirs'][str(r / '.git')]
+            packs.append(dict(archive=p['archive'].replace('/mnt/team', str(remote)),
+                              target=f"{source}/.git", digest=p['digest']))
+            lines = kube._unpack_lines_(packs[-1:])
+            out = subprocess.run(['bash', '-c', '\n'.join(['set -euo pipefail', *lines])], capture_output=True, text=True)
+            assert out.returncode == 0, out.stderr
+        clone = tmp_path / 'clone'
+        subprocess.run(['git', 'clone', '-q', kube._packed_source_(source, packs[:1]), str(clone)], check=True)
+        subprocess.run(['git', '-C', str(clone), 'checkout', '-q', sha], check=True)
+        assert kube._packed_source_('/elsewhere', packs) == '/elsewhere'
+
+    def test_an_unpacked_archive_goes_and_a_launch_finding_its_tree_sends_none(self, cluster, kubectl, tree, remote):
+        run = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'}, pack=True)
+        p = run.record['workdirs'][str(tree)]
+        archive = remote / '.dbx-packs' / os.path.basename(p['archive'])
+        lines = kube._unpack_lines_([dict(archive=str(archive), target=str(remote / 'code'), digest=p['digest'])])
+        subprocess.run(['bash', '-c', '\n'.join(['set -euo pipefail', *lines])], check=True, capture_output=True)
+        assert not archive.exists() and (remote / 'code' / 'data.txt').read_text() == 'abc'
+        again = cluster.submit('true', workdirs={str(tree): '/mnt/team/code'}, pack=True)
+        assert not again.record['workdirs'][str(tree)]['uploaded'] and not archive.exists()
+
+    def test_launches_racing_on_one_archive_both_succeed(self, cluster, kubectl, tree, remote, monkeypatch):
+        plan = kube._pack_plan_(cluster, str(tree), '/mnt/team/code', {})
+        exists = fsspec.implementations.local.LocalFileSystem.exists
+        monkeypatch.setattr(fsspec.implementations.local.LocalFileSystem, 'exists',
+                            lambda self, path, **kw: False if path.endswith('.tar.gz') else exists(self, path, **kw))
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            done = list(pool.map(lambda _: kube._send_pack_(cluster, plan), range(4)))
+        assert all(d['uploaded'] for d in done)
+        assert os.listdir(remote / '.dbx-packs') == [os.path.basename(plan['archive'])]
 
     def test_a_cluster_may_pack_by_default_and_a_call_may_not(self, cluster, kubectl, tree, remote):
         cluster.options = {'pack': True}

@@ -2077,6 +2077,141 @@ def test_a_conversation_is_deleted_with_its_branches_and_refused_while_in_the_cl
     assert not os.path.exists(three.md_url) and not os.path.exists(burl), "it, and the branch that went on from it"
 
 
+def test_a_file_is_edited_from_its_right_click_saved_and_checked_in_as_it_closes_only_if_changed(app, saved, github):
+    tree, _ = saved
+    (tree / "proof.agda").write_text("module proof where\n")
+    claude.push_files(str(tree), ["proof.agda"], "proof")
+    app.snap = NS(points=[{"kind": "text", "path": str(tree / "proof.agda"), "rel": "proof.agda"}],
+                  positions=np.zeros(1, dtype=complex), summaries=["proof.agda"], texts=[""], neighbors=[[]])
+    app.reshow()
+    app.__context_point__(0, (100, 100))
+    picker = app.popup
+    app.draw(0)
+    assert [t for t, _, _ in picker.rows] == ["edit it", "ask Claude about it", "delete …"]
+    app.handle(pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(0, 0), buttons=(0, 0, 0)), 0)  # no vdrag on a picker: no crash
+    picker.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=picker.edit_row().center))
+    window = app.center
+    assert isinstance(window, notes.NoteWindow) and window.edit.text == "module proof where\n"
+    app._close_(window)
+    assert github.log().splitlines()[0] == "proof", "closed unchanged: nothing to check in"
+    app.edit(0)
+    app.center.edit.text += "open import Data.Nat\n"
+    app._close_(app.center)
+    assert (tree / "proof.agda").read_text().endswith("open import Data.Nat\n")
+    assert github.log().splitlines()[0] == "hyp: proof.agda", "changed: committed and pushed as it closes"
+
+
+def test_a_file_changed_on_disk_is_not_saved_over_without_asking_twice_and_reload_takes_it(app, saved):
+    tree, _ = saved
+    (tree / "proof.agda").write_text("v1\n")
+    app.snap = NS(points=[{"kind": "text", "path": str(tree / "proof.agda"), "rel": "proof.agda"}],
+                  positions=np.zeros(1, dtype=complex), summaries=["proof.agda"], texts=[""], neighbors=[[]])
+    app.reshow()
+    app.edit(0)
+    w = app.center
+    w.edit.set_text("mine\n")
+    (tree / "proof.agda").write_text("theirs\n")  # another editor, a take-back
+    _key_(w, pygame.K_s, pygame.KMOD_META)
+    assert (tree / "proof.agda").read_text() == "theirs\n" and w.note.conflict and "not saved" in app.status
+    app.draw(0)
+    assert w.problem == w.CONFLICT and w.reload_button.width
+    _key_(w, pygame.K_s, pygame.KMOD_META)
+    assert (tree / "proof.agda").read_text() == "mine\n" and not w.note.conflict, "Cmd+S again: written over, as asked"
+    app.draw(0)
+    assert w.problem is None
+
+
+def test_reload_discards_changes_on_a_second_click_and_a_close_in_conflict_sets_them_aside(app, saved):
+    tree, _ = saved
+    (tree / "a.py").write_text("x = 1\n")
+    app.snap = NS(points=[{"kind": "text", "path": str(tree / "a.py"), "rel": "a.py"}],
+                  positions=np.zeros(1, dtype=complex), summaries=["a.py"], texts=[""], neighbors=[[]])
+    app.reshow()
+    app.edit(0)
+    w = app.center
+    w.edit.set_text("x = 2\n")
+    (tree / "a.py").write_text("x = 3\n")
+    app.draw(0)
+    click = lambda: w.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=w.reload_button.center))
+    click()
+    assert w.discarding and w.edit.text == "x = 2\n", "changes not saved: asked first"
+    app.draw(0)
+    click()
+    assert not w.discarding and w.edit.text == "x = 3\n" and not w.dirty(), "a second click: the file as it is"
+    w.edit.set_text("x = 4\n")
+    (tree / "a.py").write_text("x = 5\n")
+    app._close_(w)
+    assert (tree / "a.py").read_text() == "x = 5\n" and (tree / "_a.py").read_text() == "x = 4\n"
+    assert "_a.py" in app.status, "closed in conflict: neither written over nor lost"
+    app.edit(0)
+    w = app.center
+    w.edit.set_text("x = 6\n")
+    (tree / "a.py").write_text("x = 7\n")
+    app._close_(w)
+    assert (tree / "__a.py").read_text() == "x = 6\n", "_a.py taken: an underscore more"
+
+
+def test_commit_commits_all_of_dir_with_a_message_said_of_what_changed_or_ones_own(app, saved, github):
+    tree, _ = saved
+    (tree / "a.md").write_text("# Alpha, changed\n")
+    (tree / "new.py").write_text("y = 2\n")
+    found = claude.changes(str(tree))
+    assert ("changed", "a.md") in found and ("added", "new.py") in found
+    app.ask_commit()
+    assert app.box is not None and app.box.text.startswith("hyp: ") and "1 added (new.py)" in app.box.text
+    app.box.text = "my own words"
+    app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"), 0)
+    assert github.log().splitlines()[0] == "my own words" and "committed and pushed" in app.status
+    assert claude.changes(str(tree)) == []
+    app.ask_commit()
+    assert app.box is None and "nothing changed" in app.status
+    (tree / "new.py").unlink()
+    app.commit("")
+    assert github.log().splitlines()[0] == "hyp: 1 deleted (new.py)", "a blank message: what changed, said"
+
+
+def _key_(window, key, mod=0, text=None):
+    window.handle(pygame.event.Event(pygame.KEYDOWN, key=key, mod=mod, unicode=""))
+    if text:
+        window.handle(pygame.event.Event(pygame.TEXTINPUT, text=text))
+
+
+def test_find_in_a_file_being_edited_selects_each_match_in_turn(app, saved):
+    app.open_file("notes.py")
+    w = app.center
+    w.edit.set_text("alpha beta\nALPHA gamma\nalphabet")
+    _key_(w, pygame.K_f, pygame.KMOD_META)
+    _key_(w, 0, text="alpha")
+    assert w.finding == "alpha" and len(w.found) == 3 and w.edit.selection() == (0, 5), "the first, as typed"
+    _key_(w, pygame.K_RETURN)
+    assert w.edit.selection() == (11, 16), "Enter: the next, case aside"
+    _key_(w, pygame.K_RETURN, pygame.KMOD_SHIFT)
+    assert w.edit.selection() == (0, 5), "Shift+Enter: the one before"
+    app.draw(0)
+    assert w.find_rect.width and app.__wants_text__()
+    _key_(w, pygame.K_ESCAPE)
+    assert w.finding is None and app.center is w, "Esc closes the find bar, not the window"
+
+
+def test_find_in_a_document_viewed_scrolls_to_and_selects_each_match(app):
+    from hyp.thinkview import DocWindow, MarkdownDoc
+
+    w = DocWindow("long")
+    w.set_doc(MarkdownDoc("\n\n".join(f"Paragraph {n} of the story." + (" needle" if n in (5, 80) else "") for n in range(100))))
+    app.center = w
+    app.draw(0)
+    _key_(w, pygame.K_f, pygame.KMOD_META)
+    _key_(w, 0, text="NEEDLE")
+    assert len(w.found) == 2 and w.selection_text() == "needle"
+    first = w.sy
+    _key_(w, pygame.K_g, pygame.KMOD_META)
+    app.draw(0)
+    assert w.selection_text() == "needle" and w.sy > first + 500, "the next: far down, scrolled to"
+    _key_(w, 0, text="zzz")
+    app.draw(0)
+    assert w.finding == "NEEDLEzzz" and not w.found and w.found_at == -1, "typed on: found no more"
+
+
 def test_the_repository_is_spelled_as_dir_is_on_a_disk_that_ignores_case(tree, github):
     other = str(tree).swapcase()
     if not os.path.isdir(other):

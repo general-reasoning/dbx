@@ -104,26 +104,28 @@ class TilePicker:
 
     A popup as `Hyp.open_popup` opens one: *open* until a click picks an icon
     or lands elsewhere, or Esc. The slot under the mouse is named beneath.
-    With *on_claude*, a row beneath the icons asks Claude about the document
-    instead: a click on it calls `on_claude()`. With *on_delete*, a row
-    beneath that, in red, asks to delete it: `on_delete()`, which asks again.
+    Beneath the icons, a row for each of *on_edit* (edit its text, in a
+    window of its own), *on_claude* (ask Claude about it) and *on_delete*
+    (delete it, in red: which asks again) given: a click on one calls it.
     """
 
     ICON = (36, 26)
     PAD = 6
+    EDIT = "edit it"
     CLAUDE = "ask Claude about it"
     DELETE = "delete …"
     DANGER = (240, 120, 110)
-    ROW = 20  # the Claude row's height
+    ROW = 20  # each row's height
 
-    def __init__(self, on_select, pos, on_claude=None, on_delete=None):
+    def __init__(self, on_select, pos, on_claude=None, on_delete=None, on_edit=None):
         self.on_select = on_select
-        self.on_claude = on_claude
-        self.on_delete = on_delete
+        self.on_claude, self.on_delete, self.on_edit = on_claude, on_delete, on_edit
+        # The rows beneath the icons, in order: (what it says, what a click on it calls, its color).
+        self.rows = [(text, fn, color) for text, fn, color in ((self.EDIT, on_edit, TEXT), (self.CLAUDE, on_claude, TEXT),
+                                                               (self.DELETE, on_delete, self.DANGER)) if fn is not None]
         self.open = True
         iw, ih = self.ICON
-        rows = (on_claude is not None) + (on_delete is not None)
-        self.rect = pygame.Rect(pos[0], pos[1], 3 * iw + 4 * self.PAD, 3 * ih + 4 * self.PAD + 18 + self.ROW * rows)
+        self.rect = pygame.Rect(pos[0], pos[1], 3 * iw + 4 * self.PAD, 3 * ih + 4 * self.PAD + 18 + self.ROW * len(self.rows))
         self.icons = {}  # slot -> its rect, as last drawn
 
     def _icons_(self):
@@ -134,31 +136,36 @@ class TilePicker:
     def slot_at(self, pos):
         return next((slot for slot, r in self._icons_().items() if r.collidepoint(pos)), None)
 
+    def row(self, k):
+        """Row *k*'s rect, of the rows beneath the icons and their label."""
+        top = self.rect.bottom - 2 - self.ROW * (len(self.rows) - k)
+        return pygame.Rect(self.rect.x + 2, top, self.rect.width - 4, self.ROW)
+
+    def _row_of_(self, text):
+        k = next((k for k, (t, _, _) in enumerate(self.rows) if t == text), None)
+        return self.row(k) if k is not None else pygame.Rect(0, 0, 0, 0)
+
+    def edit_row(self):
+        """The edit row's rect; empty without *on_edit*."""
+        return self._row_of_(self.EDIT)
+
     def claude_row(self):
-        """The Claude row's rect, beneath the icons and their label; empty without *on_claude*."""
-        if self.on_claude is None:
-            return pygame.Rect(0, 0, 0, 0)
-        below = self.ROW if self.on_delete is not None else 0
-        return pygame.Rect(self.rect.x + 2, self.rect.bottom - self.ROW - 2 - below, self.rect.width - 4, self.ROW)
+        """The Claude row's rect; empty without *on_claude*."""
+        return self._row_of_(self.CLAUDE)
 
     def delete_row(self):
-        """The delete row's rect, the last; empty without *on_delete*."""
-        if self.on_delete is None:
-            return pygame.Rect(0, 0, 0, 0)
-        return pygame.Rect(self.rect.x + 2, self.rect.bottom - self.ROW - 2, self.rect.width - 4, self.ROW)
+        """The delete row's rect; empty without *on_delete*."""
+        return self._row_of_(self.DELETE)
 
     def handle(self, ev):
         if ev.type == pygame.MOUSEBUTTONDOWN:
             slot = self.slot_at(ev.pos) if ev.button == 1 else None
-            claude_hit = ev.button == 1 and self.claude_row().collidepoint(ev.pos)
-            delete_hit = ev.button == 1 and self.delete_row().collidepoint(ev.pos)
+            hit = next((fn for k, (_, fn, _) in enumerate(self.rows) if ev.button == 1 and self.row(k).collidepoint(ev.pos)), None)
             self.open = False
             if slot is not None:
                 self.on_select(slot)
-            elif claude_hit:
-                self.on_claude()
-            elif delete_hit:
-                self.on_delete()
+            elif hit is not None:
+                hit()
         elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
             self.open = False
         return True
@@ -181,20 +188,15 @@ class TilePicker:
             pygame.draw.rect(surf, EDGE if hot else TEXT, part, border_radius=2)
             pygame.draw.rect(surf, EDGE if hot else BAR, r, 1, border_radius=3)
         label = font.render(hover or "place it …", True, TEXT if hover else DIM)
-        below = self.rect.bottom - 4 - self.ROW * ((self.on_claude is not None) + (self.on_delete is not None))
+        below = self.rect.bottom - 4 - self.ROW * len(self.rows)
         surf.blit(label, label.get_rect(midbottom=(self.rect.centerx, below)))
-        row = self.claude_row()
-        if row.width:
+        for k, (text, _, color) in enumerate(self.rows):
+            row = self.row(k)
             hot = row.collidepoint(pygame.mouse.get_pos())
-            pygame.draw.rect(surf, (52, 60, 76) if hot else (24, 28, 36), row, border_radius=3)
-            text = font.render(self.CLAUDE, True, EDGE if hot else TEXT)
-            surf.blit(text, text.get_rect(center=row.center))
-        row = self.delete_row()
-        if row.width:
-            hot = row.collidepoint(pygame.mouse.get_pos())
-            pygame.draw.rect(surf, (70, 36, 40) if hot else (24, 28, 36), row, border_radius=3)
-            text = font.render(self.DELETE, True, self.DANGER)
-            surf.blit(text, text.get_rect(center=row.center))
+            danger = color == self.DANGER
+            pygame.draw.rect(surf, ((70, 36, 40) if danger else (52, 60, 76)) if hot else (24, 28, 36), row, border_radius=3)
+            img = font.render(text, True, color if danger else (EDGE if hot else color))
+            surf.blit(img, img.get_rect(center=row.center))
 
 
 @dataclass(frozen=True)
@@ -602,6 +604,8 @@ class HypThink(Hyp):
            "file": ("File: a new one, of any kind -- solver.py, notes.md, or a markdown's first line",
                     "Enter: a file so named -- solver.py, kernel.cpp -- or a new markdown, begun with what is typed"
                     "   Shift+Enter: newline   Esc: cancel"),
+           "commit": ("", "Enter: commit everything under --dir with this message, and push -- edit it, or write your own"
+                          "   Esc: cancel"),
            "dir": ("Directory: a new one, empty, in the directory open -- then opened",
                    "Enter: a directory so named -- results, or ml/vae, its parents made   Esc: cancel")}
     HINT = ("click: open, or go on from a turn · right-click: place · drag: move · scroll: zoom · Tab: next layer"
@@ -674,7 +678,9 @@ class HypThink(Hyp):
         self.path_bar = PathBar(self.path_parts, lambda n: self.open_dir("/".join(self.cwd.split("/")[:n]) if n else ""))
         self.left_controls = [self.path_bar]
         # Drawn right to left, from the points menu: the directory's buttons nearest the disk's own.
-        self.controls = [Button("all to the cloud", self.all_to_cloud), self.sessions_button, self.fold_button]
+        committing = claude.github_repo(self.root(args)) is not None if args is not None else False
+        self.commit_button = Button("commit", self.ask_commit, visible=lambda: committing)
+        self.controls = [Button("all to the cloud", self.all_to_cloud), self.commit_button, self.sessions_button, self.fold_button]
         self.claude_account = None  # who Claude Code runs as, as last read: when a session's window opens, and after each turn
         self.handoffs = {}  # session id -> its Handoff, while a session closed here goes on on the phone
         # Every session not open here is on remote -- handed off as hyp starts, and as its window closes -- and one
@@ -719,8 +725,10 @@ class HypThink(Hyp):
             return
         point = self.snap.points[i] if self.snap.points else {}
         deletable = point.get("path") and point.get("kind") in (*KINDS.values(), CODE, TURN)
+        editable = point.get("path") and point.get("kind") in ("markdown", CODE)
         self.popup = TilePicker(lambda slot: self.place(i, slot), pos, on_claude=lambda: self.ask_about(i),
-                                on_delete=(lambda: self.ask_delete(i, pos)) if deletable else None)
+                                on_delete=(lambda: self.ask_delete(i, pos)) if deletable else None,
+                                on_edit=(lambda: self.edit(i)) if editable else None)
 
     def __setting_changed__(self, name):
         """A setting of KEPT toggled: kept with the corpus. Web access reaches the sessions open, from their next turn on."""
@@ -744,11 +752,13 @@ class HypThink(Hyp):
 
     def __wants_text__(self):
         """Typed into: a Claude session's window, whenever one is open -- its box, or its title -- besides what the disk's are."""
-        return super().__wants_text__() or any(isinstance(w, self.TYPED) for w in self.windows())
+        return super().__wants_text__() or any(isinstance(w, self.TYPED) or getattr(w, "finding", None) is not None
+                                               for w in self.windows())
 
     def __context_empty__(self, pos):
         """A right click on empty disk: Claude or Markdown, at *pos*; either then a box to type in, at the same place."""
-        self.open_popup([(label, kind) for kind, (label, _) in self.NEW.items()], lambda kind: self._type_new_(kind, pos), pos)
+        self.open_popup([(label, kind) for kind, (label, _) in self.NEW.items() if label],  # the commit box is the button's
+                        lambda kind: self._type_new_(kind, pos), pos)
 
     def __submit_text__(self, text):
         """A text typed on empty disk: asked of Claude, as the first turn of a new session; a new file's name, or a new
@@ -758,6 +768,9 @@ class HypThink(Hyp):
                 self.open_file(text.strip())
             else:
                 self.open_note(text.strip() + "\n")
+            return
+        if self.box_kind == "commit":
+            self.commit(text.strip())
             return
         if self.box_kind == "dir":
             self.make_dir(text.strip())
@@ -875,6 +888,45 @@ class HypThink(Hyp):
         rel = name.lstrip("/") if name.startswith("/") else posixpath.join(self.cwd, name)
         where = posixpath.join(self.root(self.args), posixpath.dirname(rel)).rstrip("/")
         self._open_written_(notes.Note.named(where, posixpath.basename(rel)))
+
+    def edit(self, i):
+        """Point *i*'s file, opened to edit in the middle, as a new file is: saved at Cmd+S and as it closes, checked in then."""
+        url = self.snap.points[i]["path"]
+        try:
+            note = notes.Note.existing(url)
+        except OSError as e:
+            self.status = f"edit: could not read {url}: {e}"
+            return
+        self._open_written_(note)
+
+    def ask_commit(self):
+        """What changed under --dir, as a commit message to commit it all with: in a box, beneath the button, to edit."""
+        try:
+            found = claude.changes(self.root(self.args))
+        except claude.Failed as e:
+            self.status = f"commit: {e}"
+            return
+        if not found:
+            self.status = "commit: nothing changed under --dir since the last commit"
+            return
+        self._type_new_("commit", (self.commit_button.button.x - 200, self.commit_button.button.bottom + 8))
+        self.box.text = claude.change_message(found)
+
+    def commit(self, message):
+        """Everything under --dir committed, as it is, with *message* -- what changed, said, where it is blank -- and pushed."""
+        root = self.root(self.args)
+
+        def job():
+            found = claude.changes(root) or []
+            if not found:
+                return "commit: nothing changed under --dir since the last commit"
+            try:
+                commit = claude.commit_all(root, message or claude.change_message(found))
+            except claude.Failed as e:
+                return f"commit: {e}"
+            return f"committed and pushed {commit}: {len(found)} file{'s' * (len(found) != 1)}"
+
+        self.run_async(job, lambda said: setattr(self, "status", said))
 
     def ask_delete(self, i, pos):
         """Point *i*'s file -- or, a turn, its whole conversation and every branch going on from it -- to delete, asked
@@ -1009,7 +1061,8 @@ class HypThink(Hyp):
         self.center, self.expanded = window, False
         self.bring_to_front("center")
         self.focus = window
-        self._file_(window.note)
+        if note.url is None:  # a new one: saved at once; one opened to edit is as it was
+            self._file_(window.note)
 
     def _check_in_(self, url, message):
         """The file at *url* committed and pushed, where the directory is a repository hyp hands off from: what to say of it."""
@@ -1330,7 +1383,15 @@ class HypThink(Hyp):
             return
 
         def job():
-            url = session.save() if changed or session.url is None else session.url
+            if isinstance(session, notes.Note) and check_in and changed and session.changed_on_disk():
+                # Closing, and the file changed on disk since: neither written over nor lost -- set aside, not checked in.
+                aside = session.save_aside()
+                return f"{posixpath.basename(session.url)} changed on disk since it was opened: yours is beside it, " \
+                       f"{posixpath.basename(aside)} -- not checked in"
+            try:
+                url = session.save() if changed or session.url is None else session.url
+            except notes.Changed as e:
+                return f"not saved: {e}"
             said = None
             if checking:
                 said = self._check_in_(url, f"hyp: {posixpath.basename(url)}")

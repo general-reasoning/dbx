@@ -360,9 +360,20 @@ the files under it. The top bar steers what the disk shows:
   any part of it goes back up to that directory, `THINK` to `--dir`;
 - **hide sessions** / **show sessions**: the Claude conversations' turns,
   shown wherever you are, hidden or shown again.
+- **commit** (where `--dir` is the cloud's repository): everything under
+  `--dir` committed as it is -- added, changed and deleted -- and pushed.
+  A box opens with a message saying what changed, `hyp: 2 changed
+  (a.md, b.py), 1 added (c.agda)`: Enter commits with it, or edit it, or
+  write your own; Esc cancels.
 
 - **left click** opens a document, filling the window;
 - **right click** places it on a 3×3 grid (quarters, halves, center), or
+  **edit it** opens a markdown or any other file of text to edit (saved at
+  Cmd+S and as its window closes, and then, changed, checked in -- a file
+  changed on disk since it was opened is not written over: Cmd+S again
+  writes over it, **reload** takes it as it is, and a close sets yours
+  aside as `_<name>` (`__<name>`, …, if taken); **reload** discards what is not saved, asking
+  first), or
   **ask Claude about it** starts a conversation about it, or **delete …**
   deletes it -- a conversation's turn, the whole conversation and every
   branch going on from it. A menu asks again first, saying what goes and
@@ -399,7 +410,10 @@ Markdowns are rendered -- headings, lists, quotes, code, tables, links, and
 ` ```mermaid ` diagrams if `mmdc` is installed
 (`npm install -g @mermaid-js/mermaid-cli`). Pdfs are rendered page under page.
 
-**In a document's window**: scroll with the wheel, arrows or Page Up/Down;
+**In a document's window**, viewed or edited, **Cmd+F** finds: type, and
+each match, without regard to case, is selected and scrolled to in turn --
+Enter or Cmd+G the next, Shift+Enter or Cmd+Shift+G the one before; Esc
+closes the find bar. Scroll with the wheel, arrows or Page Up/Down;
 zoom with + and - (Cmd+ and Cmd- in a Claude window), 0 resets; select text
 by dragging, Cmd+C copies it; × or Esc closes. Right-click the title bar to
 move the window to another slot.

@@ -6,6 +6,60 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **`--claude-login` says where the login goes.** `--help`, HYP.md and the
+  window's not-logged-in hint give `hyp --think --dir DIR --claude-login`: the
+  login is kept in DIR/.claude, so it takes the same `--dir` as the runs.
+- **`hyp --docs` is now `hyp --think`.** Same mode, new flag name; `--docs` is gone.
+
+### Fixed
+
+- **hyp: a right click on a document no longer crashes hyp as the mouse
+  moves.** The disk asked every popup for a scrollbar drag, which only a
+  menu has.
+- **hyp --think: Claude Code's errors read as it wrote them.** Its screen
+  places words by moving the cursor; those moves are spaces again, and the
+  message is kept to 400 characters, not cut to its last 160.
+- **hyp --think: a handoff from a --dir spelled in another case.** On macOS
+  `--dir ~/think` is the repository git calls `~/THINK`; the handoff's
+  `git add` was given `../think/...`, outside it, and failed. The repository
+  is now spelled as `--dir` is.
+- **hyp: a diff no longer says "no difference" where the hashes differ in identity.** `tag`, `VERSION` and `TOPICS`
+  are the identity a signature is weighed beside, and the table and tree dropped them from the verdict: four hashes
+  of one signature but two VERSIONs read as "no difference in signature among these 4". Now a layout says that only
+  where every field agrees, the headers among them, and where it does it adds that their hashes differ all the same,
+  so the other modes are where to look (`diff_agree`, `diff_nothing`).
+- **hyp: the picture window no longer crashes when the mouse is over its x** -- its rect kept the name that became
+  the method letting go of the decoder, so pygame was handed a bound method.
+- **A datablock an older entry recorded as its `__repr__` is read as its spec.** `Datablock.__repr__` writes the whole
+  state -- every operational keyword -- and each spec value as the repr of the value, and entries before 2026-12-07
+  recorded a nested datablock that way. Read back as a signature, such a text was split at its first `=`, which lands
+  inside `spec=`: `diff` grew a leaf keyed by half a class name, and every other hash read `N/A` against it. One, or a
+  tuple of them, is now structured as its spec alone, each value read back (`_signature_datablock_spec_`), so it lines
+  up with the same field recorded as a spec.
+- **hyp: a `cite` and a `quote` are laid out from the spec the entry records**, as the `spec` section is (`cite_text`,
+  `specline_text`), rather than parsed back out of their own text -- which held each nested datablock as one long
+  `__repr__` and, past a certain depth, was shown raw. A quote keeps its operational keywords, each a line after the
+  spec: it is the line that runs the build again. Both are still embedded in a point as recorded, so no point moves.
+- **hyp: text longer than its window has a scrollbar down the right**, dragged, with a click on the track jumping to it.
+  It is wrapped to one width a frame: wrapping it twice -- full, then a strip narrower for the bar -- dropped the
+  selection at every redraw, so no text in a window taller than itself could be dragged over, selected with Cmd+A, or
+  clicked as a link, which is what the "cut short" line is.
+
+### Added
+
+- **hyp --think: a commit button.** Everything under `--dir` committed as
+  it is and pushed, with a message saying what changed -- each kind counted,
+  the first few named -- to keep, edit, or replace with one's own.
+- **hyp --think: reload, and no save over a file changed elsewhere.** An
+  edited file's window has **reload**, the file as it is on disk -- unsaved
+  changes discarded on a second click. A save finds a file changed on disk
+  since it was opened and does not write over it: Cmd+S again does, reload
+  takes theirs, and a close sets yours aside as `_<name>` (`__<name>`, …, if taken).
+- **hyp --think: edit any file, and find in it.** A right click on a
+  markdown or any other file of text offers **edit it**: opened as a new
+  file is, saved at Cmd+S and as it closes, and checked in then, if it
+  changed. **Cmd+F** finds in a document's window, viewed or edited:
+  Enter, Cmd+G and Shift+Enter step through the matches.
 - **hyp --think: delete a file or a conversation.** A right click on a
   point offers **delete …**: a menu asks again, naming what goes -- a
   conversation's branches with it -- and whether git can bring it back.
@@ -34,48 +88,10 @@ All notable changes to this project will be documented in this file.
   Where `--dir` is the cloud handoff's repository, each is committed and
   pushed (a written file as its window closes), for cloud conversations to
   read and change.
-- **hyp --think: Claude Code's errors read as it wrote them.** Its screen
-  places words by moving the cursor; those moves are spaces again, and the
-  message is kept to 400 characters, not cut to its last 160.
-- **hyp --think: a handoff from a --dir spelled in another case.** On macOS
-  `--dir ~/think` is the repository git calls `~/THINK`; the handoff's
-  `git add` was given `../think/...`, outside it, and failed. The repository
-  is now spelled as `--dir` is.
 - **`--claude-login` goes on to open `--think`.** Logged in, it opens the
   window instead of exiting; the Claude Code session for Remote Control's
   one-time questions opens only on a yes (default no -- the cloud handoff,
   the default, does not need them).
-- **`--claude-login` says where the login goes.** `--help`, HYP.md and the
-  window's not-logged-in hint give `hyp --think --dir DIR --claude-login`: the
-  login is kept in DIR/.claude, so it takes the same `--dir` as the runs.
-- **`hyp --docs` is now `hyp --think`.** Same mode, new flag name; `--docs` is gone.
-
-### Fixed
-
-- **hyp: a diff no longer says "no difference" where the hashes differ in identity.** `tag`, `VERSION` and `TOPICS`
-  are the identity a signature is weighed beside, and the table and tree dropped them from the verdict: four hashes
-  of one signature but two VERSIONs read as "no difference in signature among these 4". Now a layout says that only
-  where every field agrees, the headers among them, and where it does it adds that their hashes differ all the same,
-  so the other modes are where to look (`diff_agree`, `diff_nothing`).
-- **hyp: the picture window no longer crashes when the mouse is over its x** -- its rect kept the name that became
-  the method letting go of the decoder, so pygame was handed a bound method.
-- **A datablock an older entry recorded as its `__repr__` is read as its spec.** `Datablock.__repr__` writes the whole
-  state -- every operational keyword -- and each spec value as the repr of the value, and entries before 2026-12-07
-  recorded a nested datablock that way. Read back as a signature, such a text was split at its first `=`, which lands
-  inside `spec=`: `diff` grew a leaf keyed by half a class name, and every other hash read `N/A` against it. One, or a
-  tuple of them, is now structured as its spec alone, each value read back (`_signature_datablock_spec_`), so it lines
-  up with the same field recorded as a spec.
-- **hyp: a `cite` and a `quote` are laid out from the spec the entry records**, as the `spec` section is (`cite_text`,
-  `specline_text`), rather than parsed back out of their own text -- which held each nested datablock as one long
-  `__repr__` and, past a certain depth, was shown raw. A quote keeps its operational keywords, each a line after the
-  spec: it is the line that runs the build again. Both are still embedded in a point as recorded, so no point moves.
-- **hyp: text longer than its window has a scrollbar down the right**, dragged, with a click on the track jumping to it.
-  It is wrapped to one width a frame: wrapping it twice -- full, then a strip narrower for the bar -- dropped the
-  selection at every redraw, so no text in a window taller than itself could be dragged over, selected with Cmd+A, or
-  clicked as a link, which is what the "cut short" line is.
-
-### Added
-
 - **A class is warned when an older VERSION's specialization grants a topic a newer one does not**
   (`SpecializationGrantWarning`, when the class is defined, naming the topic and both VERSIONs). Each specialization
   is checked against the current VERSION, and a datablock is filled from every past that resolves, newest first: a

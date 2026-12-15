@@ -1101,7 +1101,9 @@ class DocWindow:
     drag that starts on text selects it -- scrolling, dragged past the edge
     -- Shift+click extends the selection, a double click selects a word,
     Cmd+A all of it, and Cmd+C copies it; a drag that starts anywhere else
-    pans.
+    pans. Cmd+F finds: a bar over the body, the text typed found as it is
+    typed, without regard to case -- Enter or Cmd+G the next, Shift+Enter or
+    Cmd+Shift+G the one before, selected and scrolled to; Esc closes the bar.
     """
 
     DOUBLE_CLICK_S = 0.4
@@ -1127,6 +1129,10 @@ class DocWindow:
         self.selecting = False  # pressed on text and not yet let go: a drag selects
         self._last_press_ = (0.0, None)  # (when, where): what tells a double click
         self.pinned = None  # a block of the document kept at the top of the view, till it is scrolled: a session opened at a turn
+        self.finding = None  # the text sought, while the find bar is open; None while it is not
+        self.found = []  # where it is, as `_find_all_` gives them
+        self.found_at = -1  # which of them is shown
+        self.find_rect = pygame.Rect(0, 0, 0, 0)  # the find bar's, as last drawn
 
     def set_doc(self, doc):
         self.doc, self.sx, self.sy = doc, 0, 0
@@ -1162,10 +1168,113 @@ class DocWindow:
         self.sx = min(max(0, self.sx), max(0, w - self.body.width))
         self.sy = min(max(0, self.sy), max(0, h - self.body.height))
 
+    # Finding ------------------------------------------------------------------
+
+    def find_event(self, ev):
+        """*ev*, the find bar's to handle -- Cmd+F opening it, and while it is open, what is typed and its keys: whether it was."""
+        if ev.type == pygame.KEYDOWN:
+            cmd = (getattr(ev, "mod", 0) | pygame.key.get_mods()) & (pygame.KMOD_META | pygame.KMOD_CTRL)
+            shift = (getattr(ev, "mod", 0) | pygame.key.get_mods()) & pygame.KMOD_SHIFT
+            if ev.key == pygame.K_f and cmd:
+                self.finding = self.finding or self.selection_found() or ""
+                self._refind_()
+                return True
+            if ev.key == pygame.K_g and cmd and self.finding is not None:
+                self.find_next(-1 if shift else 1)
+                return True
+            if self.finding is None:
+                return False
+            if ev.key == pygame.K_ESCAPE:
+                self.finding, self.found, self.found_at = None, [], -1
+            elif ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                self.find_next(-1 if shift else 1)
+            elif ev.key == pygame.K_BACKSPACE:
+                self.finding = self.finding[:-1]
+                self._refind_()
+            elif ev.key == pygame.K_v and cmd:
+                try:
+                    self.finding += (pygame.scrap.get_text() or "").split("\n")[0]
+                except Exception:
+                    pass
+                self._refind_()
+            elif cmd:
+                return False  # zoom, copy and the like: the window's
+            return True
+        if ev.type == pygame.TEXTINPUT and self.finding is not None:
+            self.finding += ev.text
+            self._refind_()
+            return True
+        return False
+
+    def find_next(self, step=1):
+        """The next of what is found -- or, *step* -1, the one before -- shown: selected, and scrolled to."""
+        if not self.found:
+            return
+        self.found_at = (self.found_at + step) % len(self.found)
+        self._show_found_(self.found[self.found_at])
+
+    def selection_found(self):
+        """What is selected, of one line: what Cmd+F begins finding."""
+        text = self.selection_text()
+        return text if text and "\n" not in text else ""
+
+    def _refind_(self):
+        """What is sought found anew -- the first of it from where the view is, shown."""
+        self.found = self._find_all_(self.finding) if self.finding else []
+        self.found_at = -1
+        if self.found:
+            self.find_next(1)
+
+    def _find_all_(self, query):
+        """Where *query* is, without regard to case: `(run, start, end)` of the layout as last drawn, a run at a time."""
+        laid, q = self._laid_, query.lower()
+        if laid is None or not q:
+            return []
+        out = []
+        for k, run in enumerate(laid.runs):
+            text, at = run.text.lower(), 0
+            while (at := text.find(q, at)) >= 0:
+                out.append((k, at, at + len(q)))
+                at += len(q)
+        return out
+
+    def _show_found_(self, found):
+        """*found*, as `_find_all_` gives it, selected and scrolled to: a third of the way down the body."""
+        k, a, b = found
+        self.anchor, self.cursor = (k, a), (k, b)
+        run = self._laid_.runs[k]
+        self.pinned = None
+        self.sy = run.y - self.body.height / 3
+        if not (self.sx <= run.x <= self.sx + self.body.width - 40):
+            self.sx = max(0, run.x - 40)
+        self._clamp_()
+
+    def _draw_find_(self, surf, small):
+        """The find bar, over the body's top right: what is sought, and which of how many is shown."""
+        if self.finding is None:
+            self.find_rect = pygame.Rect(0, 0, 0, 0)
+            return
+        n = len(self.found)
+        count = (f"{self.found_at + 1} of {n}" if n else "not found") if self.finding else "type to find"
+        cursor = "|" if time.time() % 1 < 0.5 else " "
+        text = small.render(f"find: {self.finding}{cursor}", True, TEXT)
+        tail = small.render(f"  {count} · Enter: next · Shift+Enter: before · Esc", True, DIM if n or not self.finding else (240, 120, 110))
+        w = min(self.body.width - 16, text.get_width() + tail.get_width() + 20)
+        self.find_rect = pygame.Rect(self.body.right - w - 8, self.body.y + 6, w, text.get_height() + 10)
+        pygame.draw.rect(surf, (32, 38, 48), self.find_rect, border_radius=5)
+        pygame.draw.rect(surf, EDGE, self.find_rect, 1, border_radius=5)
+        old = surf.get_clip()
+        surf.set_clip(self.find_rect.inflate(-8, 0))
+        surf.blit(text, (self.find_rect.x + 10, self.find_rect.y + 5))
+        surf.blit(tail, (self.find_rect.x + 10 + text.get_width(), self.find_rect.y + 5))
+        surf.set_clip(old)
+
     def handle(self, ev):
         """Returns "close" or None."""
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.close.collidepoint(ev.pos):
             return "close"
+        if self.find_event(ev):
+            return None
         if ev.type in (pygame.KEYDOWN, pygame.MOUSEWHEEL) or ev.type == pygame.MOUSEBUTTONDOWN and self.body.collidepoint(ev.pos):
             self.pinned = None  # scrolled, or about to be: the view is the reader's again
         if ev.type == pygame.KEYDOWN:
@@ -1279,6 +1388,7 @@ class DocWindow:
         self._highlight_(surf, laid)
         surf.set_clip(old)
         self._scrollbars_(surf)
+        self._draw_find_(surf, small)
 
     def _content_(self, pos):
         """Screen *pos* in the content's coordinates, as laid out."""

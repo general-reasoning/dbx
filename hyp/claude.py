@@ -1033,6 +1033,53 @@ def check_in(root, url, message):
     return f"checked in and pushed: {rel}"
 
 
+def changes(root):
+    """What changed under --dir *root*, in its repository, not yet committed: `[(how, path)]`, *how* "added", "changed",
+    "deleted" or "renamed", *path* relative to *root*; None where --dir is no repository hyp hands off from."""
+    if "://" in str(root) or github_repo(root) is None:
+        return None
+    top = repository(root)[0]
+    out = []
+    said = _git_(root, "-c", "core.quotepath=off", "status", "--porcelain=v2", "--untracked-files=all", "--", ".")
+    for line in said.splitlines():  # v2: no line begins with a space, which the output's strip would take
+        if line.startswith("? "):
+            how, path = "added", line[2:]
+        elif line[:2] in ("1 ", "2 "):
+            fields = line.split(" ", 8 if line[0] == "1" else 9)
+            code, path = fields[1], fields[-1].split("\t")[0]
+            how = ("added" if "A" in code else "deleted" if "D" in code else
+                   "renamed" if line[0] == "2" else "changed")
+        else:
+            continue
+        rel = os.path.relpath(os.path.join(top, path), root)
+        out.append((how, rel))
+    return out
+
+
+def change_message(found, most=3):
+    """A commit message saying what *found* -- `changes`' -- holds: each kind counted, its first few named."""
+    by = {}
+    for how, path in found:
+        by.setdefault(how, []).append(path)
+    parts = []
+    for how in ("changed", "added", "deleted", "renamed"):
+        paths = by.get(how, [])
+        if paths:
+            named = ", ".join(paths[:most]) + (", …" if len(paths) > most else "")
+            parts.append(f"{len(paths)} {how} ({named})")
+    return "hyp: " + ", ".join(parts)
+
+
+def commit_all(root, message):
+    """Everything under --dir *root* committed with *message*, as it is -- added, changed and deleted -- and pushed: the
+    commit's short hash."""
+    top, remote, branch = repository(root)
+    _git_(root, "add", "-A", "--", ".")
+    _git_(top, "commit", "-m", message)
+    _git_(top, "push", remote, branch)
+    return _git_(top, "rev-parse", "--short", "HEAD")
+
+
 def tracked(root, urls):
     """Which of the files at *urls*, under --dir *root*, git keeps -- committed, so a deletion can be undone -- as a set;
     None where --dir is no repository hyp hands off from."""

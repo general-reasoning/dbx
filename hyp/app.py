@@ -2024,7 +2024,7 @@ class Hyp:
         if len(self.layers) > 1 and not self.viewers and self.layers_menu.handle(ev):
             return
         if self.popup is not None and (ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEWHEEL, pygame.KEYDOWN)
-                                       or ev.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP) and self.popup.vdrag is not None) \
+                                       or ev.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP) and getattr(self.popup, "vdrag", None) is not None) \
                 and not self._under_window_(ev):
             # The menu's, whatever it is: a click picks an item or, elsewhere, only closes it -- unless it is
             # pinned, which a click off it leaves open, for whatever it is over to handle.

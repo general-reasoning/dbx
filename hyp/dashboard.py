@@ -3,11 +3,11 @@
 The dashboard is a markdown a project keeps of its cluster jobs (sctx's
 `dbx/DASHBOARD.md`). Its top is an HTML comment, YAML inside:
 
-    <!-- dbx-dashboard: 1
+    <!-- dbx-dashboard: 2
     datalake: <the datalake every hash lives in>
     datalakes:
       lambda: <a cluster's own datalake, a job there builds in>
-    anchor_prefix: <the package of the bare class names>
+    anchor_prefix: <the package of Shipments' bare datablock classes>
     -->
 
 A location -- the dashboard's own, `DBX_DASHBOARD`, or a datalake of its
@@ -15,9 +15,9 @@ header -- may carry its storage options after a `|`: `ssh://host/path|key=val;ke
 (`split_location`); quote it in a shell.
 
 Its tables are found by their header rows, their columns by name, any others
-ignored. A job table -- `| cluster | job | agent | entrypoint | anchor | hash |
-dbx session | ... |` -- has the entry datablock's class, its hash's first
-eight characters in backticks and those of the dbx session the job was
+ignored. A job table -- `| cluster | job | agent | entrypoint | hash | dbx
+session | ... |` -- has its pipeline's hash's first eight characters in
+backticks (the pipeline journal holds every pipeline: the hash finds it) and those of the dbx session the job was
 submitted in, two of them, ` / ` between, for twin jobs; `--` for none. The
 Shipments table -- `| direction | datablocks | what | size | dbx session | ...
 |` -- has its datablocks as `Class:hash`. A row's last cell may end in a
@@ -30,7 +30,7 @@ import re
 
 import yaml
 
-VERSION = 1
+VERSION = 2
 HEADER = re.compile(r"\A\s*<!--\s*dbx-dashboard:\s*(\d+)\s*\n(.*?)-->", re.S)
 ROW_COMMENT = re.compile(r"\s*<!--\s*dbx:(.*?)-->")
 HOME = "home"
@@ -123,7 +123,7 @@ def links(text):
     """What the dashboard *text* links, line by line: `(header, shown, {line shown: [(first, past, link)]})`.
 
     *shown* is the text as shown: every row's comment cut out. A link is
-    `("datablock", anchor, hash, lake)` or `("session", session, lake)`, its
+    `("pipeline", hash, lake)`, `("datablock", anchor, hash, lake)` or `("session", session, lake)`, its
     hash or session the comment's full one where that is what the cell cuts.
     None for *header* -- and no links -- for a markdown that is no dashboard,
     or of a version this reads not.
@@ -143,7 +143,7 @@ def links(text):
         row = cells(line)
         names = [c[2] for c in row]
         if columns is None:
-            if ("hash" in names and "anchor" in names) or "datablocks" in names:
+            if ("hash" in names and "entrypoint" in names) or "datablocks" in names:
                 columns = {n: i for i, n in enumerate(names)}
             continue
         if all(set(n) <= set(":- ") for n in names):  # the |---|---| under the header
@@ -179,10 +179,10 @@ def _row_links_(head, columns, row, said):
         return next((c[key] for c in said if c.get(key, "").startswith(prefix)), prefix)
 
     out = []
-    if (got := cell("hash")) and (anchor := cell("anchor")) and anchor[2] not in ("", "--"):
+    if got := cell("hash"):
         for a, b, h in _ticked_(got[2], got[0]):
             if HEX.match(h):
-                out.append((a, b, ("datablock", head["anchor_prefix"] + anchor[2], full(h, "hash"), lake(0))))
+                out.append((a, b, ("pipeline", full(h, "hash"), lake(0))))
     if got := cell("datablocks"):
         for m in CLASS_HASH.finditer(got[2]):
             at = got[0] + m.start()

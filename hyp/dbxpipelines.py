@@ -2424,6 +2424,8 @@ class HypDbxJournal(Hyp):
         if lake != rebase(lake, home) and "|" not in str(link[-1]):
             lake, options = rebase(lake, home), home_options
         link = (*link[:-1], lake)
+        if link[0] == "pipeline":
+            return self._follow_pipeline_(*link[1:], options)
         if link[0] == "datablock":
             _, anchor, h, lake = link
             self.status = f"reading {anchor}'s journal for {h[:8]} …"
@@ -2464,6 +2466,56 @@ class HypDbxJournal(Hyp):
         if execs:
             return then(execs)
         self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then)
+
+    def _follow_pipeline_(self, h, lake, options):
+        """A dashboard's pipeline: its entries in *lake*'s pipeline journal, the newest shown, each picked from the title.
+
+        In the datalake shown here, a button shows it among the pipelines, as a point of its own, and its full window.
+        """
+        self.status = f"reading the pipeline journal for {h[:8]} …"
+
+        def read():
+            dbx = _dbx_()
+            df = pd.DataFrame(dbx.PipeJournal.read(dbx.PipeJournal.ANCHOR, datalake=lake, storage_options=options,
+                                                   n_workers=self.n_workers, index=None))
+            if not len(df):
+                return df
+            df = df[df["hash"].astype(str).str.startswith(h)]
+            return df.sort_values("datetime", ascending=False) if "datetime" in df else df
+
+        def then(rows):
+            found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
+            if not found:
+                self.status = f"pipeline {h[:8]}: not in the pipeline journal of {lake}"
+                return
+            if len(found) > 1:
+                self.status = f"pipeline {h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}"
+                return
+            self.status = "ready"
+            entries = [entry(r) for _, r in rows.iterrows()]
+            viewer = TextViewer(entries[0].summary, entries[0].text)
+            viewer.row = entries[0].extra["row"]
+
+            def show(i):
+                viewer.set_text(entries[i].text)
+                viewer.row = entries[i].extra["row"]
+
+            here = lake == self._lake_or_none_()
+            viewer.menus = [
+                Dropdown(entries[0].summary, [(f"{e.summary}   {e.extra['row'].get('event', '')}", i) for i, e in enumerate(entries)],
+                         show),
+                Button("among the pipelines", lambda: self.switch(None, {"hash": f"^{found[0]}"}), visible=lambda: here),
+                self._output_button_(viewer),
+            ]
+            self.push_viewer(viewer)
+
+        self.run_async(read, then)
+
+    def _lake_or_none_(self):
+        try:
+            return datalake()
+        except SystemExit:
+            return None
 
     # Helpers -----------------------------------------------------------------
 

@@ -19,8 +19,9 @@ ignored. A job table -- `| cluster | job | agent | entrypoint | dbx hash |
 dbx session | ... |` -- has its pipeline's hash's first eight characters in
 backticks (the pipeline journal holds every pipeline: the hash finds it) and those of the dbx session the job was
 submitted in, two of them, ` / ` between, for twin jobs; `--` for none. The
-Shipments table -- `| direction | datablocks | what | size | dbx session | ...
-|` -- has its datablocks as `Class:hash`. A row's last cell may end in a
+Shipments table -- `| direction | datablocks | dbx hash | what | size | dbx
+session | ... |` -- has its datablocks' bare classes, comma-separated, and
+their hashes in backticks, in the same order. A row's last cell may end in a
 comment per job -- twins two -- `<!-- dbx: lake=<home|a datalakes key> hash=<full hash>
 session=<full DBX_SESSION> -->`: where it lives, and the full values its
 cells cut. It is hidden from the text shown, unless asked for.
@@ -36,7 +37,6 @@ ROW_COMMENT = re.compile(r"\s*<!--\s*dbx:(.*?)-->")
 HOME = "home"
 BACKTICKED = re.compile(r"`([^`]*)`")
 HEX = re.compile(r"^[0-9a-f]{8,}$")
-CLASS_HASH = re.compile(r"\b([A-Za-z_]\w*):([0-9a-f]{8,})\b")
 
 
 def split_location(location, defaults=None):
@@ -143,7 +143,7 @@ def links(text):
         row = cells(line)
         names = [c[2] for c in row]
         if columns is None:
-            if ("dbx hash" in names and "entrypoint" in names) or "datablocks" in names:
+            if "dbx hash" in names and ("entrypoint" in names or "datablocks" in names):
                 columns = {n: i for i, n in enumerate(names)}
             continue
         if all(set(n) <= set(":- ") for n in names):  # the |---|---| under the header
@@ -179,14 +179,16 @@ def _row_links_(head, columns, row, said):
         return next((c[key] for c in said if c.get(key, "").startswith(prefix)), prefix)
 
     out = []
+    # A job table's dbx hash is its pipeline's; Shipments' are its datablocks', the n-th of the n-th class in `datablocks`.
+    shipped = "entrypoint" not in columns and (got := cell("datablocks")) is not None
+    classes = [c.strip() for c in got[2].split(",")] if shipped else []
     if got := cell("dbx hash"):
-        for a, b, h in _ticked_(got[2], got[0]):
-            if HEX.match(h):
+        hashes = [t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])]
+        for n, (a, b, h) in enumerate(hashes):
+            if not shipped:
                 out.append((a, b, ("pipeline", full(h, "hash"), lake(0))))
-    if got := cell("datablocks"):
-        for m in CLASS_HASH.finditer(got[2]):
-            at = got[0] + m.start()
-            out.append((at, at + len(m[0]), ("datablock", head["anchor_prefix"] + m[1], full(m[2], "hash"), lake(0))))
+            elif n < len(classes) and classes[n] not in ("", "--"):
+                out.append((a, b, ("datablock", head["anchor_prefix"] + classes[n], full(h, "hash"), lake(0))))
     if got := cell("dbx session"):
         ticked = [t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])]
         for n, (a, b, s) in enumerate(ticked):

@@ -20,9 +20,10 @@ anchor_prefix: pkg.
 
 ## Shipments
 
-| direction | datablocks | what | size | dbx session | state | comment |
-|---|---|---|---|---|---|---|
-| Lambda → here | `Train:79fc7add`, `Clips:7a3917dc` | weights | 9 GB | `35c818c0` | done | |
+| direction | datablocks | dbx hash | what | size | dbx session | state | comment |
+|---|---|---|---|---|---|---|---|
+| Lambda → here | Train, Clips | `79fc7add`, `7a3917dc` | weights | 9 GB | `35c818c0` | done | |
+| here → Lambda | -- | -- | nothing | 0 | -- | proposed | |
 """
 
 
@@ -50,10 +51,10 @@ def test_twins_each_their_own_lake():
     assert got["4cfde8fd"] == ("session", "4cfde8fd-cccc", LAMBDA)
 
 
-def test_shipments_class_hash():
+def test_shipments_classes_and_hashes_in_order():
     _, _, got = by_text()
-    assert got["Train:79fc7add"] == ("datablock", "pkg.Train", "79fc7add", HOME)
-    assert got["Clips:7a3917dc"] == ("datablock", "pkg.Clips", "7a3917dc", HOME)
+    assert got["79fc7add"] == ("datablock", "pkg.Train", "79fc7add", HOME)
+    assert got["7a3917dc"] == ("datablock", "pkg.Clips", "7a3917dc", HOME)
     assert got["35c818c0"] == ("session", "35c818c0", HOME)
 
 

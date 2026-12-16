@@ -105,10 +105,10 @@ column, and no `entrypoint`:
 
 - **`datablocks`**: the moved datablocks' bare classes (anchors), comma-separated, not backticked -- `anchor_prefix`
   completes each (`FooTrain` is `acme.dbx.datablocks.FooTrain`).
-- **`dbx hash`**: their hashes, 8 lower-case hex each, in backticks, comma-separated, **in the same order** as
+- **`dbx hash`**: their hashes, 8 lower-case hex or more each, in backticks, comma-separated, **in the same order** as
   `datablocks`: the n-th hash is the n-th class's. `--` in both for a shipment of no datablock.
-- A row's links go to its comment's `lake=`, else home (the table has no `cluster`); full hashes may go in the
-  comment's `hash=`, one comment per datablock in order. These link to each datablock's own journal, not the pipeline
+- A row's links all go to its first comment's `lake=`, else home (the table has no `cluster`). Full hashes may go
+  in comments' `hash=`, one comment per datablock; each completes the hash it begins with, whatever its order. These link to each datablock's own journal, not the pipeline
   journal.
 
 ## What hyp ignores

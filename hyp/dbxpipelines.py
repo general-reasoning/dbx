@@ -84,6 +84,8 @@ CUT_LINE = re.compile(r"^… cut short at [\d,]+ characters -- click here, or pi
 CUT = "\0cut"
 # What a `view` item for a DATADIR of pictures and videos is tagged with, to pick a file of it from: a name no topic has.
 MEDIA = "\0media"
+# What stands for a topic that is one file in a `view` menu's items, opened when picked: `(FILE, its path)`.
+FILE = "\0file"
 # A captured output longer than this is shown by its end: what a run came to.
 OUTPUT_LIMIT = 1_000_000
 # How the line saying what an output or a read left out ends: a click on it opens all of it.
@@ -1132,6 +1134,14 @@ def constructed_entrypaths(n_workers=16, extra_events=()):
     return {str(r["anchorkeypath"]): [str(p) for p in r["entrypaths"]] for _, r in df.iterrows()}
 
 
+def journaled_entrypaths(paths, n_workers=16):
+    """Those of the entry datablocks *paths* with an entry in their own journals, of any event, in the order given."""
+    dbx = _dbx_()
+    kept = dbx.PipeJournal._constructed_entrypaths_(set(paths), datalake=datalake(), storage_options=dbx.default_storage_options(),
+                                                    n_workers=n_workers, log=dbx.journals.Datalog(), created=True)
+    return [p for p in paths if p in kept]
+
+
 def has_output(row):
     """Whether the process that wrote *row*'s entry had its output captured: dbx records where, as `log`."""
     return bool(row) and not _is_blank_(row.get("log", None))
@@ -2125,15 +2135,16 @@ class HypDbxJournal(Hyp):
     a datablock opens the window an entry datablock does; a `dbx.exec` command --
     `--journal exec` -- opens its record, its session's datablocks listed. A
     right click lists a pipeline's entry datablocks, or a datablock's or a command's
-    session's datablocks.
+    session's datablocks. Several points selected -- Ctrl+click, Shift+drag --
+    are compared, or the entry datablocks of several pipelines, by a right click.
     """
 
     title = "hyp: dbx pipelines"
     # A journal's rows are read again at every load: the corpus keeps only what its embeddings are of.
     SLIM = True
     HINTS = {
-        "pipelines": "click: open · right-click: entry datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
-        "anchor": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
+        "pipelines": "click: open · right-click: entry datablocks · Ctrl+click or Shift+drag: select, then right-click: diff · drag: move · scroll: zoom · Home or double-click outside: reset",
+        "anchor": "click: open · right-click: session datablocks · Ctrl+click or Shift+drag: select, then right-click: diff · drag: move · scroll: zoom · Home or double-click outside: reset",
         "exec": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
     }
     HINT = HINTS["pipelines"]
@@ -2205,6 +2216,8 @@ class HypDbxJournal(Hyp):
         self.remote_python = getattr(args, "remote_python", None) or REMOTE_PYTHON
         self.journal = None  # every pipeline journal entry, newest first; None until read
         self.constructed = None  # {anchorkeypath: [entrypath]}; None until read
+        self.unread = {}  # {session: why its datablocks could not be read}
+        self.created = {}  # {pipeline anchorkeypath: [entrypath journaled]}; None while read
         self.sessions = {}  # {session: [(anchorkeypath, last event)]}; None while read
         self.trees = {}  # {tree: [(depth, anchorkeypath)]}, its datablocks laid out by `tree_order`; None while read
         self.execs = {}  # {datalake: {session: [dbx.exec command]}}; None while read
@@ -2218,6 +2231,7 @@ class HypDbxJournal(Hyp):
         """The journal, the constructed entry datablocks, the session indexes, the trees and the anchors, read again with the points."""
         self.journal = self.constructed = None
         self.sessions = {}
+        self.unread, self.created = {}, {}
         self.trees = {}
         self.execs = {}
         self.touched = {}
@@ -2313,6 +2327,7 @@ class HypDbxJournal(Hyp):
         if not same:
             self.journal = self.constructed = None
             self.sessions, self.execs, self.touched, self.slice_info = {}, {}, {}, {}
+            self.unread, self.created = {}, {}
             self._read_journals_()
         source = journal_source(anchor, self.filters, self.n_workers, self.entrypoints, self.extra_events)
         options = _dbx_().default_storage_options()
@@ -2424,6 +2439,18 @@ class HypDbxJournal(Hyp):
         self.open_popup(lambda: self._entrypoints_(row), lambda p: self._open_entrypoint_(row, p, self.title_color(i)), pos,
                         empty="none constructed", **self._copies_anchorkey_(row))
 
+    def __selection_items__(self, picked):
+        """Several pipelines: how they differ, or how their constructed entry datablocks do; several datablocks: how they differ. A command has no hash."""
+        if self.anchor == EXEC:
+            return None
+        rows = [self.snap.points[i].get("row", {}) for i in picked]
+        if self.anchor is not None:
+            return [(f"diff   {len(rows)} datablocks", lambda: self._diff_selected_(rows))]
+        paths = self._selected_entrypoints_(rows)
+        said = "reading which are constructed …" if paths is None else f"{len(paths)} constructed, of {len(rows)} pipelines"
+        return [(f"diff   {len(rows)} pipelines", lambda: self._diff_selected_(rows)),
+                (f"diff entrypoints   {said}", lambda: self._diff_selected_entrypoints_(rows))]
+
     def __open_point__(self, i):
         row = self.snap.points[i].get("row", {})
         if self.anchor == EXEC:
@@ -2451,16 +2478,21 @@ class HypDbxJournal(Hyp):
                          empty="none constructed",
                          enabled=lambda: self._entrypoints_(viewer.row) != [],  # dimmed for none; not while they are read
                          **self._copies_anchorkey_(viewer.row))
+        created = Dropdown("created datablocks", lambda: self._created_items_(viewer), lambda p: self._open_entrypoint_(viewer.row, p, viewer.title_color),
+                           empty="none created in this datalake",
+                           enabled=lambda: self._created_items_(viewer) != [],
+                           **self._copies_anchorkey_(viewer.row))
         # The datablocks journaled under the pipeline's session -- as an entry datablock's window lists them -- each opened as one.
         session = Dropdown(
             "session datablocks",
             lambda: self._session_items_(viewer, viewer.row),
             self._session_pick_(viewer, lambda: viewer.row, lambda p: self._open_entrypoint_(viewer.row, p, viewer.title_color)),
-            empty="none indexed: built outside dbx.exec, before such sessions were",
+            empty=lambda: self._session_empty_(viewer, "none indexed: built outside dbx.exec, before such sessions were"),
+            enabled=lambda: self._session_any_(viewer, viewer.row),
             visible=lambda: bool(viewer.row) and not _is_blank_(viewer.row.get("session")),
             **self._copies_anchorkey_(viewer.row),
         )
-        viewer.menus = [times, roots, self._entry_diff_button_(viewer), session, self._pipeline_exec_menu_(viewer), self._pipeline_diff_menu_(viewer),
+        viewer.menus = [times, created, roots, self._entry_diff_button_(viewer), session, self._pipeline_exec_menu_(viewer), self._pipeline_diff_menu_(viewer),
                         self._read_menu_(viewer), self._output_button_(viewer),
                         *self._rerun_buttons_(viewer)]
         self.viewers = [viewer]
@@ -2474,7 +2506,8 @@ class HypDbxJournal(Hyp):
             "session datablocks",
             lambda: self._session_items_(viewer, row),
             self._session_pick_(viewer, lambda: row, lambda p: self._open_entrypoint_(row, p, viewer.title_color)),
-            empty="none indexed: the command built nothing, or ran before such sessions were",
+            empty=lambda: self._session_empty_(viewer, "none indexed: the command built nothing, or ran before such sessions were"),
+            enabled=lambda: self._session_any_(viewer, row),
             visible=lambda: not _is_blank_(row.get("session")),
             **self._copies_anchorkey_(row),
         )
@@ -2552,6 +2585,12 @@ class HypDbxJournal(Hyp):
             link = target(href)
             links = [] if link is None else link[2] if link[0] == "column" else [link]
             self.highlighted = self._points_of_(links)
+            self.highlighted_said = None
+            if len(links) == 1 and len(self.highlighted) == 1 and links[0][0] != "session":
+                h = links[0][-2][:8]
+                tag = self._point_tag_(self.highlighted[0]) or self.snap.summaries[self.highlighted[0]]
+                # What its jobs are and where: its datalake says only where it was submitted from.
+                self.highlighted_said = "\n".join([tag, f"{links[0][0]} {h}", *dashboard.jobs(state["text"]).get(h, [])])
             named = {k[:-1] for k in links if k[0] != "session"}
             # Under the title, whose line is always there: one that came and went would move the links from under the mouse.
             window.window.sub = window.said if not named else \
@@ -2798,7 +2837,8 @@ class HypDbxJournal(Hyp):
                 "session datablocks",
                 lambda: self._session_items_(window, row),
                 self._session_pick_(window, lambda: row, lambda p: self._show_session_datablock_(window, row, p)),
-                empty="none indexed: built outside dbx.exec, before such sessions were",
+                empty=lambda: self._session_empty_(window, "none indexed: built outside dbx.exec, before such sessions were"),
+                enabled=lambda: self._session_any_(window, row),
                 visible=lambda: bool(window.row) and not _is_blank_(window.row.get("session")),
                 **self._copies_anchorkey_(row),
             ),
@@ -2862,7 +2902,8 @@ class HypDbxJournal(Hyp):
                 try:
                     return session_datablocks(shown, self.n_workers)
                 except Exception:
-                    self.sessions[session] = []  # not read: shown as none, the error in the status line
+                    self.sessions[session] = []  # not read: none to list, the error in the status line, and in the list's place
+                    self.unread[session] = traceback.format_exc().strip().splitlines()[-1]
                     raise
 
             def then(dblks):
@@ -2940,6 +2981,50 @@ class HypDbxJournal(Hyp):
             self.status = f"reading the newest entries of tree {tree[:8]}'s {len(paths)} datablocks, to lay them out …"
             self.run_async(read, then)
         return self.trees[tree]
+
+    def _session_any_(self, window, row):
+        """Whether the session of the entry *window* shows has datablocks to list: its menu is dimmed once it is known to have none.
+
+        Asked as the window is first drawn, it has the session read then. While
+        it is read, and where it could not be -- which the list says -- it is not dimmed.
+        """
+        if not window.row or _is_blank_(window.row.get("session")):
+            return True
+        session = str(window.row.get("session"))
+        if session not in self.sessions:
+            self._session_datablocks_(window, row)
+        return self.sessions.get(session) != [] or session in self.unread
+
+    def _session_empty_(self, window, none):
+        """What a session's menu lists for no datablocks: *none*, or why they could not be read."""
+        why = self.unread.get(str((window.row or {}).get("session")))
+        return f"not read: {why}" if why else none
+
+    def _created_items_(self, viewer):
+        """The entry datablocks the pipeline *viewer* shows created -- those with any journal entry, built or not -- as
+        dropdown items, each constructed one said to be; None while read, the first time asked."""
+        key = str((viewer.row or {}).get("anchorkeypath", ""))
+        if self.journal is None or self.constructed is None:
+            return None
+        if key not in self.created:
+            self.created[key] = None
+            df = self.journal
+            paths = [str(p) for p in dict.fromkeys(df[df["anchorkeypath"].astype(str) == key]["entrypath"].dropna())] \
+                if {"anchorkeypath", "entrypath"} <= set(df.columns) else []
+
+            def read():
+                try:
+                    return journaled_entrypaths(paths, self.n_workers)
+                except Exception:
+                    self.created[key] = paths  # not read: all it names, the error in the status line
+                    raise
+
+            self.run_async(read, lambda got: self.created.__setitem__(key, got))
+        paths = self.created[key]
+        if paths is None:
+            return None
+        built = set(self.constructed.get(key, []))
+        return [(self._relative_(viewer.row, p) + ("   constructed" if p in built else ""), p) for p in paths]
 
     def _session_pick_(self, window, row, open_one):
         """What picking from `_session_items_` does: *open_one* a datablock's path, or a disk of a group. *row* is a callable."""
@@ -3074,20 +3159,25 @@ class HypDbxJournal(Hyp):
         return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
 
     def _view_items_(self, window):
-        """The `view` menu's items: the DATADICTs of the datablock *window* shows, then each DATADIR of pictures or videos, to pick a file from."""
+        """The `view` menu's items: the DATADICTs of the datablock *window* shows, then its topics that are one picture,
+        video or data file, then each DATADIR of them, to pick a file from."""
         dicts = self._datadict_items_(window)
         try:
-            dirs = mediaview.topics(_entry_(window.row))
+            found = mediaview.topics(_entry_(window.row))
         except Exception:
-            dirs = []
-        return dicts + [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, _ in dirs]
+            found = []
+        files = [(f"{name}   {posixpath.basename(path)}", (FILE, path)) for name, path in found if mediaview.kind(path) is not None]
+        dirs = [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, path in found if mediaview.kind(path) is None]
+        return dicts + files + dirs
 
     def _view_(self, row, picked):
-        """A `view` item picked: its DATADICTs laid out, or a DATADIR's files listed to pick one from, at the mouse.
+        """A `view` item picked: its DATADICTs laid out, its file opened, or a DATADIR's files listed to pick one from, at the mouse.
 
         The list of files stays up until its x is clicked -- pinned -- so that
         one file after another can be looked at without opening it again.
         """
+        if isinstance(picked, tuple) and picked and picked[0] == FILE:
+            return self._open_media_(row, picked[1])
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
@@ -3390,6 +3480,42 @@ class HypDbxJournal(Hyp):
                            lambda df: self._open_diff_(row, df, among=f"{len(df)} entry datablocks of {tail(row.get('tag', ''))}"))
 
         return Button("diff entry datablocks", open_, visible=lambda: bool(getattr(viewer, "row", None)) and len(self._entrypoints_(viewer.row) or []) >= 2)
+
+    def _diff_selected_(self, rows):
+        """How the points of *rows*, selected, differ: pipelines by the pipeline journal, an anchor's datablocks by their newest entries."""
+        paths = [str(r.get("anchorkeypath", "")) for r in rows]
+        if self.anchor is None:
+            if self.journal is None:
+                self.status = "the pipeline journal is still being read: ask again in a moment"
+                return
+            found = self.journal[self.journal["anchorkeypath"].astype(str).isin(paths)]
+            self._open_diff_(rows[0], found, among=f"{len(rows)} pipelines")
+            return
+        self.status = f"reading the newest entries of {len(paths)} datablocks …"
+        self.run_async(lambda: entrypoint_rows(paths, rows[0], self.n_workers),
+                       lambda df: self._open_diff_(rows[0], df, among=f"{len(df)} datablocks"))
+
+    def _selected_entrypoints_(self, rows):
+        """The constructed entry datablocks of the pipelines *rows*, `{path: the row of the first pipeline it is of}`; None while they are read."""
+        if self.constructed is None:
+            return None
+        return {p: row for row in reversed(rows) for _, p in self._entrypoints_(row)}
+
+    def _diff_selected_entrypoints_(self, rows):
+        """How the constructed entry datablocks of the pipelines *rows*, selected, differ, all together: as `_entry_diff_button_` compares one pipeline's."""
+        paths = self._selected_entrypoints_(rows)
+        if paths is None:
+            self.status = "which entry datablocks are constructed is still being read: ask again in a moment"
+            return
+        if len(paths) < 2:
+            self.status = f"nothing to compare: these {len(rows)} pipelines have {len(paths)} constructed entry datablock{'' if len(paths) == 1 else 's'}"
+            return
+        lakes = {}  # {(datalake, host): (a row read from there, the paths in it)}
+        for p, row in paths.items():
+            lakes.setdefault((str(row.get("datalake", "")), _where_(row)), (row, []))[1].append(p)
+        self.status = f"reading the newest entries of {len(paths)} entry datablocks …"
+        self.run_async(lambda: pd.concat([entrypoint_rows(ps, row, self.n_workers) for row, ps in lakes.values()], ignore_index=True),
+                       lambda df: self._open_diff_(rows[0], df, among=f"{len(df)} entry datablocks of {len(rows)} pipelines"))
 
     def _pipeline_diff_menu_(self, viewer):
         """A pipeline window's `diff` menu: its pipeline against another hash of its anchor, or several at once."""

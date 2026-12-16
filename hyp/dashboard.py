@@ -162,6 +162,31 @@ def links(text):
     return head, "\n".join(shown_lines), out
 
 
+def jobs(text):
+    """Where each hash of the dashboard's job tables is in them: `{its first eight characters: ["Running: Crusoe 8717f", ...]}`, a row each."""
+    head = header(text)
+    out, section, columns = {}, "", None
+    if head is None or head["version"] not in VERSIONS:
+        return out
+    for line in text.split("\n"):
+        if line.startswith("#"):
+            section = line.lstrip("#").strip()
+        if not line.lstrip().startswith("|"):
+            columns = None
+            continue
+        row = [c[2] for c in cells(ROW_COMMENT.sub("", line))]
+        if columns is None:
+            columns = {RENAMED.get(n, n): i for i, n in enumerate(row)}
+            continue
+        if not {"hash", "cluster"} <= set(columns) or len(row) <= columns["hash"]:
+            continue
+        job = row[columns["job"]].replace("`", "") if "job" in columns else ""
+        for h in BACKTICKED.findall(row[columns["hash"]]):
+            if HEX.match(h):
+                out.setdefault(h[:8], []).append(f"{section}: {row[columns['cluster']]} {'' if job == '--' else job}".rstrip())
+    return out
+
+
 def markdown(text, comments=False):
     """The dashboard *text* as a markdown to render, `(header, markdown, [link])`: a link of `links` is one there, its href `hyp:<index>`.
 

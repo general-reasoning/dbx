@@ -459,3 +459,48 @@ def test_the_mouse_is_not_in_a_side_window_the_disk_covers():
     assert side.under((10, 10), main) and not side.under((60, 10), main) and not side.under((300, 10), main)
     side.window.focused = True
     assert side.under((60, 10), main), "in front"
+
+
+def test_a_hashs_jobs_say_where_they_are():
+    text = TEXT_2.replace("| hash |", "| dbx hash |").replace("## Shipments", """## Queued
+
+| cluster | job | agent | entrypoint | dbx hash | dbx session | comment |
+|---|---|---|---|---|---|---|
+| Lambda | `0f96c` | vx | `run('p')` | `2eb65a0e` | -- | twin |
+
+## Shipments""")
+    assert dashboard.jobs(text)["2eb65a0e"] == ["Running: Lambda f1bae", "Queued: Lambda 0f96c"]
+    assert dashboard.jobs(text)["c1b41cf3"] == ["Running: Crusoe + Lambda a1 / b2"]
+
+
+def test_a_hash_hovered_is_said_in_full_beside_its_point(journal_app):
+    app = journal_app
+    app.snap = SimpleNamespace(points=[{"row": {"hash": "79fc7addaa", "entrypaths": "['/l/pkg.Train/79fc7add']", "tag": "pkg.sc:a_long_name"}}], summaries=["s"])
+    app._toggle_dashboard_()
+    viewer = app.dashboard_window.viewer
+    links = dashboard.markdown(TEXT)[2]
+    viewer.window.on_hover(f"hyp:{next(i for i, k in enumerate(links) if k[0] == 'datablock' and k[2].startswith('79fc7add'))}")
+    assert app.highlighted == (0,) and app.highlighted_said.split("\n")[:2] == ["pkg.sc:a_long_name", "datablock 79fc7add"]
+    viewer.window.on_hover(None)
+    assert app.highlighted == () and app.highlighted_said is None
+    app.dashboard_window.close()
+
+
+def test_a_lost_connection_is_let_go_of_and_its_error_stays_on_an_empty_disk(journal_app, monkeypatch):
+    import fsspec
+    from hyp import app as hyp_app
+
+    class SFTPNoConnection(Exception):
+        pass
+
+    cleared = []
+    monkeypatch.setattr(fsspec, "get_filesystem_class", lambda p: SimpleNamespace(clear_instance_cache=lambda: cleared.append(p)))
+    assert "connection was lost" in hyp_app._failed_(SFTPNoConnection("Connection not open")) and cleared == ["ssh", "sftp"]
+    assert hyp_app._failed_(ValueError("x")) == "ValueError: x" and len(cleared) == 2
+    app = journal_app
+    app.snap, app.error, app.job_error, app.error_at = None, "gone", "gone", 0.0
+    app.statusline(1000.0)
+    assert app.error == "gone"
+    app.snap = SimpleNamespace(texts=[])
+    app.statusline(1000.0)
+    assert app.error is None

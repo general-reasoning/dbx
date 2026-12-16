@@ -1138,3 +1138,193 @@ def test_a_click_off_a_pinned_popup_reaches_the_window_under_it(app):
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=v.close.center), 0)
     assert app.popup is not None, "the popup outlives the window it was over"
     assert not app.viewers, "and the click closed that window"
+
+
+LONG = "tag=sc_vplan_open_loop:gatik-fleet-nov-2026_val_w6s1hz, tag~=sc_q, spec=qwen-drive-1.0-4b"
+
+
+def _drawn_(f, n=1):
+    """*f* drawn *n* times more; what it shows first."""
+    import pygame
+
+    for _ in range(n):
+        f.draw_button(pygame.Surface((600, 60)), pygame.font.Font(None, 18), 10, 10, (255, 255, 255))
+    return f.first
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """The mouse, where `held["at"]` says; a tenth of a second passes at each look at the clock."""
+    import hyp.app as module
+
+    state = {"at": (-100, -100), "now": 100.0}
+    monkeypatch.setattr(module, "mouse_pos", lambda: state["at"])
+
+    def later():
+        state["now"] += 0.1
+        return state["now"]
+
+    monkeypatch.setattr(module.time, "monotonic", later)
+    return state
+
+
+@pytest.mark.parametrize("editing", [False, True])
+def test_a_text_field_scrolls_while_the_mouse_is_held_at_either_end(held, editing):
+    f = _field_(LONG)
+    f.editing = editing
+    most = _drawn_(f)
+    assert most > 0 and not f.scrolling, "its end in view, with the cursor"
+
+    held["at"] = (f._text_x + 2, f.button.centery)
+    assert 0 < _drawn_(f, 4) < most and f.scrolling, "on its way, and drawn again for it"
+    assert _drawn_(f, 60) == 0 and not f.scrolling, "all the way to the start, the cursor left where it was"
+    assert f.cursor == len(LONG)
+
+    held["at"] = (f.button.right - 3, f.button.centery)
+    assert _drawn_(f, 60) == most and not f.scrolling
+
+    held["at"] = f.button.center
+    assert _drawn_(f, 5) == most, "in the middle, nothing moves"
+
+
+def test_a_click_in_a_text_field_scrolled_by_the_mouse_places_the_cursor_where_it_shows(held, monkeypatch):
+    import pygame
+
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: 0)
+    f = _field_(LONG)
+    held["at"] = (f._text_x + 2, f.button.centery)
+    _drawn_(f, 60)
+    x = f._text_x + f._font.size("tag")[0]
+    f.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(x, f.button.centery)))
+    assert f.editing and f.cursor == 3
+
+    # Typing with the mouse still there: the text follows the cursor, not the mouse.
+    _key_(f, pygame.K_END)
+    end = _drawn_(f)
+    assert end > 0 and _drawn_(f, 10) == end
+    held["at"] = (f._text_x + 3, f.button.centery)
+    assert _drawn_(f, 10) < end, "till the mouse moves again"
+
+
+def test_the_wheel_over_a_text_field_scrolls_it(held, monkeypatch):
+    import pygame
+
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: 0)
+    f = _field_(LONG)
+    most = _drawn_(f)
+    wheel = pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, precise_x=0.0, precise_y=1.0)
+    assert not f.handle(wheel), "the mouse elsewhere: not its"
+    held["at"] = f.button.center
+    assert f.handle(wheel) and _drawn_(f) == most - 3
+
+
+class Selectable(Hyp):
+    """Points that can be selected, and one thing to do with them."""
+
+    def __selection_items__(self, picked):
+        return [("count", lambda: self.done.append(list(picked)))]
+
+
+@pytest.fixture
+def selectable(monkeypatch):
+    """Three points on the disk, by key, the mouse nowhere; `click(pos, mods, button)` and `drag(a, b, mods)` work it."""
+    import numpy as np
+    import pygame
+    from types import SimpleNamespace as NS
+
+    import hyp.app as module
+
+    app = Selectable(engine=None, worker=Worker())
+    app.done, app.mouse, app.mods = [], (-100, -100), 0
+    monkeypatch.setattr(module, "mouse_pos", lambda: app.mouse)
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: app.mods)
+
+    def snap(*which):
+        at = {"a": 0.1 + 0j, "b": -0.3 + 0.2j, "c": 0.5 + 0.5j}
+        return NS(positions=np.array([at[k] for k in which]), summaries=list(which), texts=list(which),
+                  neighbors=[[] for _ in which], points=[{"key": k} for k in which])
+
+    def send(kind, pos, **kw):
+        app.mouse = pos
+        app.draw(0)                         # what the mouse is over is found as the disk is drawn
+        app.handle(pygame.event.Event(kind, pos=pos, **kw), 0)
+
+    def click(pos, mods=0, button=1):
+        app.mods = mods
+        send(pygame.MOUSEBUTTONDOWN, pos, button=button)
+        send(pygame.MOUSEBUTTONUP, pos, button=button)
+
+    def drag(a, b, mods=0):
+        app.mods = mods
+        send(pygame.MOUSEBUTTONDOWN, a, button=1)
+        send(pygame.MOUSEMOTION, b, rel=(0, 0), buttons=(1, 0, 0))
+        send(pygame.MOUSEBUTTONUP, b, button=1)
+
+    def at(i):
+        x, y = app.to_screen(app.display(app.snap.positions, app.view.isometry(0)))
+        return int(x[i]), int(y[i])
+
+    app.snap = snap("a", "b", "c")
+    app.make, app.click, app.drag, app.at = snap, click, drag, at
+    return app
+
+
+def test_points_are_selected_by_ctrl_click_and_shift_drag_together(selectable):
+    import pygame
+
+    app = selectable
+    before = app.view.isometry(0)(0j)
+    app.click(app.at(2), pygame.KMOD_CTRL)
+    assert app.selection() == [2]
+    (ax, ay), (bx, by) = app.at(0), app.at(1)
+    app.drag((min(ax, bx) - 12, min(ay, by) - 12), (max(ax, bx) + 12, max(ay, by) + 12), pygame.KMOD_SHIFT)
+    assert app.selection() == [0, 1, 2], "added to what was selected"
+    app.click(app.at(1), pygame.KMOD_META)
+    assert app.selection() == [0, 2], "a second click: no longer"
+    app.click(app.at(1), pygame.KMOD_SHIFT)
+    assert app.selection() == [0, 1, 2], "a Shift click that drags nothing is a click"
+    assert app.view.isometry(0)(0j) == before and app.view.anim is None, "the disk does not move under it"
+    assert app.marquee is None and not app.viewers
+    app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE), 0)
+    assert app.selection() == []
+
+
+def test_a_right_click_lists_what_can_be_done_with_the_points_selected(selectable):
+    import pygame
+
+    app = selectable
+    app.click(app.at(0), pygame.KMOD_CTRL)
+    app.click(app.at(0), button=3)
+    assert app.popup is None and len(app.viewers) == 1, "one selected is just the point"
+    app.viewers = []
+    app.click(app.at(1), pygame.KMOD_CTRL)
+    app.click(app.at(2), button=3)
+    assert app.popup is None and len(app.viewers) == 1, "a point not selected is itself still"
+    app.viewers = []
+    app.click(app.at(1), button=3)
+    assert [text for text, _ in app.popup.current()] == ["count", "select none   Esc"]
+    app.draw(0)
+    app.popup.select(app.popup.current()[0][1])
+    assert app.done == [[0, 1]]
+    app.popup.select(app.popup.current()[1][1])
+    assert app.selection() == []
+
+
+def test_the_selection_is_kept_by_key_as_the_points_are_read_again(selectable):
+    import pygame
+
+    app = selectable
+    app.click(app.at(0), pygame.KMOD_CTRL)
+    app.click(app.at(2), pygame.KMOD_CTRL)
+    app.on_snapshot(app.make("c", "b"), None, 0)
+    assert app.selection() == [0] and app.selected == {"c"}, "the one gone is no longer selected"
+
+
+def test_points_are_not_selected_where_nothing_can_be_done_with_them(placed, monkeypatch):
+    import pygame
+
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: pygame.KMOD_CTRL)
+    placed.draw(0)
+    placed.hover = 0
+    placed.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(450, 300)), 0)
+    assert placed.selection() == []

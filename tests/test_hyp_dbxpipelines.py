@@ -1822,6 +1822,66 @@ def test_a_pipeline_window_diffs_its_entry_datablocks_each_picked_in_or_out(pipe
     assert not button.visible(), "one is nothing to compare"
 
 
+def _two_pipelines_(app, diffed):
+    """The app with the pipelines haaaa and hdddd on its disk, sharing one constructed entry datablock of three."""
+    rows = [dict(diffed[diffed["hash"] == h].iloc[0]) for h in ("haaaa", "hdddd")]
+    app.snap = SimpleNamespace(points=[{"row": r, "key": r["hash"]} for r in rows], summaries=["a", "d"], texts=["a", "d"])
+    app.journal = diffed
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    lake = str(rows[0]["datalake"])
+    app.constructed = {str(rows[0]["anchorkeypath"]): [f"{lake}/pkg.Model/v1", f"{lake}/pkg.Model/v2"],
+                       str(rows[1]["anchorkeypath"]): [f"{lake}/pkg.Model/v2", f"{lake}/pkg.Model/v3"]}
+    return lake
+
+
+def test_pipelines_selected_are_diffed_as_those_of_one_window_are(pipelines_app, diffed):
+    app = pipelines_app
+    _two_pipelines_(app, diffed)
+    (said, diff), _ = app.__selection_items__([0, 1])
+    assert said == "diff   2 pipelines"
+    diff()
+    window = app.viewers[-1]
+    mode, layout, scope, fields, picks = window.menus
+    layout.select("list")
+    assert window.title == "diff · 2 pipelines" and picks.label == "hashes · 2 of 2" and not scope.visible()
+    assert "spec.lr\n    hdddd   0.4\n    haaaa   0.1" in window.text
+
+    app.viewers, app.journal = [], None
+    diff()
+    assert not app.viewers and "still being read" in app.status
+
+
+def test_the_entry_datablocks_of_pipelines_selected_are_diffed_together(pipelines_app, diffed, monkeypatch):
+    app = pipelines_app
+    lake = _two_pipelines_(app, diffed)
+    read = []
+    monkeypatch.setattr(dbxpipelines, "entrypoint_rows", lambda paths, row, n_workers=16: read.extend(paths) or diffed.iloc[:3])
+    _, (said, diff) = app.__selection_items__([0, 1])
+    assert said == "diff entrypoints   3 constructed, of 2 pipelines", "the one they share, once"
+    diff()
+    assert sorted(read) == [f"{lake}/pkg.Model/v{i}" for i in (1, 2, 3)]
+    assert app.viewers[-1].title == "diff · 3 entry datablocks of 2 pipelines"
+
+    app.viewers, app.constructed = [], {}
+    diff()
+    assert not app.viewers and "nothing to compare" in app.status
+    app.constructed = None
+    assert "reading" in app.__selection_items__([0, 1])[1][0]
+
+
+def test_an_anchors_datablocks_selected_are_diffed_and_commands_are_not_selected(pipelines_app, diffed, monkeypatch):
+    app = pipelines_app
+    _two_pipelines_(app, diffed)
+    app.anchor = "pkg.Model"
+    monkeypatch.setattr(dbxpipelines, "entrypoint_rows", lambda paths, row, n_workers=16: diffed[diffed["anchorkeypath"].isin(paths)])
+    [(said, diff)] = app.__selection_items__([0, 1])
+    assert said == "diff   2 datablocks"
+    diff()
+    assert app.viewers[-1].title == "diff · 2 datablocks"
+    app.anchor = dbxpipelines.EXEC
+    assert app.__selection_items__([]) is None
+
+
 def test_entrypoint_rows_are_each_datablocks_newest_entry_newest_first(tmp_path, monkeypatch):
     from tests.test_journal_compact import Leaf
 
@@ -2509,3 +2569,43 @@ def test_the_constructed_menu_is_dimmed_for_a_pipeline_with_none(pipelines_app):
     assert menu.enabled(), "still read: it says so"
     app.constructed = {}
     assert not menu.enabled()
+
+
+def menu_of(viewer, label):
+    return next(m for m in viewer.menus if getattr(m, "label", "") == label)
+
+
+def test_the_session_menu_is_dimmed_once_its_session_is_known_to_hold_none(pipelines_app, monkeypatch):
+    app, asked = pipelines_app, []
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: asked.append((fn, then)))
+    app._open_pipeline_({**app.snap.points[0]["row"], "session": "s1"}, None, "train", "t")
+    menu = menu_of(app.viewers[0], "session datablocks")
+    assert menu.enabled() and menu.enabled() and len(asked) == 1, "read once, as it is drawn; not dimmed till then"
+    asked[0][1]([])
+    assert not menu.enabled()
+    app.sessions["s1"] = [("/lake/pkg.Model/v1", "build:end", set(), set())]
+    assert menu.enabled()
+    app.sessions["s1"], app.unread["s1"] = [], "OSError: gone"
+    assert menu.enabled() and menu.empty() == "not read: OSError: gone"
+
+
+def test_created_datablocks_are_the_entry_datablocks_journaled_built_or_not(pipelines_app, monkeypatch):
+    app = pipelines_app
+    row = app.snap.points[0]["row"]
+    key = row["anchorkeypath"]
+    app._open_pipeline_(row, None, "train", "t")
+    menu = menu_of(app.viewers[0], "created datablocks")
+    assert menu.enabled() and menu.current() is None, "the journal is still read"
+    app.journal = pd.DataFrame([{"anchorkeypath": key, "entrypath": f"/lake/pkg.Model/v{i}"} for i in (3, 1, 3, 4)])
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: then(fn()))
+    monkeypatch.setattr(dbxpipelines, "journaled_entrypaths", lambda paths, n: [p for p in paths if not p.endswith("v4")])
+    assert menu.current() == [("pkg.Model/v3", "/lake/pkg.Model/v3"), ("pkg.Model/v1   constructed", "/lake/pkg.Model/v1")]
+    app.created = {key: []}
+    assert not menu.enabled()
+
+
+def test_journaled_entrypaths_are_those_with_any_entry(tmp_path, monkeypatch):
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    monkeypatch.setattr(dbxpipelines, "datalake", lambda: str(tmp_path))
+    write_build(tmp_path, f"{tmp_path}/pkg.Model/v1", 1, event="build:start")
+    assert dbxpipelines.journaled_entrypaths([f"{tmp_path}/pkg.Model/v2", f"{tmp_path}/pkg.Model/v1"]) == [f"{tmp_path}/pkg.Model/v1"]

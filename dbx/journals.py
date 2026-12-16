@@ -685,12 +685,15 @@ def filter_journal_frame(df: pd.DataFrame, **filter_kwargs) -> pd.DataFrame:
     """Filter a journal DataFrame by column matching, substring/pattern matching anywhere in the string, and date/datetime.
 
     A few keys name another column: `var` is `spec` (`var='name=x'`, the VAR field `name`), `entry_code` is `id`,
-    `subhash` is `code`, and `date` matches the day of `datetime`.
+    `subhash` is `code`, and `date` matches the day of `datetime`. A key ending in `~` keeps the rows that do NOT
+    match: `**{'tag~': 'sc_qa'}`, `tag~=sc_qa` in a filter string; where its column is missing, it drops none.
     """
     if df is None or df.empty or not filter_kwargs:
         return df
 
     for k, v in filter_kwargs.items():
+        negated = k.endswith('~')
+        k = k[:-1].strip() if negated else k
         if k not in df.columns:
             if k == 'entry_code' and 'id' in df.columns:
                 k = 'id'
@@ -699,21 +702,23 @@ def filter_journal_frame(df: pd.DataFrame, **filter_kwargs) -> pd.DataFrame:
             elif k == 'var' and 'spec' in df.columns:  # the spec is the VAR's fields: var=name=x matches its name
                 k = 'spec'
             elif k == 'date' and 'datetime' in df.columns:
-                df = df[_journal_date_mask_(_journal_datetimes_(df['datetime']), v)]
+                pass
+            elif negated:
                 continue
             else:
                 return df.iloc[0:0].reset_index(drop=True)
 
         if k == 'date':
-            df = df[_journal_date_mask_(_journal_datetimes_(df['datetime']), v)]
+            mask = _journal_date_mask_(_journal_datetimes_(df['datetime']), v)
         elif k == 'datetime':
             dt_series = _journal_datetimes_(df[k])
             if isinstance(v, (list, tuple)):
-                df = df[dt_series.isin([_journal_datetime_value_(x) for x in v])]
+                mask = dt_series.isin([_journal_datetime_value_(x) for x in v])
             else:
-                df = df[dt_series == _journal_datetime_value_(v)]
+                mask = dt_series == _journal_datetime_value_(v)
         else:
-            df = df[df[k].apply(lambda x: _match_journal_filter_(x, v))]
+            mask = df[k].apply(lambda x: _match_journal_filter_(x, v)).astype(bool)
+        df = df[~mask if negated else mask]
 
     df = df.reset_index(drop=True)
     return df

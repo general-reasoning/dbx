@@ -1173,6 +1173,8 @@ class DocWindow:
         self.header_reserve = 0  # pixels kept free at the title row's right, by the zoom: a button of the window's own there
         self.title_color = lambda: None
         self.on_link = None  # called with a link's href when it is clicked; None: links are text
+        self.on_hover = None  # called with the href of the link the mouse is over, or None, as that changes
+        self._hovered_ = None
         self.press = None
         self.bar = None  # a scrollbar's thumb dragged: (axis, where pressed, the scroll then)
         self._size = (1, 1)  # the content's, as last laid out
@@ -1335,6 +1337,12 @@ class DocWindow:
         surf.set_clip(self.body.clip(old) if old else self.body)
         self.doc.draw(surf, self.body.x - round(self.sx), self.body.y - round(self.sy), self.body)
         self._laid_ = laid
+        if self.on_hover is not None:
+            mouse = app.mouse_pos()
+            href = laid.link_at(*self._content_(mouse)) if self.body.collidepoint(mouse) else None
+            if href != self._hovered_:
+                self._hovered_ = href
+                self.on_hover(href)
         self._highlight_(surf, laid)
         surf.set_clip(old)
         self._scrollbars_(surf)

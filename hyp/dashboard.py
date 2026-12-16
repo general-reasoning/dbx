@@ -37,6 +37,7 @@ HOME = "home"
 BACKTICKED = re.compile(r"`([^`]*)`")
 HEX = re.compile(r"^[0-9a-f]{8,}$")
 COMMENT = re.compile(r"^[ \t]*<!--.*?-->", re.S | re.M)  # one that begins its line: not one quoted in the text
+COLUMNS = {"hash", "datablocks"}  # the titles of a table's columns of datablocks: links to them all
 LINK = "hyp:"  # what a link's href in `markdown` begins with, its index after it
 CLASS_HASH = re.compile(r"\b([A-Za-z_]\w*):([0-9a-f]{8,})\b")
 
@@ -159,16 +160,38 @@ def links(text):
 def markdown(text, comments=False):
     """The dashboard *text* as a markdown to render, `(header, markdown, [link])`: a link of `links` is one there, its href `hyp:<index>`.
 
+    A table's `hash` and `datablocks` titles link too, each to `("column", name, [its table's datablock links])`.
     Its HTML comments are cut, the header among them; with *comments* they stay, each row's in its last cell.
     """
     head, _, spans = links(text)
     body, targets, out = text if comments else HEADER.sub("", text), [], []
+    table = None  # (the line of a table's titles, in out, [its datablock links]) while in a table hyp reads
+
+    def titled():
+        at, found = table
+        line = out[at]
+        for a, b, name in reversed(cells(line)):
+            if name in COLUMNS and found:
+                targets.append(("column", name, found))
+                line = f"{line[:a]}[{name}]({LINK}{len(targets) - 1}){line[a + len(name):]}"
+        out[at] = line
+
     for line in body.split("\n"):
         # A row's comments end its last cell, past every link: the columns of the line without them are the line's own.
         found = spans.get(ROW_COMMENT.sub("", line), ())
+        if not line.lstrip().startswith("|"):
+            if table is not None:
+                titled()
+            table = None
+        elif table is None and head is not None and COLUMNS & {c[2] for c in cells(line)}:
+            table = (len(out), [])
+        elif table is not None:
+            table[1].extend(k for _, _, k in found if k[0] == "datablock")
         if not comments and line.lstrip().startswith("|"):
             line = ROW_COMMENT.sub("", line)
         out.append(_linked_(line, found, targets) if found else line)
+    if table is not None:
+        titled()
     body = "\n".join(out)
     return head, body if comments else COMMENT.sub("", body), targets
 

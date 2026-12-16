@@ -1062,18 +1062,21 @@ def entrypoints_of(args):
 def parse_filters(text):
     """`key=value, key=value, ...` as `{key: value}`: each value a pattern, as the journal's filters take them.
 
+    `key~=value` keeps what does NOT match: `{"key~": value}`, as `dbx.journals.filter_journal_frame` takes it.
+
     A comma splits only before another `key=`, so a value may hold one --
     `tag=a{1,3}` -- and `|` alternates, as in any pattern: `event=build:end|note`.
     """
     out = {}
-    for part in re.split(r",\s*(?=[\w.:-]+\s*=)", (text or "").strip()):
+    for part in re.split(r",\s*(?=[\w.:-]+\s*~?=)", (text or "").strip()):
         part = part.strip().rstrip(",").strip()
         if not part:
             continue
         key, eq, value = part.partition("=")
         if not eq or not key.strip():
             raise ValueError(f"{part!r} is not key=value")
-        out[key.strip()] = value.strip()
+        key = key.strip()
+        out[key[:-1].strip() + "~" if key.endswith("~") else key] = value.strip()
     return out
 
 
@@ -2156,7 +2159,7 @@ class HypDbxJournal(Hyp):
         # The topics' docs in a window, in the settings menu: off, the topics without their `doc=` commentary.
         self.settings.setdefault(TOPIC_DOCS, False)
         self.journal_menu = Dropdown(self._journal_label_(), self._journal_items_, self._pick_journal_, empty="no anchors")
-        self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key=pattern, ...",
+        self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key~=not this, ...",
                                       text=format_filters(self.filters))
         # Set before the pipelines are picked from the journal menu, it is what they are read with.
         self.entrypoints_menu = Dropdown(self._entrypoints_label_(), self._entrypoints_items_, self._pick_entrypoints_)
@@ -2494,14 +2497,22 @@ class HypDbxJournal(Hyp):
             if state["text"] is not None:
                 show(state["text"])
 
+        def target(href):
+            return state["links"][int(href[len(dashboard.LINK):])] if href and href.startswith(dashboard.LINK) else None
+
         def follow(href):
-            if href.startswith(dashboard.LINK):
-                self._follow_dashboard_(state["links"][int(href[len(dashboard.LINK):])])
+            if (link := target(href)) is not None:
+                (self._filter_to_ if link[0] == "column" else self._follow_dashboard_)(link)
+
+        def hover(href):
+            link = target(href)
+            self.highlighted = () if link is None else self._points_of_(link[2] if link[0] == "column" else [link])
 
         toggle = Button("[ ]  row comments", flip)
         window = _DashboardViewer_(f"dashboard · {path}", toggle)
         window.show = show
         window.window.on_link = follow
+        window.window.on_hover = hover
         return window
 
     def _follow_dashboard_(self, link):
@@ -2521,6 +2532,13 @@ class HypDbxJournal(Hyp):
         if lake != rebase(lake, home) and "|" not in str(link[-1]):
             lake, options = rebase(lake, home), home_options
         link = (*link[:-1], lake)
+        mine = [v for v in self.viewers if getattr(v, "dashboard_link", None) == link]
+        if mine:  # open already: brought to the front, not opened again
+            self.viewers = [v for v in self.viewers if v not in mine]
+            for v in mine:
+                self.push_viewer(v)
+            self._say_("ready")
+            return self.raise_window()
 
         def failed(line):
             self._say_(f"{lake}: {line}", failed=True)
@@ -2549,6 +2567,7 @@ class HypDbxJournal(Hyp):
                     self.raise_window()
                     row = relocated(row, lake)
                     self._open_entrypoint_(row, str(row.get("anchorkeypath", "")))
+                    self.viewers[-1].dashboard_link = link
 
             return self.run_async(read, then, failed=failed)
         _, session, lake = link
@@ -2565,11 +2584,31 @@ class HypDbxJournal(Hyp):
             self.raise_window()
             for i in reversed(range(len(execs[found[0]]))):  # oldest first, the newest on top
                 self._open_exec_((lake, found[0], i))
+                self.viewers[-1].dashboard_link = link
 
         execs = self.execs.get(lake)
         if execs:
             return then(execs)
         self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then, failed=failed)
+
+    def _points_of_(self, links):
+        """The points of the datablocks *links* -- dashboard links -- name: a datablock by its hash, a pipeline by an entry datablock's."""
+        hashes = {k[2][:8] for k in links if k[0] == "datablock"}
+        if not hashes or self.snap is None:
+            return ()
+        named = re.compile(rf"(?:^|[/\s'\"])(?:{'|'.join(map(re.escape, hashes))})")
+        return tuple(i for i, p in enumerate(self.snap.points)
+                     if any(named.search(str(p.get("row", {}).get(c, ""))) for c in ("hash", "anchorkeypath", "entrypaths", "entrypath")))
+
+    def _filter_to_(self, link):
+        """A click on a column's title: the disk filtered to its datablocks -- their pipelines, or an anchor's journal's own."""
+        hashes = sorted({k[2][:8] for k in link[2] if k[0] == "datablock"})
+        if self.anchor == EXEC:
+            return self._say_("the exec journal has no datablocks to filter to: pick pipelines or an anchor")
+        pattern = "(" + "|".join(hashes) + ")"
+        self.highlighted = ()
+        self.switch(self.anchor, {**self.filters, **({"entrypath": f"/{pattern}"} if self.anchor is None else {"hash": f"^{pattern}"})})
+        self.raise_window()
 
     def _say_(self, text, failed=False):
         """*text* in the status line, and under the dashboard's title, whose window may be the one in view; *failed*, the first says it already."""

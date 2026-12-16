@@ -2424,3 +2424,12 @@ def test_hashes_alike_in_every_field_say_so_and_point_at_the_other_modes():
     assert "tag, VERSION and TOPICS included" in said and "try the other modes" in said
     assert dbxpipelines.diff_tree(frame, {}, "ops")[0] == said
     assert dbxpipelines.diff_text(frame, {}, "ops").endswith(said)
+
+
+def test_a_key_ending_in_a_tilde_keeps_what_does_not_match():
+    from dbx.journals import filter_journal_frame
+
+    assert dbxpipelines.parse_filters("tag=sc_, tag ~= sc_qa|sc_wm") == {"tag": "sc_", "tag~": "sc_qa|sc_wm"}
+    df = pd.DataFrame({"tag": ["sc_qa:x", "sc_vqa:y", "other"], "event": ["create"] * 3})
+    assert list(filter_journal_frame(df, **dbxpipelines.parse_filters("tag=sc_, tag~=sc_qa"))["tag"]) == ["sc_vqa:y"]
+    assert len(filter_journal_frame(df, **{"nope~": "x"})) == 3, "a column not there drops none"

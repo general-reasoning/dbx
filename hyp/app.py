@@ -1849,6 +1849,7 @@ class Hyp:
         self.box = None
         self._held_ = set()  # the keys down, as KEYDOWN and KEYUP say: what tells a held key's repeat
         self.viewers = []  # open text windows, the last on top
+        self.highlighted = ()  # points ringed, as another window -- the dashboard -- points at them
         self.side_windows = []  # `SideWindow`s, open or not: viewers in windows of their own
         self.hover = None
         self.arrows = {}  # (snapshot, point) -> its arrows decoded, or None while they are being decoded: Shift over a point
@@ -2327,6 +2328,9 @@ class Hyp:
                 pygame.draw.circle(surf, col, (sx[i], sy[i]), rad)
                 if i == self.hover:
                     pygame.draw.circle(surf, EDGE, (sx[i], sy[i]), rad + 3, 2)
+            for i in self.highlighted:
+                if i < len(sx):
+                    pygame.draw.circle(surf, EDGE, (sx[i], sy[i]), 1.5 + 6.0 * (1.0 - r2[i]) + 5, 2)
 
             placed = []
             for i in np.argsort(r2)[:MAX_LABELS]:
@@ -2827,7 +2831,8 @@ def main(argv=None):
                               "over DBX_STORAGE_OPTIONS key by key")
     journal.add_argument("--filter", default=None, metavar="'KEY=PATTERN, ...'",
                          help="the pipelines, the exec journal, or an ANCHOR's journal, filtered: each KEY a column, each PATTERN a regex "
-                              "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; "
+                              "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; KEY~=PATTERN keeps "
+                              "what does not match -- `tag~=sc_qa`; "
                               "the filter field in the top bar changes it")
     which = journal.add_mutually_exclusive_group()
     which.add_argument("--pipelines-all", action="store_true",

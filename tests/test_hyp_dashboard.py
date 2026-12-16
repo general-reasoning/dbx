@@ -294,3 +294,43 @@ def test_a_datablocks_window_reads_a_lake_served_at_another_path(tmp_path):
     row = dbxpipelines.relocated(recorded, str(tmp_path))
     text, newest = dbxpipelines.entrypoint_text(row["anchorkeypath"], row)
     assert newest is not None and "create" in text
+
+
+def test_a_column_title_links_its_tables_datablocks():
+    _, shown, targets = dashboard.markdown(TEXT)
+    columns = {m[1]: targets[int(m[2])] for m in re.finditer(r"\[(hash|datablocks)\]\(hyp:(\d+)\)", shown)}
+    assert [k[2] for k in columns["hash"][2]] == ["2eb65a0e" + "1" * 56, "c1b41cf3"]
+    assert [k[1] for k in columns["datablocks"][2]] == ["pkg.Train", "pkg.Clips"]
+
+
+def test_hovering_a_hash_rings_its_points_and_a_title_all_of_its_columns(journal_app):
+    app = journal_app
+    rows = [{"entrypaths": "['/l/pkg.Eval/version=1/2eb65a0e']"}, {"hash": "c1b41cf3ff"}, {"entrypaths": "['/l/pkg.Eval/x2eb65a0e']"}]
+    app.snap = SimpleNamespace(points=[{"row": r} for r in rows])
+    hashes = dashboard.markdown(TEXT)[2]
+    one = next(k for k in hashes if k[0] == "datablock" and k[2].startswith("2eb65a0e"))
+    column = next(k for k in hashes if k[0] == "column" and k[1] == "hash")
+    assert app._points_of_([one]) == (0,)
+    assert app._points_of_(column[2]) == (0, 1)
+
+
+def test_a_title_clicked_filters_the_disk_to_its_datablocks(journal_app, monkeypatch):
+    app, switched = journal_app, []
+    app.filters = {"tag": "sc_"}
+    monkeypatch.setattr(app, "switch", lambda anchor, filters: switched.append((anchor, filters)))
+    column = next(k for k in dashboard.markdown(TEXT)[2] if k[0] == "column" and k[1] == "hash")
+    app._filter_to_(column)
+    app.anchor = "pkg.Eval"
+    app._filter_to_(column)
+    assert switched == [(None, {"tag": "sc_", "entrypath": "/(2eb65a0e|c1b41cf3)"}),
+                        ("pkg.Eval", {"tag": "sc_", "hash": "^(2eb65a0e|c1b41cf3)"})]
+
+
+def test_a_hash_clicked_again_brings_its_window_forward(journal_app, monkeypatch):
+    app, reads = journal_app, []
+    link = ("datablock", "pkg.Eval", "2eb65a0e", "/lake")
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: reads.append(fn))
+    shown, other = SimpleNamespace(dashboard_link=link, rect=None), SimpleNamespace()
+    app.viewers = [shown, other]
+    app._follow_dashboard_(link)
+    assert reads == [] and app.viewers == [other, shown]

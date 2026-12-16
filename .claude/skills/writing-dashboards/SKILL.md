@@ -20,6 +20,8 @@ skill is how to write to it.
   `DBX_DASHBOARD='ssh://ws/home/me/acme/acme/dbx/DASHBOARD.md|key_filename=~/.ssh/id_ws'`.
 - A datalake path in the header is read on the dashboard's own host: a dashboard opened over `ssh://ws/...` finds its
   `/data/me/datalake` there.
+- With `DBX_DATALAKE` unset, hyp takes the header's `datalake` (so placed, with the dashboard's `|options`) as the
+  journal it shows; each row's links still go to that row's own lake.
 
 ## The header
 
@@ -36,7 +38,7 @@ anchor_prefix: acme.dbx.datablocks.
 ```
 
 - `2` is the format's version. hyp reads only the version it knows: a dashboard of another version shows as plain
-  markdown, with no links. Bump it only together with `hyp/dashboard.py`.
+  markdown, with no links, and the status line says which version it found. Bump it only together with `hyp/dashboard.py`.
 - `datalake`: the home datalake, where every hash lives unless a row says otherwise.
 - `datalakes`: the other clusters' own datalakes, by a short name. A job's row names its cluster; a cluster whose name
   is a key here (any case) builds in that lake. A path or URL may carry `|options`.
@@ -100,7 +102,8 @@ Data moved between lakes. Its header has a **`datablocks`** column:
 | East → West | `FooTrain:79fc7add`, `FooClips:38ff5840` | the 1-epoch training and its clips | 12 GiB | `1b2c3d4e` | done | |
 ```
 
-Each datablock is **`Class:hash`** (8 hex or more), the class bare -- `anchor_prefix` completes it. These link to the
+Each datablock is **`Class:hash`** (8 lower-case hex or more), the class bare -- `anchor_prefix` completes it. A
+row's links go to its comment's `lake=`, else home (the table has no `cluster`). These link to the
 datablock's own journal, not the pipeline journal.
 
 ## What hyp ignores
@@ -121,7 +124,9 @@ simply not have both `entrypoint` and `dbx hash` (nor `datablocks`). Hashes in p
 hyp --journal --dashboard path/to/DASHBOARD.md
 ```
 
-The window lists every link it found; a hash that does not open says "not in the pipeline journal" -- most often a
+The dashboard opens over the journal with every link it found drawn as a link; a cell that should link but is
+plain text breaks a rule above (a column name, the backticks, lower-case hex of 8 or more). A hash that does not open
+says "not in the pipeline journal" in the status line -- most often a
 pipeline built only on another cluster (its row needs that cluster's lake), a datablock hash put in `dbx hash`, or a
 typo. After a format change, every row's `dbx hash` is recomputed from its `entrypoint`, not edited by hand.
 

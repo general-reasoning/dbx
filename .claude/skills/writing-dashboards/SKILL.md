@@ -1,6 +1,6 @@
 ---
 name: writing-dashboards
-description: How a project writes its job dashboard - a markdown file of its cluster jobs (`dbx/DASHBOARD.md` in the project) that `hyp --journal --dashboard` opens over the journals, turning its hashes and dbx sessions into links - in format 2 - the header comment (`<!-- dbx-dashboard: 2`, `datalake`, `datalakes`, `anchor_prefix`), job tables found by their `dbx hash` and `entrypoint` columns, each job's pipeline hash and dbx session in backticks, twins as `a` / `b`, the hidden per-row comment `<!-- dbx: lake= hash= session= -->` with the full values, the Shipments table's `Class:hash`; what hyp ignores, how a location carries `|storage options`, `DBX_DASHBOARD`, and the words (agent vs dbx session). Load before creating, converting or editing a dashboard, adding a column or table to one, or when hyp shows a dashboard's hashes unlinked.
+description: How a project writes its job dashboard - a markdown file of its cluster jobs (`dbx/DASHBOARD.md` in the project) that `hyp --journal --dashboard` opens over the journals, turning its hashes and dbx sessions into links - in format 2 - the header comment (`<!-- dbx-dashboard: 2`, `datalake`, `datalakes`, `anchor_prefix`), job tables found by their `dbx hash` and `entrypoint` columns, each job's pipeline hash and dbx session in backticks, twins as `a` / `b`, the hidden per-row comment `<!-- dbx: lake= hash= session= -->` with the full values, the Shipments table's `datablocks` classes with their `dbx hash` hashes in the same order; what hyp ignores, how a location carries `|storage options`, `DBX_DASHBOARD`, and the words (agent vs dbx session). Load before creating, converting or editing a dashboard, adding a column or table to one, or when hyp shows a dashboard's hashes unlinked.
 ---
 
 # Writing a dashboard hyp can read
@@ -94,28 +94,33 @@ links, by prefix and by cluster.
 
 ## The Shipments table
 
-Data moved between lakes. Its header has a **`datablocks`** column:
+Data moved between lakes, laid out like a job table. Its header has a **`datablocks`** and a **`dbx hash`**
+column, and no `entrypoint`:
 
 ```markdown
-| direction | datablocks | what | size | dbx session | state | comment |
-|---|---|---|---|---|---|---|
-| East → West | `FooTrain:79fc7add`, `FooClips:38ff5840` | the 1-epoch training and its clips | 12 GiB | `1b2c3d4e` | done | |
+| direction | datablocks | dbx hash | what | size | dbx session | state | comment |
+|---|---|---|---|---|---|---|---|
+| East → West | FooTrain, FooClips | `79fc7add`, `38ff5840` | the 1-epoch training and its clips | 12 GiB | `1b2c3d4e` | done | |
 ```
 
-Each datablock is **`Class:hash`** (8 lower-case hex or more), the class bare -- `anchor_prefix` completes it. A
-row's links go to its comment's `lake=`, else home (the table has no `cluster`). These link to the
-datablock's own journal, not the pipeline journal.
+- **`datablocks`**: the moved datablocks' bare classes (anchors), comma-separated, not backticked -- `anchor_prefix`
+  completes each (`FooTrain` is `acme.dbx.datablocks.FooTrain`).
+- **`dbx hash`**: their hashes, 8 lower-case hex each, in backticks, comma-separated, **in the same order** as
+  `datablocks`: the n-th hash is the n-th class's. `--` in both for a shipment of no datablock.
+- A row's links go to its comment's `lake=`, else home (the table has no `cluster`); full hashes may go in the
+  comment's `hash=`, one comment per datablock in order. These link to each datablock's own journal, not the pipeline
+  journal.
 
 ## What hyp ignores
 
 Every other table and all prose: notes, conventions, "data staged" lists, legends. A table hyp should not read must
-simply not have both `entrypoint` and `dbx hash` (nor `datablocks`). Hashes in prose stay plain text.
+simply have neither `dbx hash` with `entrypoint` (a job table) nor `dbx hash` with `datablocks` (Shipments). Hashes in prose stay plain text.
 
 ## Words
 
 - **agent**: the Claude Code session that submitted or owns a row. Never "session" alone.
 - **dbx session**: a dbx run's journal id (`DBX_SESSION`).
-- **dbx hash**: a pipeline's hash in a job table; a datablock's hash is written `Class:hash`.
+- **dbx hash**: in a job table, a pipeline's hash; in Shipments, a datablock's, beside its class in `datablocks`.
 - Say "datablock", never "block".
 
 ## Checking it

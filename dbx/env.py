@@ -4,7 +4,11 @@ Each is an attribute, read from `os.environ` when it is accessed -- never
 once at import -- so a variable set, or a test's `monkeypatch.setenv`, after
 `import dbx` is seen: `dbx.env.DBX_DATALAKE` is `$DBX_DATALAKE` now, or
 None when it is unset or empty. Values are the strings as set; a reader
-decides what a flag's string means.
+decides what a flag's string means. One exception: `DBX_DATALAKE` may end in
+its own storage options, `url|key=val;key=val` (quoted in a shell), and
+`dbx.env.DBX_DATALAKE` is the url alone -- what is journaled and hashed --
+the options going to `dbx.default_storage_options()`, over
+`DBX_STORAGE_OPTIONS` key by key (`split_location`).
 
 The module is callable, as `dbx.env` was before it was a module:
 `dbx.env('KEY')` is the specline `$dbx.getenv('KEY')`, as
@@ -21,7 +25,8 @@ import types
 # Every variable dbx reads, and what it says.
 VARS = {
     # Where datablocks are.
-    'DBX_DATALAKE': "The datalake: the url datablocks, journals and pipelines are under when none is passed.",
+    'DBX_DATALAKE': "The datalake: the url datablocks, journals and pipelines are under when none is passed; "
+                    "`url|key=val;key=val` gives it storage options of its own, over DBX_STORAGE_OPTIONS.",
     'DBX_STORAGE_OPTIONS': "fsspec storage options for the datalake, as `parse_storage_options` decodes them.",
     'DBX_LOCAL': "The local staging root of a datablock whose url is not local; `/tmp/dbx` by default.",
     'DBX_CACHE': "A datatable's cache directory, where its datablock passes no `cache=`.",
@@ -52,10 +57,27 @@ FAMILIES = {
 }
 
 
+def split_location(location):
+    """*location*, `url|key=val;key=val`, as `(url, 'key=val;key=val')`; `(location, None)` where it carries no options.
+
+    Split at the last `|` only where every `;`-part after it is `key=val`, so
+    a url that holds a `|` is left whole.
+    """
+    url, sep, rest = location.rpartition('|')
+    parts = [p for p in rest.split(';') if p.strip()]
+    if sep and parts and all('=' in p for p in parts):
+        return url, rest
+    return location, None
+
+
 def __getattr__(name):
-    """`$name` as it is now, or None when it is unset or empty -- for a name in `VARS` or under a `FAMILIES` prefix."""
+    """`$name` as it is now, or None when it is unset or empty -- for a name in `VARS` or under a `FAMILIES` prefix.
+
+    `DBX_DATALAKE` without the storage options it may end in (`split_location`).
+    """
     if name in VARS or name.startswith(tuple(FAMILIES)):
-        return os.environ.get(name) or None
+        value = os.environ.get(name) or None
+        return split_location(value)[0] if name == 'DBX_DATALAKE' and value else value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}: not a dbx environment variable")
 
 

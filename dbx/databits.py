@@ -406,8 +406,21 @@ def parse_storage_options(raw: str | None) -> dict:
 
 
 def default_storage_options() -> dict:
-    """Return storage options from `DBX_STORAGE_OPTIONS` env var, or `{}`."""
-    return parse_storage_options(_env_.DBX_STORAGE_OPTIONS)
+    """Return storage options from `DBX_STORAGE_OPTIONS` env var, or `{}`: under those `DBX_DATALAKE` ends in, if any.
+
+    `DBX_DATALAKE='url|key=val;key=val'`: its own options over `DBX_STORAGE_OPTIONS`, key by key (`location_options`).
+    """
+    return location_options(os.environ.get('DBX_DATALAKE') or '')[1]
+
+
+def location_options(location: str, defaults: dict | None = None) -> 'tuple[str, dict]':
+    """*location* -- `url`, or `url|key=val;key=val` -- as `(url, storage options)`: its own over *defaults*, key by key.
+
+    *defaults* defaults to `DBX_STORAGE_OPTIONS`'s.
+    """
+    url, own = _env_.split_location(location)
+    defaults = parse_storage_options(_env_.DBX_STORAGE_OPTIONS) if defaults is None else defaults
+    return url, {**defaults, **parse_storage_options(own)}
 
 
 def UNSAFE_allowed(what: str, *, OVERRIDE: bool = False):
@@ -3244,6 +3257,32 @@ def gitwrkreposetup(revision=None, *, gitrepo=None, reason: str = "", log=None):
             log.verbose(f"Checked out existing work repo {project_wrkrepo} to revision {project_rev}")
         # Clear finder caches so the import machinery sees the new files.
         importlib.invalidate_caches()
+
+def staging_dir(prefix: str) -> str:
+    """A new directory to stage a pack or a shipment in: under `$DBX_STAGING`, by default `$TEAM/.dbx-staging`, on
+    the shared filesystem -- never the local /tmp, whose few GB a workspace's sessions share (packs of 13 GB filled
+    it, and the workspace died) -- and /tmp only without either. Its caller removes it."""
+    root = os.environ.get('DBX_STAGING') or (f"{os.environ['TEAM']}/.dbx-staging" if os.environ.get('TEAM')
+                                             else tempfile.gettempdir())
+    os.makedirs(root, exist_ok=True)
+    return tempfile.mkdtemp(prefix=prefix, dir=root)
+
+
+def tree_bytes(path: str) -> int:
+    """The bytes of the files under *path* (or of *path*, a file), links not followed."""
+    if not os.path.isdir(path):
+        return os.lstat(path).st_size
+    return sum(os.lstat(os.path.join(d, f)).st_size for d, _, fs in os.walk(path) for f in fs)
+
+
+def ensure_room(directory: str, need: int, what: str) -> None:
+    """Refuse, before writing *need* bytes of *what* into *directory*, when its filesystem has less than that and
+    a GiB to spare."""
+    free = shutil.disk_usage(directory).free
+    if free < need + 2**30:
+        raise OSError(f"{what}: {need / 2**30:.1f} GiB to stage in {directory}, {free / 2**30:.1f} GiB free there: "
+                      f"free some, or set DBX_STAGING to a filesystem with room")
+
 
 def gitrevision(*, log=_datalog_()):
     repopath = DBX_USE_WORK_REPO if DBX_USE_WORK_REPO is not None else DBX_GIT_REPO

@@ -65,6 +65,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -410,7 +411,7 @@ class KubeRunner(Runner):
         return dict(id=manifest['metadata']['name'], job=manifest['metadata']['name'], cluster=c.name,
                     context=c.context, namespace=c.namespace, image=container['image'],
                     revision=manifest['metadata']['annotations'].get('dbx/revision'),
-                    datalake={e['name']: e['value'] for e in container['env']}.get('DBX_DATALAKE'),
+                    datalake=_bare_({e['name']: e['value'] for e in container['env']}.get('DBX_DATALAKE')),
                     manifest=manifest)
 
     def _dry_run_(self, record: dict, dry_run) -> None:
@@ -451,7 +452,7 @@ class KubeRunner(Runner):
         container['env'] = ([{'name': k, 'value': updates.get(k, v)} for k, v in env.items()]
                             + [{'name': k, 'value': v} for k, v in updates.items() if k not in env])
         return dict(record, id=name, job=name, manifest=manifest,
-                    datalake=updates.get('DBX_DATALAKE', record.get('datalake')))
+                    datalake=_bare_(updates.get('DBX_DATALAKE', record.get('datalake'))))
 
 
 KubeCluster.MODE, KubeCluster.RUNNER = 'kube', KubeRunner
@@ -460,6 +461,12 @@ KubeCluster.MODE, KubeCluster.RUNNER = 'kube', KubeRunner
 # --------------------------------------------------------------------------------------------- #
 # Clusters, and what is on them
 # --------------------------------------------------------------------------------------------- #
+
+
+def _bare_(datalake):
+    """A pod's `DBX_DATALAKE` without the storage options it may end in: what a record names."""
+    return _env_.split_location(datalake)[0] if datalake else datalake
+
 
 def cluster(c: 'str | KubeCluster') -> KubeCluster:
     """*c* itself when a KubeCluster, else the one of that name among the `dbx.clusters` entry points'."""
@@ -904,7 +911,7 @@ def _pack_plan_(c: KubeCluster, src: str, target: str, options: dict) -> dict:
     """
     src, target = os.path.abspath(src), os.path.normpath(target)
     held = [m for m in c.mounts if os.path.normpath(m) == target or os.path.normpath(m).startswith(f"{target}/")]
-    datalake = ((options.get('env') or {}).get('DBX_DATALAKE') or _env_.DBX_DATALAKE or '').rstrip('/')
+    datalake = (_bare_((options.get('env') or {}).get('DBX_DATALAKE')) or _env_.DBX_DATALAKE or '').rstrip('/')
     if held or (datalake and (datalake == target or datalake.startswith(f"{target}/"))):
         raise ValueError(f"Workdir target {target} would be replaced when its pack is unpacked, and it holds "
                          f"{held or datalake}: pack a narrower tree")
@@ -930,7 +937,9 @@ def _send_pack_(c: KubeCluster, plan: dict) -> dict:
     again = _pack_plan_(c, plan['src'], plan['target'], {})['digest']
     if again != plan['digest']:
         raise RuntimeError(f"{plan['src']} changed while launching (digest {plan['digest']} -> {again}): launch again")
-    with tempfile.TemporaryDirectory(prefix='dbx-pack-') as tmp:
+    tmp = databits.staging_dir('dbx-pack-')
+    try:
+        databits.ensure_room(tmp, databits.tree_bytes(plan['src']), f"pack {plan['src']}")
         local = os.path.join(tmp, os.path.basename(plan['archive']))
         with tarfile.open(local, 'w:gz', compresslevel=1) as tar:
             for rel, _, _ in _pack_walk_(plan['src']):
@@ -945,6 +954,8 @@ def _send_pack_(c: KubeCluster, plan: dict) -> dict:
             if not fs.exists(rpath):
                 raise
             fs.rm(partial)                                          # another launch put the same tree there first
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return dict(target=plan['target'], archive=plan['archive'], digest=plan['digest'], uploaded=True, bytes=size)
 
 

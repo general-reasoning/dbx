@@ -419,3 +419,20 @@ def test_a_packed_directory_ships_to_a_filesystem_that_takes_files_only(block, d
     from dbx.datablocks import PACK_SUFFIX
     block.UNSAFE_ship({'configs': 'dirless:///lake/configs'}, OVERRIDE=True, show_progress=False, pack=True)
     assert sorted(p.lstrip('/') for p in dirless.find('/lake')) == [f'lake/configs{PACK_SUFFIX}']
+
+
+def test_a_pack_stages_on_the_shared_filesystem_and_refuses_without_room(block, tmp_path, monkeypatch):
+    """Not /tmp: `DBX_STAGING` (default `$TEAM/.dbx-staging`); and no tar is begun where it would not fit."""
+    import collections
+    import shutil
+    from dbx import databits
+    staging = tmp_path / 'staging'
+    monkeypatch.setenv('DBX_STAGING', str(staging))
+    there = Cfg(datalake=str(tmp_path / 'there'))
+    targets = {t: there.path(t) for t in ('configs', 'facts')}
+    block.UNSAFE_ship(targets, OVERRIDE=True, show_progress=False, pack=True)
+    assert staging.is_dir() and not list(staging.iterdir())             # staged there, and cleaned up
+    usage = collections.namedtuple('usage', 'total used free')
+    monkeypatch.setattr(databits.shutil, 'disk_usage', lambda p: usage(1, 1, 10))
+    with pytest.raises(OSError, match='DBX_STAGING'):
+        block.UNSAFE_ship(targets, OVERRIDE=True, overwrite=True, show_progress=False, pack=True)

@@ -38,7 +38,7 @@ import pandas as pd
 import pygame
 import yaml
 
-from . import layout, mediaview, store, topicview
+from . import dashboard, layout, mediaview, store, topicview
 from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
 from .thinkview import DocViewer, MarkdownDoc, Message
 
@@ -1240,7 +1240,7 @@ EXEC_SHOWN = ("exec", "datetime", "exec:start:datetime", "exec:end:datetime", "s
               "output_captures", "buildjournal_entries")
 
 
-def session_execs(lake, url, n_workers=16):
+def session_execs(lake, url, n_workers=16, storage_options=None):
     """The exec journal of the datalake *lake* as `{session: [command]}`: each `dbx.exec` command a dict of its columns, newest first.
 
     Read, as the side files are, through *url* -- an entry's `journal_entry_path`.
@@ -1248,7 +1248,8 @@ def session_execs(lake, url, n_workers=16):
     """
 
     dbx = _dbx_()
-    df = dbx.execjournal(datalake=rebase(lake, url), storage_options=dbx.default_storage_options(), n_workers=n_workers, index=None)
+    options = dbx.default_storage_options() if storage_options is None else storage_options
+    df = dbx.execjournal(datalake=rebase(lake, url), storage_options=options, n_workers=n_workers, index=None)
     out = {}
     for _, r in pd.DataFrame(df).iterrows():
         command = {k: v for k, v in r.items() if not _is_blank_(v)}
@@ -2089,6 +2090,10 @@ class HypDbxJournal(Hyp):
         self.entrypoints_menu = Dropdown(self._entrypoints_label_(), self._entrypoints_items_, self._pick_entrypoints_)
         # Right to left from points: the journal, its filter, which pipelines, then whether tags are shown in full.
         self.controls = [self.journal_menu, self.filter_field, self.entrypoints_menu, self.qualified_button]
+        # --dashboard: a job dashboard, its hashes and dbx sessions links into the journals; its button opens it again, read anew.
+        self.dashboard = getattr(args, "dashboard", None)
+        if self.dashboard:
+            self.controls.append(Button("dashboard", self._open_dashboard_))
         self._titled_()
         self.n_workers = getattr(args, "n_workers", 16)
         # Events that make an entry datablock count as constructed, besides dbx's own: --extra-construction-events.
@@ -2104,6 +2109,8 @@ class HypDbxJournal(Hyp):
         self.anchor_journals = {}  # {(datalake, journal_entry_path, anchor): the anchor's build journal}; None while read
         self._read_journals_()
         self.run_async(lambda: _dbx_().anchors(datalake()), lambda a: setattr(self, "anchors", a))
+        if self.dashboard:
+            self._open_dashboard_()
 
     def __reload__(self):
         """The journal, the constructed entry datablocks, the session indexes, the trees and the anchors, read again with the points."""
@@ -2353,6 +2360,110 @@ class HypDbxJournal(Hyp):
         )
         viewer.menus = [session, self._output_button_(viewer)]
         self.viewers = [viewer]
+
+    # The dashboard ---------------------------------------------------------------
+
+    def _open_dashboard_(self):
+        """Open the --dashboard markdown, read anew, over the windows open: its tables' hashes and dbx sessions links (`dashboard.links`).
+
+        A row's own comment -- its datalake, its full hash and dbx session -- is
+        cut from the text, and shown again by the header's toggle.
+        """
+        path = self.dashboard
+        window = TextViewer(f"dashboard · {path}", f"reading {path} …", wrap=False, freeze=0)
+        state = {"text": None, "comments": False}
+
+        def show():
+            text = state["text"]
+            head, shown, spans = dashboard.links(text)
+            toggle.label = f"[{'x' if state['comments'] else ' '}]  row comments"
+            window.set_text(text if state["comments"] else shown)
+            window.link_spans = lambda line: [(a, b, (lambda k=k: self._follow_dashboard_(k))) for a, b, k in spans.get(line, ())]
+            if head is None:
+                self.status = f"{path}: no `<!-- dbx-dashboard: N` header -- nothing linked"
+            elif head["version"] != dashboard.VERSION:
+                self.status = f"{path}: dashboard version {head['version']}, hyp reads {dashboard.VERSION} -- nothing linked"
+
+        def flip():
+            state["comments"] = not state["comments"]
+            if state["text"] is not None:
+                show()
+
+        def read():
+            try:
+                return dashboard.read(path)
+            except Exception as e:
+                from .app import _ssh_diagnosis_
+
+                url, options = dashboard.split_location(path, _dbx_().default_storage_options())
+                if diagnosis := _ssh_diagnosis_(url, options):
+                    raise RuntimeError(f"{e} -- {diagnosis}") from e
+                raise
+
+        def then(text):
+            state["text"] = text
+            show()
+
+        toggle = Button("[ ]  row comments", flip)
+        window.menus = [toggle]
+        self.push_viewer(window)
+        self.run_async(read, then, failed=lambda line: window.set_text(f"could not read {path}:\n\n{line}"))
+
+    def _follow_dashboard_(self, link):
+        """A click on a dashboard link: a datablock's window, as its anchor's journal has it, or a dbx session's commands, as the exec journal has them.
+
+        A datalake the dashboard gives as a path is on the dashboard's own host:
+        read through its url -- `ssh://host/...` -- when it is one (`rebase`),
+        with its options. A datalake's own `|options` go over DBX_STORAGE_OPTIONS
+        (`dashboard.split_location`). They reach the journal read here; what the
+        windows opened from it read later uses DBX_STORAGE_OPTIONS.
+        """
+        defaults = _dbx_().default_storage_options()
+        home, home_options = dashboard.split_location(self.dashboard, defaults)
+        lake, options = dashboard.split_location(link[-1], defaults)
+        if lake != rebase(lake, home) and "|" not in str(link[-1]):
+            lake, options = rebase(lake, home), home_options
+        link = (*link[:-1], lake)
+        if link[0] == "datablock":
+            _, anchor, h, lake = link
+            self.status = f"reading {anchor}'s journal for {h[:8]} …"
+
+            def read():
+                dbx = _dbx_()
+                df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, storage_options=options, n_workers=self.n_workers,
+                                                        index=None))
+                return df[df["hash"].astype(str).str.startswith(h)] if len(df) else df
+
+            def then(rows):
+                found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
+                if not found:
+                    self.status = f"{anchor}:{h[:8]}: not in its journal in {lake}"
+                elif len(found) > 1:
+                    self.status = f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}"
+                else:
+                    row = rows.sort_values("datetime").iloc[-1].to_dict() if "datetime" in rows else rows.iloc[-1].to_dict()
+                    self.status = "ready"
+                    self._open_entrypoint_(row, str(row.get("anchorkeypath", "")))
+
+            return self.run_async(read, then)
+        _, session, lake = link
+        self.status = f"reading the exec journal of {lake} for {session[:8]} …"
+
+        def then(execs):
+            self.execs[lake] = execs
+            found = [s for s in execs if s.startswith(session)]
+            if len(found) != 1:
+                self.status = f"dbx session {session[:8]}: " + (f"not in the exec journal of {lake}" if not found else
+                                                                 f"{len(found)} begin so -- {', '.join(found)}")
+                return
+            self.status = "ready"
+            for i in reversed(range(len(execs[found[0]]))):  # oldest first, the newest on top
+                self._open_exec_((lake, found[0], i))
+
+        execs = self.execs.get(lake)
+        if execs:
+            return then(execs)
+        self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then)
 
     # Helpers -----------------------------------------------------------------
 

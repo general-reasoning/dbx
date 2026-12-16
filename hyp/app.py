@@ -2850,6 +2850,14 @@ def main(argv=None):
                          help="with nothing, or 'pipelines', the datalake's pipelines, from dbx.pipejournal(), one point "
                               "each; 'exec', its dbx.exec commands, from dbx.execjournal(); with an ANCHOR, that anchor's "
                               "datablocks, from its build journal")
+    journal.add_argument("--dashboard", "--dash", nargs="?", const="", default=None, metavar="PATH",
+                         help="a job dashboard, opened over the journal, local or an fsspec url: its tables' hashes and dbx "
+                              "sessions links to their datablocks and dbx.exec commands, each read from the datalake its row "
+                              "names -- a datalake given as a path, on the dashboard's host. Without PATH, and without "
+                              "--dashboard too: dbx/DASHBOARD.md under the current directory, else $DBX_DASHBOARD; the "
+                              "dashboard button opens it again. With DBX_DATALAKE unset, the dashboard's home datalake is the journal's. A location -- PATH, $DBX_DASHBOARD, a datalake of the "
+                              "dashboard's header -- may end in its own storage options, `url|key=val;key=val` (quoted), "
+                              "over DBX_STORAGE_OPTIONS key by key")
     journal.add_argument("--filter", default=None, metavar="'KEY=PATTERN, ...'",
                          help="the pipelines, the exec journal, or an ANCHOR's journal, filtered: each KEY a column, each PATTERN a regex "
                               "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; "
@@ -2907,6 +2915,29 @@ def main(argv=None):
             ap.error("--claude-dir is where --think saves Claude sessions")
         if problem := _unscanned_(args.claude_dir):
             ap.error(f"--claude-dir {args.claude_dir}: {problem}")
+    if args.dashboard is not None and args.journal is None:
+        ap.error("--dashboard opens over --journal: --journal [ANCHOR] --dashboard [PATH]")
+    if args.journal is not None and not args.dashboard:
+        # --dashboard PATH, else dbx/DASHBOARD.md here, else $DBX_DASHBOARD: opened over --journal without asking.
+        here = os.path.abspath("dbx/DASHBOARD.md")
+        args.dashboard = here if os.path.isfile(here) else os.environ.get("DBX_DASHBOARD") or (
+            here if args.dashboard is not None else None)
+    if args.dashboard:
+        if "://" not in args.dashboard and "|" not in args.dashboard:
+            args.dashboard = os.path.abspath(os.path.expanduser(args.dashboard))  # before the run in the background
+            if not os.path.isfile(args.dashboard):
+                ap.error(f"--dashboard {args.dashboard}: no such file")
+    if args.dashboard and not os.environ.get("DBX_DATALAKE"):
+        # No DBX_DATALAKE: the dashboard's home datalake is the journal's. Its rows' own datalakes are still each row's links'.
+        from .dashboard import home_datalake, read
+
+        try:
+            lake = home_datalake(args.dashboard, read(args.dashboard))
+        except Exception as e:
+            ap.error(f"--dashboard {args.dashboard}: cannot read it for its datalake, DBX_DATALAKE unset: {e}")
+        if not lake:
+            ap.error(f"--dashboard {args.dashboard}: no datalake in its header, and DBX_DATALAKE unset")
+        os.environ["DBX_DATALAKE"] = lake  # for the run in the background too
     if args.filter and args.journal is None:
         ap.error("--filter filters a journal: --journal [ANCHOR] --filter 'key=pattern, ...'")
     if args.journal is not None:

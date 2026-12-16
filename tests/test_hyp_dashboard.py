@@ -67,8 +67,8 @@ def test_no_links_without_values_or_header():
     assert not any(k[0] == "datablock" and k[1] == "pkg.--" for k in got.values())
     head, shown, links = dashboard.links(TEXT.split("-->", 1)[1])
     assert head is None and links == {}
-    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 1", "dbx-dashboard: 2"))
-    assert head["version"] == 2 and links == {}
+    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 1", "dbx-dashboard: 3"))
+    assert head["version"] == 3 and links == {}
 
 
 def test_without_comment_a_cluster_names_its_lake():
@@ -334,3 +334,54 @@ def test_a_hash_clicked_again_brings_its_window_forward(journal_app, monkeypatch
     app.viewers = [shown, other]
     app._follow_dashboard_(link)
     assert reads == [] and app.viewers == [other, shown]
+
+
+TEXT_2 = (TEXT.replace("dbx-dashboard: 1", "dbx-dashboard: 2").replace("| entrypoint | anchor |", "| entrypoint |")
+          .replace("| Eval |", "|").replace("| -- | -- | -- |", "| -- | -- |"))
+
+
+def test_version_2_links_a_jobs_pipeline():
+    _, _, targets = dashboard.markdown(TEXT_2)
+    jobs = next(k for k in targets if k[0] == "column" and k[1] == "hash")
+    assert jobs[2] == [("pipeline", "2eb65a0e" + "1" * 56, LAMBDA), ("pipeline", "c1b41cf3", HOME)]
+    assert ("datablock", "pkg.Train", "79fc7add", HOME) in targets, "the shipments' are datablocks still"
+    assert ("session", "67388d86-aaaa", LAMBDA) in targets
+
+
+def test_a_pipelines_hash_opens_its_point_rings_it_and_filters_to_it(journal_app, monkeypatch):
+    app, switched = journal_app, []
+    app.snap = SimpleNamespace(points=[{"row": {"hash": "ffff"}}, {"row": {"hash": "c1b41cf3aa", "tag": "t"}}], summaries=["a", "b"], texts=["A", "B"])
+    monkeypatch.setattr(app, "title_color", lambda i: (1, 2, 3))
+    link = ("pipeline", "c1b41cf3", HOME)
+    assert app._points_of_([link]) == (1,)
+    app._follow_dashboard_(link)
+    (shown,) = app.viewers
+    assert shown.row["hash"] == "c1b41cf3aa"
+    app._follow_dashboard_(link)
+    assert app.viewers == [shown]
+    monkeypatch.setattr(app, "switch", lambda anchor, filters: switched.append(filters))
+    app._filter_to_(("column", "hash", [link]))
+    assert switched == [{"hash": "^(c1b41cf3)"}] and app.entrypoints == "all"
+
+
+def test_a_pipeline_with_no_point_opens_from_the_journal(journal_app, monkeypatch):
+    import pandas as pd
+    from hyp import dbxpipelines
+
+    app = journal_app
+    app.journal = pd.DataFrame([{"hash": "c1b41cf3aa", "event": e, "tag": "t"} for e in ("job:submit", "create")])
+    monkeypatch.setattr(dbxpipelines, "entry", lambda r: SimpleNamespace(text="T", extra={"row": dict(r), "name": None}))
+    app._follow_dashboard_(("pipeline", "c1b41cf3", LAMBDA))
+    assert app.viewers[-1].row["event"] == "create"
+    app.viewers = []
+    app._follow_dashboard_(("pipeline", "eeeeeeee", HOME))
+    assert app.viewers == [] and "not in the pipeline journal" in app.status
+
+
+def test_a_hash_column_may_be_titled_dbx_hash():
+    for text in (TEXT, TEXT_2):
+        _, shown, targets = dashboard.markdown(text.replace("| hash |", "| dbx hash |"))
+        assert "[dbx hash](hyp:" in shown
+        as_hash = dashboard.markdown(text)[2]
+        assert [k for k in targets if k[0] != "column"] == [k for k in as_hash if k[0] != "column"]
+        assert [k[2] for k in targets if k[0] == "column"] == [k[2] for k in as_hash if k[0] == "column"]

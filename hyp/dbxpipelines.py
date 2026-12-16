@@ -2395,11 +2395,16 @@ class HypDbxJournal(Hyp):
             # A datablock: the window an entry datablock opens in, its title a menu of the anchor's datablocks.
             self.viewers = []
             return self._open_entrypoint_(row, str(row.get("anchorkeypath", "")), self.title_color(i))
-        viewer = TextViewer(self.snap.summaries[i], self.snap.texts[i])
+        self._open_pipeline_(row, self.snap.points[i].get("name"), self.snap.summaries[i], self.snap.texts[i], self.title_color(i))
+
+    def _open_pipeline_(self, row, name, title, text, title_color=None):
+        """A pipeline's window, in place of those open: *text*, of its entry *row*, under its menus."""
+        viewer = TextViewer(title, text)
         viewer.row = row
-        viewer.title_color = self.title_color(i)
+        if title_color is not None:
+            viewer.title_color = title_color
         times = Dropdown(
-            self._title_(row, self.snap.points[i].get("name")),
+            self._title_(row, name),
             lambda: self._datetimes_(row.get("tag")),
             lambda k: self._show_entry_(viewer, k),
             empty="no entries",
@@ -2488,8 +2493,8 @@ class HypDbxJournal(Hyp):
             window.window.sx, window.window.sy = at
             if head is None:
                 self._say_(f"{path}: no `<!-- dbx-dashboard: N` header -- nothing linked")
-            elif head["version"] != dashboard.VERSION:
-                self._say_(f"{path}: dashboard version {head['version']}, hyp reads {dashboard.VERSION} -- nothing linked")
+            elif head["version"] not in dashboard.VERSIONS:
+                self._say_(f"{path}: dashboard version {head['version']}, hyp reads {' and '.join(map(str, dashboard.VERSIONS))} -- nothing linked")
 
         def flip():
             state["comments"] = not state["comments"]
@@ -2543,6 +2548,8 @@ class HypDbxJournal(Hyp):
         def failed(line):
             self._say_(f"{lake}: {line}", failed=True)
 
+        if link[0] == "pipeline":
+            return self._follow_pipeline_(link, failed)
         if link[0] == "datablock":
             _, anchor, h, lake = link
             self._say_(f"reading {anchor}'s journal for {h[:8]} …")
@@ -2591,8 +2598,47 @@ class HypDbxJournal(Hyp):
             return then(execs)
         self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then, failed=failed)
 
+    def _follow_pipeline_(self, link, failed):
+        """A click on a pipeline's hash: its window, as its point opens -- or, where it has none, from its newest `create` entry in the journal.
+
+        It is the disk's datalake's journal, whatever cluster its job is on: a pipeline is journaled where it was submitted from.
+        """
+        h = link[1]
+        if self.anchor is not None:
+            return self._say_(f"pipeline {h[:8]}: pick pipelines in the journal menu to open it")
+
+        def opened():
+            self.viewers[-1].dashboard_link = link
+            self._say_("ready")
+            self.raise_window()
+
+        if points := self._points_of_([link]):
+            self.__open_point__(points[0])
+            return opened()
+
+        def read():
+            df = self.journal if self.journal is not None else journal_entries(self.n_workers)
+            rows = df[df["hash"].astype(str).str.startswith(h)]
+            created = rows[rows["event"] == "create"]
+            return None if not len(rows) else entry((created if len(created) else rows).iloc[0])
+
+        def then(e):
+            if e is None:
+                return self._say_(f"pipeline {h[:8]}: not in the pipeline journal -- not created yet, or in another datalake")
+            row = e.extra["row"]
+            self._open_pipeline_(row, e.extra.get("name"), str(row.get("tag", "")), e.text)
+            opened()
+
+        self._say_(f"reading pipeline {h[:8]} …")
+        self.run_async(read, then, failed=failed)
+
     def _points_of_(self, links):
-        """The points of the datablocks *links* -- dashboard links -- name: a datablock by its hash, a pipeline by an entry datablock's."""
+        """The points of what *links* -- dashboard links -- name: a pipeline or a datablock by its hash, a pipeline by an entry datablock's too."""
+        pipelines = {k[1][:8] for k in links if k[0] == "pipeline"}
+        if pipelines:
+            if self.snap is None or self.anchor is not None:
+                return ()
+            return tuple(i for i, p in enumerate(self.snap.points) if str(p.get("row", {}).get("hash", ""))[:8] in pipelines)
         hashes = {k[2][:8] for k in links if k[0] == "datablock"}
         if not hashes or self.snap is None:
             return ()
@@ -2601,7 +2647,19 @@ class HypDbxJournal(Hyp):
                      if any(named.search(str(p.get("row", {}).get(c, ""))) for c in ("hash", "anchorkeypath", "entrypaths", "entrypath")))
 
     def _filter_to_(self, link):
-        """A click on a column's title: the disk filtered to its datablocks -- their pipelines, or an anchor's journal's own."""
+        """A click on a column's title: the disk filtered to its pipelines, or its datablocks -- their pipelines, or an anchor's journal's own.
+
+        Its pipelines are shown whether or not their entry datablocks were constructed: those of queued jobs were not.
+        """
+        pipelines = sorted({k[1][:8] for k in link[2] if k[0] == "pipeline"})
+        if pipelines:
+            if self.anchor is not None:
+                return self._say_("these are pipelines: pick pipelines in the journal menu to filter to them")
+            self.highlighted = ()
+            self.entrypoints = "all"
+            self.entrypoints_menu.label = self._entrypoints_label_()
+            self.switch(None, {**self.filters, "hash": f"^({'|'.join(pipelines)})"})
+            return self.raise_window()
         hashes = sorted({k[2][:8] for k in link[2] if k[0] == "datablock"})
         if self.anchor == EXEC:
             return self._say_("the exec journal has no datablocks to filter to: pick pipelines or an anchor")

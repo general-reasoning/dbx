@@ -14,6 +14,10 @@ A location -- the dashboard's own, `DBX_DASHBOARD`, or a datalake of its
 header -- may carry its storage options after a `|`: `ssh://host/path|key=val;key=val`
 (`split_location`); quote it in a shell.
 
+In version 2 a job table has no `anchor`: its hash is that of the pipeline its
+entrypoint creates, in the pipeline journal, and not the entry datablock's; the
+Shipments table is as it was.
+
 Its tables are found by their header rows, their columns by name, any others
 ignored. A job table -- `| cluster | job | agent | entrypoint | anchor | hash |
 dbx session | ... |` -- has the entry datablock's class, its hash's first
@@ -30,14 +34,15 @@ import re
 
 import yaml
 
-VERSION = 1
+VERSIONS = (1, 2)  # the formats read: in 2, a job table's hash is its pipeline's, and it has no anchor column
 HEADER = re.compile(r"\A\s*<!--\s*dbx-dashboard:\s*(\d+)\s*\n(.*?)-->", re.S)
 ROW_COMMENT = re.compile(r"\s*<!--\s*dbx:(.*?)-->")
 HOME = "home"
 BACKTICKED = re.compile(r"`([^`]*)`")
 HEX = re.compile(r"^[0-9a-f]{8,}$")
 COMMENT = re.compile(r"^[ \t]*<!--.*?-->", re.S | re.M)  # one that begins its line: not one quoted in the text
-COLUMNS = {"hash", "datablocks"}  # the titles of a table's columns of datablocks: links to them all
+RENAMED = {"dbx hash": "hash"}  # a column's other title: the one it is read as
+COLUMNS = {"hash", "dbx hash", "datablocks"}  # the titles of a table's columns of datablocks: links to them all
 LINK = "hyp:"  # what a link's href in `markdown` begins with, its index after it
 CLASS_HASH = re.compile(r"\b([A-Za-z_]\w*):([0-9a-f]{8,})\b")
 
@@ -126,7 +131,7 @@ def links(text):
     """What the dashboard *text* links, line by line: `(header, shown, {line shown: [(first, past, link)]})`.
 
     *shown* is the text as shown: every row's comment cut out. A link is
-    `("datablock", anchor, hash, lake)` or `("session", session, lake)`, its
+    `("datablock", anchor, hash, lake)`, `("pipeline", hash, lake)` or `("session", session, lake)`, its
     hash or session the comment's full one where that is what the cell cuts.
     None for *header* -- and no links -- for a markdown that is no dashboard,
     or of a version this reads not.
@@ -138,15 +143,15 @@ def links(text):
         said = row_comments(line)
         line = ROW_COMMENT.sub("", line)
         shown_lines.append(line)
-        if head is None or head["version"] != VERSION:
+        if head is None or head["version"] not in VERSIONS:
             continue
         if not line.lstrip().startswith("|"):
             columns = None
             continue
         row = cells(line)
-        names = [c[2] for c in row]
+        names = [RENAMED.get(c[2], c[2]) for c in row]
         if columns is None:
-            if ("hash" in names and "anchor" in names) or "datablocks" in names:
+            if "hash" in names and ("anchor" if head["version"] == 1 else "entrypoint") in names or "datablocks" in names:
                 columns = {n: i for i, n in enumerate(names)}
             continue
         if all(set(n) <= set(":- ") for n in names):  # the |---|---| under the header
@@ -160,12 +165,12 @@ def links(text):
 def markdown(text, comments=False):
     """The dashboard *text* as a markdown to render, `(header, markdown, [link])`: a link of `links` is one there, its href `hyp:<index>`.
 
-    A table's `hash` and `datablocks` titles link too, each to `("column", name, [its table's datablock links])`.
+    A table's `hash` -- or `dbx hash` -- and `datablocks` titles link too, each to `("column", name, [its table's datablock or pipeline links])`.
     Its HTML comments are cut, the header among them; with *comments* they stay, each row's in its last cell.
     """
     head, _, spans = links(text)
     body, targets, out = text if comments else HEADER.sub("", text), [], []
-    table = None  # (the line of a table's titles, in out, [its datablock links]) while in a table hyp reads
+    table = None  # (the line of a table's titles, in out, [its datablock or pipeline links]) while in a table hyp reads
 
     def titled():
         at, found = table
@@ -186,7 +191,7 @@ def markdown(text, comments=False):
         elif table is None and head is not None and COLUMNS & {c[2] for c in cells(line)}:
             table = (len(out), [])
         elif table is not None:
-            table[1].extend(k for _, _, k in found if k[0] == "datablock")
+            table[1].extend(k for _, _, k in found if k[0] != "session")
         if not comments and line.lstrip().startswith("|"):
             line = ROW_COMMENT.sub("", line)
         out.append(_linked_(line, found, targets) if found else line)
@@ -253,7 +258,11 @@ def _row_links_(head, columns, row, said):
         return next((c[key] for c in said if c.get(key, "").startswith(prefix)), prefix)
 
     out = []
-    if (got := cell("hash")) and (anchor := cell("anchor")) and anchor[2] not in ("", "--"):
+    if head["version"] >= 2 and (got := cell("hash")):
+        for a, b, h in _ticked_(got[2], got[0]):
+            if HEX.match(h):
+                out.append((a, b, ("pipeline", full(h, "hash"), lake(0))))
+    elif (got := cell("hash")) and (anchor := cell("anchor")) and anchor[2] not in ("", "--"):
         for a, b, h in _ticked_(got[2], got[0]):
             if HEX.match(h):
                 out.append((a, b, ("datablock", head["anchor_prefix"] + anchor[2], full(h, "hash"), lake(0))))

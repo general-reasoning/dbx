@@ -39,8 +39,8 @@ import pygame
 import yaml
 
 from . import dashboard, layout, mediaview, store, topicview
-from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
-from .thinkview import DocViewer, MarkdownDoc, Message
+from .app import STATUS, Button, DiskViewer, Dropdown, Hyp, SideWindow, TextField, TextViewer, mouse_pos
+from .thinkview import FONTS, DocViewer, MarkdownDoc, Message
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
@@ -173,6 +173,53 @@ def rebase(path, url):
     if m and isinstance(path, str) and path.startswith("/"):
         return m[1] + path
     return path
+
+
+def relocated(row, lake):
+    """*row*, an entry read from the datalake at url *lake*, its paths there: those under the datalake it was recorded in, put under *lake*'s path.
+
+    A cluster's job sees its datalake mounted at one path, and the cluster's
+    sftp serves it at another.
+    """
+    recorded, here = str(row.get("datalake") or "").rstrip("/"), re.sub(r"^[a-z0-9+]+://[^/]+", "", str(lake)).rstrip("/")
+    if not recorded.startswith("/") or recorded == here:
+        return row
+    return {k: here + v[len(recorded):] if isinstance(v, str) and (v == recorded or v.startswith(recorded + "/")) else v
+            for k, v in row.items()}
+
+
+def hash_entries(anchor, h, lake, options, n_workers):
+    """The entries of *anchor*'s datablocks whose hash begins with *h*, in the datalake at *lake*, from their own directories alone; None for none there.
+
+    For an sftp datalake, where `dbx.BuildJournal.read` has no `find` to run
+    and lists every directory of every datablock, its topics' among them, a
+    round trip each. A datablock filed by its tag alone, and a compacted
+    journal, are not found here: they are `read`'s to find.
+    """
+    dbx = _dbx_()
+    fs, root = fsspec.url_to_fs(f"{lake.rstrip('/')}/{anchor}", **options)
+
+    def directories(d):
+        try:
+            return [i["name"].rstrip("/") for i in fs.ls(d, detail=True) if i["type"] == "directory"]
+        except FileNotFoundError:
+            return []
+
+    found, level = [], [root]
+    for _ in range(3):  # [<tag>/]version=<version>/<hash>
+        children = [c for d in level for c in directories(d)]
+        found += [c for c in children if posixpath.basename(c).startswith(h[:8])]
+        if found:
+            break
+        level = [c for c in children if not posixpath.basename(c).startswith(".")]
+        level = [c for c in level if posixpath.basename(c).startswith("version=")] or level
+    journals = [j for d in found for j in directories(f"{d}/.journal/{anchor}/journal") if posixpath.basename(j).startswith(h)]
+    files = [f for j in journals for f in fs.ls(j, detail=False) if f.endswith(".parquet")]
+    frames = [f for f in dbx.BuildJournal._read_files_(fs, files, n_workers=n_workers, log=dbx.Datalog()) if f is not None] if files else []
+    if not frames:
+        return None
+    df = dbx.BuildJournal._normalize_columns_(pd.concat(frames, ignore_index=True))
+    return pd.DataFrame(dbx.BuildJournalFrame(df, storage_options=options, index=None))
 
 
 def when(dt, seconds=False):
@@ -924,6 +971,28 @@ class _DataViewer_(DocViewer):
         """Nothing to let go of: the file was read whole."""
 
 
+class _DashboardViewer_(DocViewer):
+    """The dashboard, rendered: a `DocViewer` filling its window, with a button, *toggle*, at its title's right."""
+
+    def __init__(self, title, toggle):
+        super().__init__(title)
+        self.toggle = toggle
+
+    def handle(self, ev):
+        """Returns "close" or None."""
+        return None if self.toggle.handle(ev) else super().handle(ev)
+
+    def draw(self, surf, font, mono, numbers=False):
+        small = FONTS.get(12)
+        width = self.toggle.width(small)
+        self.window.header_reserve = width + 16
+        self.rect = surf.get_rect()
+        self.window.draw(surf, self.rect, font, small)
+        self.header_bottom = self.window.body.top
+        x = self.window.close.x - small.size(f"{self.window.zoom:.0%}")[0] - 22 - width
+        self.toggle.draw_button(surf, small, x, self.rect.y + 11, STATUS)
+
+
 def anchor_of(journal):
     """The anchor `--journal` names: None for the pipelines -- none named, `pipelines` or `.pipelines` --
     and `EXEC` for the exec journal, `exec` or `.exec`."""
@@ -1226,7 +1295,8 @@ def session_datablocks(row, n_workers=16):
     # were: read_refs reads both, wherever each entry is filed now, a compacted anchor's included.
     df = pd.DataFrame(dbx.BuildJournal.read_refs(refs, storage_options=options, n_workers=n_workers, read_from=here))
     dblks = {}
-    for _, r in df.iterrows():
+    for r in df.to_dict("records"):
+        r = relocated(r, here)
         if not _is_blank_(r.get("anchorkeypath")) and "/.pipelines/" not in str(r.get("journal_entry_path", "")):
             event, trees, pipes = dblks.get(str(r["anchorkeypath"]), (None, set(), set()))
             trees |= {str(r["tree"])} if not _is_blank_(r.get("tree")) else set()
@@ -1978,6 +2048,8 @@ def _entrypoint_(entrypath, row, n_workers=16):
     under = entrypath[len(lake) :].strip("/")
     here = rebase(lake, row.get("journal_entry_path", ""))
     df = pd.DataFrame(dbx.BuildJournal.read(under, datalake=here, n_workers=n_workers, index=None))
+    if "datalake" in df.columns:
+        df = pd.DataFrame([relocated(r, here) for r in df.to_dict("records")], columns=df.columns)
     if "anchorkeypath" in df.columns:
         df = df[df["anchorkeypath"].astype(str) == entrypath]
     if not len(df):
@@ -2090,10 +2162,13 @@ class HypDbxJournal(Hyp):
         self.entrypoints_menu = Dropdown(self._entrypoints_label_(), self._entrypoints_items_, self._pick_entrypoints_)
         # Right to left from points: the journal, its filter, which pipelines, then whether tags are shown in full.
         self.controls = [self.journal_menu, self.filter_field, self.entrypoints_menu, self.qualified_button]
-        # --dashboard: a job dashboard, its hashes and dbx sessions links into the journals; its button opens it again, read anew.
+        # --dashboard: a job dashboard, its hashes and dbx sessions links into the journals; its button opens it, read anew, and closes it.
         self.dashboard = getattr(args, "dashboard", None)
+        self.dashboard_window = None  # its `SideWindow`, made when first opened, and kept: opened again, it is where it was left
         if self.dashboard:
-            self.controls.append(Button("dashboard", self._open_dashboard_))
+            self.dashboard_button = Button("dashboard", self._toggle_dashboard_)
+            self.dashboard_button.while_loading = True
+            self.controls.insert(0, self.dashboard_button)  # the rightmost: the leftmost runs under re-embed in a narrow window
         self._titled_()
         self.n_workers = getattr(args, "n_workers", 16)
         # Events that make an entry datablock count as constructed, besides dbx's own: --extra-construction-events.
@@ -2109,8 +2184,6 @@ class HypDbxJournal(Hyp):
         self.anchor_journals = {}  # {(datalake, journal_entry_path, anchor): the anchor's build journal}; None while read
         self._read_journals_()
         self.run_async(lambda: _dbx_().anchors(datalake()), lambda a: setattr(self, "anchors", a))
-        if self.dashboard:
-            self._open_dashboard_()
 
     def __reload__(self):
         """The journal, the constructed entry datablocks, the session indexes, the trees and the anchors, read again with the points."""
@@ -2363,31 +2436,28 @@ class HypDbxJournal(Hyp):
 
     # The dashboard ---------------------------------------------------------------
 
-    def _open_dashboard_(self):
-        """Open the --dashboard markdown, read anew, over the windows open: its tables' hashes and dbx sessions links (`dashboard.links`).
+    DASHBOARD_SIZE = (1400, 900)  # its window's, as first opened
 
-        A row's own comment -- its datalake, its full hash and dbx session -- is
-        cut from the text, and shown again by the header's toggle.
+    def _toggle_dashboard_(self):
+        """The dashboard button: the dashboard's window closed where it is open; else opened."""
+        if self.dashboard_window is not None and self.dashboard_window.window is not None:
+            self.dashboard_window.close()
+        else:
+            self._open_dashboard_()
+
+    def _open_dashboard_(self):
+        """Open the --dashboard markdown, rendered, in a window of its own: its tables' hashes and dbx sessions links (`dashboard.markdown`).
+
+        It is read anew each time, what was read last shown until then, scrolled
+        as it was left. A row's own comment -- its datalake, its full hash and
+        dbx session -- is cut from the text, and shown again by the header's
+        toggle.
         """
         path = self.dashboard
-        window = TextViewer(f"dashboard · {path}", f"reading {path} …", wrap=False, freeze=0)
-        state = {"text": None, "comments": False}
-
-        def show():
-            text = state["text"]
-            head, shown, spans = dashboard.links(text)
-            toggle.label = f"[{'x' if state['comments'] else ' '}]  row comments"
-            window.set_text(text if state["comments"] else shown)
-            window.link_spans = lambda line: [(a, b, (lambda k=k: self._follow_dashboard_(k))) for a, b, k in spans.get(line, ())]
-            if head is None:
-                self.status = f"{path}: no `<!-- dbx-dashboard: N` header -- nothing linked"
-            elif head["version"] != dashboard.VERSION:
-                self.status = f"{path}: dashboard version {head['version']}, hyp reads {dashboard.VERSION} -- nothing linked"
-
-        def flip():
-            state["comments"] = not state["comments"]
-            if state["text"] is not None:
-                show()
+        if self.dashboard_window is None:
+            self.dashboard_window = SideWindow(f"hyp: dashboard · {path}", self._dashboard_viewer_(path), self.DASHBOARD_SIZE)
+            self.side_windows.append(self.dashboard_window)
+        window = self.dashboard_window.viewer
 
         def read():
             try:
@@ -2400,14 +2470,39 @@ class HypDbxJournal(Hyp):
                     raise RuntimeError(f"{e} -- {diagnosis}") from e
                 raise
 
-        def then(text):
+        self.dashboard_window.open()
+        self.run_async(read, window.show, failed=lambda line: window.set_doc(Message(f"could not read {path}: {line}")))
+
+    def _dashboard_viewer_(self, path):
+        """The dashboard's viewer, `show(text)` what shows the dashboard read."""
+        state = {"text": None, "comments": False, "links": []}
+
+        def show(text):
             state["text"] = text
-            show()
+            head, shown, state["links"] = dashboard.markdown(text, state["comments"])
+            at = window.window.sx, window.window.sy
+            window.set_doc(MarkdownDoc(shown, wrap_tables=True))
+            window.window.sx, window.window.sy = at
+            if head is None:
+                self._say_(f"{path}: no `<!-- dbx-dashboard: N` header -- nothing linked")
+            elif head["version"] != dashboard.VERSION:
+                self._say_(f"{path}: dashboard version {head['version']}, hyp reads {dashboard.VERSION} -- nothing linked")
+
+        def flip():
+            state["comments"] = not state["comments"]
+            toggle.label = f"[{'x' if state['comments'] else ' '}]  row comments"
+            if state["text"] is not None:
+                show(state["text"])
+
+        def follow(href):
+            if href.startswith(dashboard.LINK):
+                self._follow_dashboard_(state["links"][int(href[len(dashboard.LINK):])])
 
         toggle = Button("[ ]  row comments", flip)
-        window.menus = [toggle]
-        self.push_viewer(window)
-        self.run_async(read, then, failed=lambda line: window.set_text(f"could not read {path}:\n\n{line}"))
+        window = _DashboardViewer_(f"dashboard · {path}", toggle)
+        window.show = show
+        window.window.on_link = follow
+        return window
 
     def _follow_dashboard_(self, link):
         """A click on a dashboard link: a datablock's window, as its anchor's journal has it, or a dbx session's commands, as the exec journal has them.
@@ -2416,7 +2511,9 @@ class HypDbxJournal(Hyp):
         read through its url -- `ssh://host/...` -- when it is one (`rebase`),
         with its options. A datalake's own `|options` go over DBX_STORAGE_OPTIONS
         (`dashboard.split_location`). They reach the journal read here; what the
-        windows opened from it read later uses DBX_STORAGE_OPTIONS.
+        windows opened from it read later uses DBX_STORAGE_OPTIONS -- and, over
+        sftp, the host's entry in ~/.ssh/config (`dbx.sftp`). What it comes to is
+        said in the dashboard's window, under its title, as in the status line.
         """
         defaults = _dbx_().default_storage_options()
         home, home_options = dashboard.split_location(self.dashboard, defaults)
@@ -2424,12 +2521,18 @@ class HypDbxJournal(Hyp):
         if lake != rebase(lake, home) and "|" not in str(link[-1]):
             lake, options = rebase(lake, home), home_options
         link = (*link[:-1], lake)
+
+        def failed(line):
+            self._say_(f"{lake}: {line}", failed=True)
+
         if link[0] == "datablock":
             _, anchor, h, lake = link
-            self.status = f"reading {anchor}'s journal for {h[:8]} …"
+            self._say_(f"reading {anchor}'s journal for {h[:8]} …")
 
             def read():
                 dbx = _dbx_()
+                if lake.startswith("sftp://") and (got := hash_entries(anchor, h, lake, options, self.n_workers)) is not None:
+                    return got
                 df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, storage_options=options, n_workers=self.n_workers,
                                                         index=None))
                 return df[df["hash"].astype(str).str.startswith(h)] if len(df) else df
@@ -2437,33 +2540,43 @@ class HypDbxJournal(Hyp):
             def then(rows):
                 found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
                 if not found:
-                    self.status = f"{anchor}:{h[:8]}: not in its journal in {lake}"
+                    self._say_(f"{anchor}:{h[:8]}: not in its journal in {lake}")
                 elif len(found) > 1:
-                    self.status = f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}"
+                    self._say_(f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}")
                 else:
                     row = rows.sort_values("datetime").iloc[-1].to_dict() if "datetime" in rows else rows.iloc[-1].to_dict()
-                    self.status = "ready"
+                    self._say_("ready")
+                    self.raise_window()
+                    row = relocated(row, lake)
                     self._open_entrypoint_(row, str(row.get("anchorkeypath", "")))
 
-            return self.run_async(read, then)
+            return self.run_async(read, then, failed=failed)
         _, session, lake = link
-        self.status = f"reading the exec journal of {lake} for {session[:8]} …"
+        self._say_(f"reading the exec journal of {lake} for {session[:8]} …")
 
         def then(execs):
             self.execs[lake] = execs
             found = [s for s in execs if s.startswith(session)]
             if len(found) != 1:
-                self.status = f"dbx session {session[:8]}: " + (f"not in the exec journal of {lake}" if not found else
-                                                                 f"{len(found)} begin so -- {', '.join(found)}")
+                self._say_(f"dbx session {session[:8]}: " + (f"not in the exec journal of {lake}" if not found else
+                                                             f"{len(found)} begin so -- {', '.join(found)}"))
                 return
-            self.status = "ready"
+            self._say_("ready")
+            self.raise_window()
             for i in reversed(range(len(execs[found[0]]))):  # oldest first, the newest on top
                 self._open_exec_((lake, found[0], i))
 
         execs = self.execs.get(lake)
         if execs:
             return then(execs)
-        self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then)
+        self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then, failed=failed)
+
+    def _say_(self, text, failed=False):
+        """*text* in the status line, and under the dashboard's title, whose window may be the one in view; *failed*, the first says it already."""
+        if not failed:
+            self.status = text
+        if self.dashboard_window is not None:
+            self.dashboard_window.viewer.window.sub = "" if text == "ready" else text
 
     # Helpers -----------------------------------------------------------------
 
@@ -2834,7 +2947,7 @@ class HypDbxJournal(Hyp):
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
-        pos = pygame.mouse.get_pos()
+        pos = mouse_pos()
         self.status = f"listing the pictures, videos and data files of {name} …"
         self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
                        lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,

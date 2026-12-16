@@ -36,6 +36,8 @@ ROW_COMMENT = re.compile(r"\s*<!--\s*dbx:(.*?)-->")
 HOME = "home"
 BACKTICKED = re.compile(r"`([^`]*)`")
 HEX = re.compile(r"^[0-9a-f]{8,}$")
+COMMENT = re.compile(r"^[ \t]*<!--.*?-->", re.S | re.M)  # one that begins its line: not one quoted in the text
+LINK = "hyp:"  # what a link's href in `markdown` begins with, its index after it
 CLASS_HASH = re.compile(r"\b([A-Za-z_]\w*):([0-9a-f]{8,})\b")
 
 
@@ -152,6 +154,55 @@ def links(text):
         if spans:
             out.setdefault(line, []).extend(spans)
     return head, "\n".join(shown_lines), out
+
+
+def markdown(text, comments=False):
+    """The dashboard *text* as a markdown to render, `(header, markdown, [link])`: a link of `links` is one there, its href `hyp:<index>`.
+
+    Its HTML comments are cut, the header among them; with *comments* they stay, each row's in its last cell.
+    """
+    head, _, spans = links(text)
+    body, targets, out = text if comments else HEADER.sub("", text), [], []
+    for line in body.split("\n"):
+        # A row's comments end its last cell, past every link: the columns of the line without them are the line's own.
+        found = spans.get(ROW_COMMENT.sub("", line), ())
+        if not comments and line.lstrip().startswith("|"):
+            line = ROW_COMMENT.sub("", line)
+        out.append(_linked_(line, found, targets) if found else line)
+    body = "\n".join(out)
+    return head, body if comments else COMMENT.sub("", body), targets
+
+
+def _linked_(line, spans, targets):
+    """*line* with each of *spans* a markdown link, its target appended to *targets*; a code span holding some is cut around them."""
+    spans = sorted({(a, b): k for a, b, k in spans}.items())  # rows alike word for word have their links found once each
+
+    def link(a, b):
+        targets.append(next(k for at, k in spans if at == (a, b)))
+        return f"[`{line[a:b].strip()}`]({LINK}{len(targets) - 1})"
+
+    def plain(a, b, ticked):
+        """The text between links: in a code span, code still, its blanks left out of it."""
+        piece = line[a:b]
+        if not ticked or not piece.strip():
+            return piece
+        return f"{piece[:len(piece) - len(piece.lstrip())]}`{piece.strip()}`{piece[len(piece.rstrip()):]}"
+
+    def linked(a, b, ticked):
+        out, at = [], a
+        for (first, past), _ in spans:
+            if a <= first and past <= b:
+                out += [plain(at, first, ticked), link(first, past)]
+                at = past
+        return "".join([*out, plain(at, b, ticked)])
+
+    out, at = [], 0
+    for m in BACKTICKED.finditer(line):
+        out.append(linked(at, m.start(), False))
+        held = any(m.start() <= a and b <= m.end() for (a, b), _ in spans)
+        out.append(linked(m.start(1), m.end(1), True) if held else m[0])
+        at = m.end()
+    return "".join([*out, linked(at, len(line), False)])
 
 
 def _row_links_(head, columns, row, said):

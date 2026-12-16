@@ -74,7 +74,7 @@ class Block:
     """One block of a markdown: a heading, paragraph, code, mermaid diagram, rule, table or image."""
 
     kind: str
-    spans: list = field(default_factory=list)  # [(text, (bold, italic, code, link))]
+    spans: list = field(default_factory=list)  # [(text, (bold, italic, code, link))], link its href or False
     text: str = ""
     level: int = 0
     indent: int = 0  # list nesting
@@ -84,10 +84,10 @@ class Block:
 
 
 def spans_of(inline):
-    """An inline token's text as `[(text, (bold, italic, code, link))]`."""
-    out, bold, italic, link = [], 0, 0, 0
+    """An inline token's text as `[(text, (bold, italic, code, link))]`, *link* its href, or False off one."""
+    out, bold, italic, link = [], 0, 0, False
     for c in inline.children or []:
-        style = (bold > 0, italic > 0, False, link > 0)
+        style = (bold > 0, italic > 0, False, link)
         if c.type in ("text", "html_inline"):
             out.append((c.content, style))
         elif c.type == "softbreak":
@@ -95,7 +95,7 @@ def spans_of(inline):
         elif c.type == "hardbreak":
             out.append(("\n", style))
         elif c.type == "code_inline":
-            out.append((c.content, (bold > 0, italic > 0, True, link > 0)))
+            out.append((c.content, (bold > 0, italic > 0, True, link)))
         elif c.type == "image":
             out.append((f"[{c.content or 'image'}]", (False, True, False, False)))
         elif c.type == "strong_open":
@@ -107,9 +107,9 @@ def spans_of(inline):
         elif c.type == "em_close":
             italic -= 1
         elif c.type == "link_open":
-            link += 1
+            link = c.attrGet("href") or True
         elif c.type == "link_close":
-            link -= 1
+            link = False
     return out
 
 
@@ -206,6 +206,7 @@ class Run:
     font: object
     block: int  # the markdown block it is of: runs of one block on lines of their own are one paragraph
     hard: bool  # its block's lines are lines -- code, a table -- not a paragraph wrapped
+    link: object = None  # the href it links to
 
 
 class Laid:
@@ -236,9 +237,9 @@ class Laid:
         draw.right = x + w
         self.add(y, y + h, draw)
 
-    def run(self, x, y, img, text, font):
+    def run(self, x, y, img, text, font, link=None):
         """Record *text*, drawn as *img* at (*x*, *y*) with *font*, as a `Run` of the block being laid out."""
-        self.runs.append(Run(x, y, img.get_width(), img.get_height(), text, font, self.block, self.hard))
+        self.runs.append(Run(x, y, img.get_width(), img.get_height(), text, font, self.block, self.hard, link or None))
 
     def text_at(self, x, y, near=False):
         """The text position -- `(run, character)` -- at content (*x*, *y*): on a run, or with *near* the nearest; None off them all."""
@@ -255,6 +256,10 @@ class Laid:
         r = self.runs[i]
         edges = [r.font.size(r.text[:c])[0] for c in range(len(r.text) + 1)]
         return i, min(range(len(edges)), key=lambda c: abs(r.x + edges[c] - x))
+
+    def link_at(self, x, y):
+        """The href of the link at content (*x*, *y*), or None."""
+        return next((r.link for r in self.runs if r.link and r.y <= y < r.y + r.h and r.x <= x < r.x + r.w), None)
 
     def text_between(self, a, b):
         """The text from position *a* to *b*, as it reads: a paragraph's wrapped lines joined by a space, code's kept, blocks apart."""
@@ -298,13 +303,13 @@ def flow(laid, spans, x0, y, width, size, bold=False, color=TEXT):
 
     def flush():
         nonlocal line, x, y, line_h
-        for rx, text, font, col, code in line:
+        for rx, text, font, col, code, href in line:
             img = font.render(text, True, col)
             dy = (line_h - img.get_height()) // 2
             if code:
                 laid.rect(rx - 2, y + dy - 1, img.get_width() + 4, img.get_height() + 2, CODE_BG, radius=3)
             laid.surf(img, rx, y + dy)
-            laid.run(rx, y + dy, img, text, font)
+            laid.run(rx, y + dy, img, text, font, href)
         y += line_h
         line, x, line_h = [], x0, FONTS.get(size, bold).get_linesize()
 
@@ -326,10 +331,10 @@ def flow(laid, spans, x0, y, width, size, bold=False, color=TEXT):
                 flush()
                 gap = 0
             last = line[-1] if line else None
-            if last and last[2] is font and last[3] == col and last[4] == code:
-                line[-1] = (last[0], last[1] + (" " if gap else "") + piece, font, col, code)
+            if last and last[2] is font and last[3] == col and last[4] == code and last[5] == link:
+                line[-1] = (last[0], last[1] + (" " if gap else "") + piece, font, col, code, link)
             else:
-                line.append((x + gap, piece, font, col, code))
+                line.append((x + gap, piece, font, col, code, link))
             x += gap + w
             line_h = max(line_h, font.get_linesize())
             space = False
@@ -346,7 +351,8 @@ class MarkdownDoc:
     is shown as its caption. Nothing is fetched.
     """
 
-    def __init__(self, text, mermaid=None, images=None):
+    def __init__(self, text, mermaid=None, images=None, wrap_tables=False):
+        self.wrap_tables = wrap_tables  # a table fitted to the window, its cells wrapped; else a line a row, scrolled across
         cut = len(text) > MARKDOWN_LIMIT
         self.blocks = parse_markdown(text[:MARKDOWN_LIMIT])
         if cut:
@@ -398,7 +404,8 @@ class MarkdownDoc:
                 laid.rect(x0, y + round(size * 0.5), avail, 1, RULE)
                 y += round(size * 1.2)
             elif b.kind == "table":
-                y = self._table_(laid, b.rows, x0, y, size) + round(size * 0.6)
+                y = (self._wrapped_table_(laid, b.rows, x0, y, avail, size) if self.wrap_tables else
+                     self._table_(laid, b.rows, x0, y, size)) + round(size * 0.6)
             elif b.kind == "image":
                 y = self._image_(laid, b, x0, y, avail, zoom, size) + round(size * 0.6)
             for q in range(b.quote):
@@ -480,6 +487,52 @@ class MarkdownDoc:
                     laid.run(x + pad, y + pad // 2, cell, *texts[r][c])
                 x += widths[c]
             y += row_h
+        return y
+
+    @staticmethod
+    def _wrapped_table_(laid, rows, x0, y, avail, size):
+        """*rows* in *avail* pixels, their cells wrapped, the widest columns cut to one width: no narrower than their longest words."""
+        pad, ncol = round(size * 0.5), max((len(r) for r in rows), default=0)
+        if not ncol:
+            return y
+
+        def extent(spans, head, width):
+            """The width *spans* take, laid out in *width*."""
+            scratch = Laid()
+            flow(scratch, spans, 0, 0, width, size, bold=head)
+            return max((r.x + r.w for r in scratch.runs), default=0)
+
+        def column(c, width):
+            return max((extent(row[c], i == 0, width) for i, row in enumerate(rows) if c < len(row)), default=0) + 2 * pad + 2
+
+        whole, least = [column(c, 10**9) for c in range(ncol)], [column(c, 1) for c in range(ncol)]
+
+        def fitted(cap):
+            return [max(lo, min(w, cap)) for lo, w in zip(least, whole)]
+
+        lo, hi = 0, max(whole)
+        while lo < hi:  # the widest cap the table fits under
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if sum(fitted(mid)) <= avail else (lo, mid - 1)
+        widths = fitted(lo)
+        for i, row in enumerate(rows):
+            cells, x, bottom = Laid(), x0, y + FONTS.get(size, i == 0).get_linesize()
+            cells.block, cells.hard = laid.block, laid.hard
+            for spans, w in zip(row, widths):
+                bottom = max(bottom, flow(cells, spans, x + pad, y + pad // 2, w - 2 * pad, size, bold=i == 0,
+                                          color=HEAD if i == 0 else TEXT))
+                x += w
+            h = bottom + pad // 2 - y
+            if i == 0:
+                laid.rect(x0, y, sum(widths), h, CODE_BG)
+            x = x0
+            for w in widths:
+                laid.rect(x, y, w, h, RULE, width=1)
+                x += w
+            laid.items += cells.items  # over the row's own, which begin no lower
+            laid.runs += cells.runs
+            laid.width = max(laid.width, cells.width)
+            y += h
         return y
 
     def draw(self, dst, ox, oy, clip):
@@ -1119,6 +1172,7 @@ class DocWindow:
         self.title_rect = pygame.Rect(0, 0, 0, 0)  # the title's, as last drawn
         self.header_reserve = 0  # pixels kept free at the title row's right, by the zoom: a button of the window's own there
         self.title_color = lambda: None
+        self.on_link = None  # called with a link's href when it is clicked; None: links are text
         self.press = None
         self.bar = None  # a scrollbar's thumb dragged: (axis, where pressed, the scroll then)
         self._size = (1, 1)  # the content's, as last laid out
@@ -1238,8 +1292,13 @@ class DocWindow:
             self.sx, self.sy = sx - (ev.pos[0] - px), sy - (ev.pos[1] - py)
             self._clamp_()
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+            clicked = self.selecting and self.anchor == self.cursor
             self.press = None
             self.selecting = False
+            if clicked and self.on_link is not None and self._laid_ is not None and self.body.collidepoint(ev.pos):
+                href = self._laid_.link_at(*self._content_(ev.pos))
+                if href:
+                    self.on_link(href)
         return None
 
     def draw(self, surf, rect, font, small):
@@ -1249,7 +1308,7 @@ class DocWindow:
         pygame.draw.rect(surf, WINDOW_BG, self.rect, border_radius=8)
         pygame.draw.rect(surf, EDGE if self.press else BAR, self.rect, 1, border_radius=8)
         self.close = pygame.Rect(x + w - 30, y + 6, 22, 22)
-        hot = self.close.collidepoint(pygame.mouse.get_pos())
+        hot = self.close.collidepoint(app.mouse_pos())
         if hot:
             pygame.draw.rect(surf, (52, 60, 76), self.close, border_radius=4)
         c = self.close.inflate(-10, -10)
@@ -1359,7 +1418,7 @@ class DocWindow:
         return None
 
     def _scrollbars_(self, surf):
-        mouse = pygame.mouse.get_pos()
+        mouse = app.mouse_pos()
         for axis, (track, thumb, _) in self._bars_().items():
             hot = (self.bar is not None and self.bar[0] == axis) or track.inflate(6, 6).collidepoint(mouse)
             if hot:

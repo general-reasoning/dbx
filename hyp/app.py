@@ -95,6 +95,11 @@ def make_embedder(kind, model, ollama):
     return OllamaEmbedder(ollama, model or EMBED_MODEL)
 
 
+def mouse_pos():
+    """Where the mouse is in the window being drawn or handled; far off it, while it is in another of hyp's."""
+    return pygame.mouse.get_pos() if SideWindow.drawing is SideWindow.pointed else (-100_000, -100_000)
+
+
 def ease(s):
     return 0.5 - 0.5 * math.cos(math.pi * s)
 
@@ -509,7 +514,7 @@ class Dropdown:
             self.list.bottom = self.button.top - 2  # no room below: open upwards
         pygame.draw.rect(surf, (30, 35, 45), self.list, border_radius=4)
         pygame.draw.rect(surf, EDGE, self.list, 1, border_radius=4)
-        mx, my = pygame.mouse.get_pos()
+        mx, my = mouse_pos()
         self.closer = pygame.Rect(0, 0, 0, 0)
         if self.pinned:
             # It stays open until this is clicked: the x in its top right corner.
@@ -543,6 +548,64 @@ class Dropdown:
             surf.blit(more, (self.list.right - more.get_width() - 14, self.list.bottom - self.row_h * (1 + bool(footer))))
 
 
+class SideWindow:
+    """A viewer in a window of the desktop's own, beside hyp's: moved, resized and closed as any is, the disk left clear.
+
+    `Hyp.run` gives it the events that are its, and draws it as it draws the
+    disk's. pygame says where the mouse is, not in which window: *pointed* is
+    the one it was last seen in, and *drawing* the one drawn or handled now,
+    None for hyp's main window.
+    """
+
+    pointed = None
+    drawing = None
+
+    def __init__(self, title, viewer, size):
+        self.viewer = viewer
+        self.size, self.position = size, None  # as last left: where it opens again
+        self.title = title
+        self.window = None  # the desktop's, while open
+
+    def open(self):
+        if self.window is None:
+            where = {} if self.position is None else {"position": self.position}
+            self.window = pygame.Window(self.title, self.size, resizable=True, **where)
+        self.window.focus()
+
+    def close(self):
+        if self.window is not None:
+            self.size, self.position = self.window.size, self.window.position
+            self.window.destroy()
+            self.window = None
+            pygame.event.clear(pygame.WINDOWCLOSE)  # a second, of a window that is no more, would read as the main one's
+        if SideWindow.pointed is self:
+            SideWindow.pointed = None
+
+    def handle(self, ev):
+        """Handle *ev*, one of this window's; its viewer, or the desktop's own button, may close it."""
+        if ev.type == pygame.WINDOWCLOSE:
+            return self.close()
+        if ev.type in (pygame.KEYDOWN, pygame.MOUSEWHEEL, pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP):
+            SideWindow.drawing = self
+            try:
+                if self.viewer.handle(ev) == "close":
+                    self.close()
+            finally:
+                SideWindow.drawing = None
+
+    def draw(self, font, mono):
+        if self.window is None:
+            return
+        SideWindow.drawing = self
+        try:
+            surf = self.window.get_surface()
+            surf.fill(BG)
+            self.viewer.draw(surf, font, mono)
+            self.window.flip()
+        finally:
+            SideWindow.drawing = None
+
+
 class Button:
     """A button in a viewer's header, beside its menus: clicking it calls *on_click*.
 
@@ -568,7 +631,7 @@ class Button:
     def draw_button(self, surf, font, x, y, color, max_width=None):
         img = font.render(self.label, True, color)
         self.button = pygame.Rect(x - 4, y - 2, img.get_width() + 8, img.get_height() + 4)
-        hot = self.button.collidepoint(pygame.mouse.get_pos())
+        hot = self.button.collidepoint(mouse_pos())
         pygame.draw.rect(surf, (52, 60, 76) if hot else (36, 42, 54), self.button, border_radius=4)
         surf.blit(img, (x, y))
         return self.button.width
@@ -1016,7 +1079,7 @@ class TextViewer:
         pygame.draw.rect(surf, (24, 28, 36), self.rect, border_radius=8)
         pygame.draw.rect(surf, EDGE, self.rect, 1, border_radius=8)
         self.close = pygame.Rect(x + rw - 34, y + 8, 24, 24)
-        hot = self.close.collidepoint(pygame.mouse.get_pos())
+        hot = self.close.collidepoint(mouse_pos())
         if hot:
             pygame.draw.rect(surf, (52, 60, 76), self.close, border_radius=4)
         c = self.close.inflate(-12, -12)
@@ -1076,7 +1139,7 @@ class TextViewer:
             thumb = pygame.Rect(track.x + round((track.w - tw) * self.left / most), track.y, tw, track.h)
             self._hbar = (track, thumb, most)
             pygame.draw.rect(surf, (40, 46, 58), track, border_radius=3)
-            pygame.draw.rect(surf, EDGE if self.hdrag is not None or thumb.inflate(0, 8).collidepoint(pygame.mouse.get_pos()) else STATUS,
+            pygame.draw.rect(surf, EDGE if self.hdrag is not None or thumb.inflate(0, 8).collidepoint(mouse_pos()) else STATUS,
                              thumb, border_radius=3)
         else:
             self.left = 0
@@ -1098,11 +1161,11 @@ class TextViewer:
             thumb = pygame.Rect(track.x, track.y + round((track.h - th) * self.top / most), track.w, th)
             self._vbar = (track, thumb, most)
             pygame.draw.rect(surf, (40, 46, 58), track, border_radius=3)
-            pygame.draw.rect(surf, EDGE if self.vdrag is not None or thumb.inflate(8, 0).collidepoint(pygame.mouse.get_pos()) else STATUS,
+            pygame.draw.rect(surf, EDGE if self.vdrag is not None or thumb.inflate(8, 0).collidepoint(mouse_pos()) else STATUS,
                              thumb, border_radius=3)
         self._body = (text_x, body_top, lh, cw, rows, gutter_x)
         span = self.selection()
-        mouse = pygame.mouse.get_pos()
+        mouse = mouse_pos()
         clip = surf.get_clip()
         surf.set_clip(pygame.Rect(text_x - cw // 2, body_top, cols * cw + cw, rows * lh).clip(clip))
         for k, ln in enumerate(lines[self.top : self.top + rows]):
@@ -1434,7 +1497,7 @@ class DiskViewer:
         pygame.draw.rect(surf, (24, 28, 36), self.rect, border_radius=8)
         pygame.draw.rect(surf, EDGE, self.rect, 1, border_radius=8)
         self.close = pygame.Rect(x + rw - 34, y + 8, 24, 24)
-        hot = self.close.collidepoint(pygame.mouse.get_pos())
+        hot = self.close.collidepoint(mouse_pos())
         if hot:
             pygame.draw.rect(surf, (52, 60, 76), self.close, border_radius=4)
         c = self.close.inflate(-12, -12)
@@ -1466,7 +1529,7 @@ class DiskViewer:
             z = self.display(self.positions, M)
             sx, sy = self.to_screen(z)
             r2 = np.abs(z) ** 2
-            mx, my = pygame.mouse.get_pos()
+            mx, my = mouse_pos()
             if self.rect.collidepoint(mx, my):
                 d2 = (sx - mx) ** 2 + (sy - my) ** 2
                 i = int(np.argmin(d2))
@@ -1495,7 +1558,7 @@ class DiskViewer:
         surf.blit(font.render(_fit_(font, hint, rw - 2 * pad), True, STATUS), (x + pad, y + rh - pad - font.get_linesize() + 2))
         if self.hover is not None and self.tips:
             tip = font.render(_fit_(font, self.tips[self.hover], 500), True, TIP_FG)
-            r = tip.get_rect(topleft=(pygame.mouse.get_pos()[0] + 14, pygame.mouse.get_pos()[1] + 14)).inflate(16, 10)
+            r = tip.get_rect(topleft=(mouse_pos()[0] + 14, mouse_pos()[1] + 14)).inflate(16, 10)
             r.clamp_ip(surf.get_rect())
             pygame.draw.rect(surf, TIP_BG, r, border_radius=4)
             surf.blit(tip, tip.get_rect(center=r.center))
@@ -1734,7 +1797,7 @@ class Hyp:
             return False
         pos = getattr(ev, "pos", None)
         if pos is None and ev.type != pygame.KEYDOWN:
-            pos = pygame.mouse.get_pos()  # a wheel carries none: where the mouse is, is where it turns
+            pos = mouse_pos()  # a wheel carries none: where the mouse is, is where it turns
         return bool(pos is not None and self.viewers[-1].rect.collidepoint(pos))
 
     def push_viewer(self, viewer):
@@ -1786,6 +1849,7 @@ class Hyp:
         self.box = None
         self._held_ = set()  # the keys down, as KEYDOWN and KEYUP say: what tells a held key's repeat
         self.viewers = []  # open text windows, the last on top
+        self.side_windows = []  # `SideWindow`s, open or not: viewers in windows of their own
         self.hover = None
         self.arrows = {}  # (snapshot, point) -> its arrows decoded, or None while they are being decoded: Shift over a point
         self._links_ = (None, [])  # (snapshot, [(point, the one it is joined to)]): `__point_link__`, asked once a snapshot
@@ -1951,6 +2015,8 @@ class Hyp:
             # Everything waits on the job; Esc stops it.
             if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
                 self.interrupt()
+            else:
+                any(c.handle(ev) for c in self.controls if getattr(c, "while_loading", False))
             return
         if any(c.handle(ev) for c in self.controls if c.visible()) and not self.viewers:
             return
@@ -1980,7 +2046,7 @@ class Hyp:
             if ev.type == pygame.KEYDOWN and ev.key == pygame.K_TAB and self.box is None:
                 self.rotate_layers()
                 return
-            pos = getattr(ev, "pos", None) or pygame.mouse.get_pos()
+            pos = getattr(ev, "pos", None) or mouse_pos()
             if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                 # A button going down ends any press before it: one whose release never came -- let go outside
                 # the window -- held every click after it for the disk, an x's among them, till a second came.
@@ -2236,7 +2302,7 @@ class Hyp:
             sx, sy = self.to_screen(z)
             r2 = np.abs(z) ** 2
 
-            mx, my = pygame.mouse.get_pos()
+            mx, my = mouse_pos()
             if self.box is None and not self.viewers and self.popup is None and self.layer_at((mx, my)) == "disk":
                 d2 = (sx - mx) ** 2 + (sy - my) ** 2
                 i = int(np.argmin(d2))
@@ -2508,6 +2574,14 @@ class Hyp:
         except Exception:
             pass
 
+    def _side_of_(self, ev):
+        """The side window *ev* is of, or None: the main window's, or no window's. Where it says the mouse is, is kept."""
+        window = getattr(ev, "window", None)
+        side = next((s for s in self.side_windows if s.window is not None and s.window is window), None)
+        if ev.type in (pygame.WINDOWENTER, pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
+            SideWindow.pointed = side
+        return side
+
     def _sync_text_input_(self):
         """Text input on exactly while `__wants_text__`: one switch for the whole app, set here only.
 
@@ -2538,10 +2612,14 @@ class Hyp:
             now = time.monotonic()
             events = pygame.event.get()
             for ev in events:
-                if ev.type == pygame.QUIT:
+                side = self._side_of_(ev)
+                if ev.type == pygame.QUIT or ev.type == pygame.WINDOWCLOSE and side is None:  # QUIT comes only with the last window's
                     pygame.quit()
                     return
                 if self._repeated_(ev):
+                    continue
+                if side is not None:
+                    side.handle(ev)
                     continue
                 self.handle(ev, now)
             news = self.drain(now)
@@ -2549,10 +2627,12 @@ class Hyp:
             # Redraw only while something can change on screen; an idle frame
             # at 60 fps costs half a core for nothing.
             moving = (self.view.anim is not None or self.tween is not None
-                      or any(getattr(v, "animating", lambda: False)() for v in [*self.viewers, *self.__animating__()]))
+                      or any(getattr(v, "animating", lambda: False)() for v in [*self.viewers, *(s.viewer for s in self.side_windows if s.window is not None), *self.__animating__()]))
             editing = any(getattr(c, "editing", False) for c in self.controls)
             if events or news or moving or self.busy() or self.box is not None or editing:
                 self.draw(now)
+                for side in self.side_windows:
+                    side.draw(self.font, self.mono)
             self.clock.tick(60 if moving else 30)
 
 
@@ -2738,11 +2818,11 @@ def main(argv=None):
                               "each; 'exec', its dbx.exec commands, from dbx.execjournal(); with an ANCHOR, that anchor's "
                               "datablocks, from its build journal")
     journal.add_argument("--dashboard", "--dash", nargs="?", const="", default=None, metavar="PATH",
-                         help="a job dashboard, opened over the journal, local or an fsspec url: its tables' hashes and dbx "
+                         help="a job dashboard, which the top bar's dashboard button opens and closes in a window of its own, local or an fsspec url: its tables' hashes and dbx "
                               "sessions links to their datablocks and dbx.exec commands, each read from the datalake its row "
                               "names -- a datalake given as a path, on the dashboard's host. Without PATH, and without "
-                              "--dashboard too: dbx/DASHBOARD.md under the current directory, else $DBX_DASHBOARD; the "
-                              "dashboard button opens it again. With DBX_DATALAKE unset, the dashboard's home datalake is the journal's. A location -- PATH, $DBX_DASHBOARD, a datalake of the "
+                              "--dashboard too: dbx/DASHBOARD.md under the current directory, else $DBX_DASHBOARD. "
+                              "With DBX_DATALAKE unset, the dashboard's home datalake is the journal's. A location -- PATH, $DBX_DASHBOARD, a datalake of the "
                               "dashboard's header -- may end in its own storage options, `url|key=val;key=val` (quoted), "
                               "over DBX_STORAGE_OPTIONS key by key")
     journal.add_argument("--filter", default=None, metavar="'KEY=PATTERN, ...'",
@@ -2801,7 +2881,7 @@ def main(argv=None):
     if args.dashboard is not None and args.journal is None:
         ap.error("--dashboard opens over --journal: --journal [ANCHOR] --dashboard [PATH]")
     if args.journal is not None and not args.dashboard:
-        # --dashboard PATH, else dbx/DASHBOARD.md here, else $DBX_DASHBOARD: opened over --journal without asking.
+        # --dashboard PATH, else dbx/DASHBOARD.md here, else $DBX_DASHBOARD: --journal's dashboard button opens it.
         here = os.path.abspath("dbx/DASHBOARD.md")
         args.dashboard = here if os.path.isfile(here) else os.environ.get("DBX_DASHBOARD") or (
             here if args.dashboard is not None else None)

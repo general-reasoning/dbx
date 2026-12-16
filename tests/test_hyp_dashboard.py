@@ -1,3 +1,8 @@
+import re
+from types import SimpleNamespace
+
+import pytest
+
 from hyp import dashboard
 
 HOME = "/lake"
@@ -74,7 +79,6 @@ def test_without_comment_a_cluster_names_its_lake():
 
 
 def test_cli_needs_journal_and_a_file(tmp_path, monkeypatch):
-    import pytest
     from hyp.app import main
 
     monkeypatch.delenv("DBX_DASHBOARD", raising=False)
@@ -149,3 +153,144 @@ def test_cli_datalake_from_dashboard(tmp_path, monkeypatch):
         pass
     assert app.os.environ["DBX_DATALAKE"] == HOME
     monkeypatch.delenv("DBX_DATALAKE")
+
+
+def test_markdown_links_what_links_finds():
+    head, shown, targets = dashboard.markdown(TEXT)
+    assert head["version"] == 1 and "<!--" not in shown and "dbx-dashboard" not in shown
+    got = {m[1]: targets[int(m[2])] for m in re.finditer(r"\[`([^`]*)`\]\(hyp:(\d+)\)", shown)}
+    assert got == by_text()[2]
+    _, with_comments, same = dashboard.markdown(TEXT, comments=True)
+    assert "dbx: lake=lambda" in with_comments and same == targets
+
+
+def test_markdown_cuts_a_code_span_around_its_links():
+    text = TEXT.replace("`Train:79fc7add`, `Clips:7a3917dc`", "`Train:79fc7add, Clips:7a3917dc`")
+    _, shown, _ = dashboard.markdown(text)
+    assert re.search(r"\[`Train:79fc7add`\]\(hyp:\d+\)`,` \[`Clips:7a3917dc`\]\(hyp:\d+\)", shown)
+
+
+@pytest.fixture
+def journal_app(tmp_path, monkeypatch):
+    """A HypDbxJournal with a dashboard, its reads done at once and those of the datalake none."""
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    pytest.importorskip("pygame", reason="hyp is the [hyp] extra")
+    from hyp import dbxpipelines
+    from hyp.app import Worker
+
+    path = tmp_path / "D.md"
+    path.write_text(TEXT.replace("| x <!--", f"| {'a long comment ' * 60}<!--"))
+    monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
+    args = SimpleNamespace(dashboard=str(path))
+    app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker(), args=args)
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: then(fn()))
+    return app
+
+
+def click(handle, pos):
+    import pygame
+
+    for kind in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+        handle(pygame.event.Event(kind, button=1, pos=pos))
+
+
+def test_the_dashboard_opens_and_closes_by_its_button_in_a_window_of_its_own(journal_app):
+    app = journal_app
+    assert app.side_windows == [], "closed at startup"
+    app.draw(1.0)
+
+    def press():
+        click(lambda ev: app.handle(ev, 1.0), app.dashboard_button.button.center)
+
+    press()
+    assert app.dashboard_window.window is not None and app.viewers == [], "the disk is left clear"
+    app.worker.pending = 1
+    press()
+    assert app.dashboard_window.window is None, "closed, while a job loads too"
+
+
+def test_the_dashboard_fills_its_window_and_its_links_are_followed(journal_app, monkeypatch):
+    app, followed = journal_app, []
+    monkeypatch.setattr(app, "_follow_dashboard_", followed.append)
+    app._toggle_dashboard_()
+    side = app.dashboard_window
+    side.draw(app.font, app.mono)
+    window = side.viewer.window
+    assert window.rect.size == side.window.size
+    assert window._laid_.runs[0].text == "DASHBOARD"
+    assert window._laid_.width <= window.body.width, "its tables wrapped"
+    run = next(r for r in window._laid_.runs if r.text == "2eb65a0e")
+    window.sy = max(0, run.y - 40)
+    side.draw(app.font, app.mono)
+    click(side.handle, (window.body.x - round(window.sx) + run.x + run.w // 2, window.body.y - round(window.sy) + run.y + run.h // 2))
+    assert followed == [("datablock", "pkg.Eval", "2eb65a0e" + "1" * 56, LAMBDA)]
+    side.close()
+
+
+def test_events_go_to_the_window_they_are_of(journal_app, monkeypatch):
+    import pygame
+    from hyp.app import SideWindow, mouse_pos
+
+    app = journal_app
+    app._toggle_dashboard_()
+    side = app.dashboard_window
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (5, 6))
+    assert app._side_of_(pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 6), window=side.window)) is side
+    assert mouse_pos()[0] < 0, "in the dashboard: nothing of the disk is under it"
+    assert app._side_of_(pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 6), window=None)) is None
+    assert mouse_pos() == (5, 6)
+    side.handle(pygame.event.Event(pygame.WINDOWCLOSE, window=side.window))
+    assert side.window is None and SideWindow.pointed is None
+
+
+def test_what_a_link_comes_to_is_said_under_the_dashboards_title(journal_app, monkeypatch):
+    app = journal_app
+    app._toggle_dashboard_()
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: failed("no route"))
+    app._follow_dashboard_(("datablock", "pkg.Eval", "2eb65a0e", LAMBDA))
+    assert app.dashboard_window.viewer.window.sub == f"{LAMBDA}: no route"
+    app.dashboard_window.close()
+
+
+def test_a_hashs_entries_are_read_from_its_own_directory(tmp_path):
+    import pandas as pd
+    from hyp import dbxpipelines
+
+    full = "2eb65a0e" + "1" * 56
+    datablock = tmp_path / "pkg.Eval" / "version=11" / "2eb65a0e"
+    journal = datablock / ".journal" / "pkg.Eval" / "journal" / full
+    journal.mkdir(parents=True)
+    pd.DataFrame([{"hash": full, "datetime": "2026-12-15T00-00-00.000000", "event": "create"}]).to_parquet(journal / "e.parquet")
+    (tmp_path / "pkg.Eval" / "version=11" / "aaaaaaaa" / ".journal").mkdir(parents=True)
+    got = dbxpipelines.hash_entries("pkg.Eval", "2eb65a0e", str(tmp_path), {}, 2)
+    assert list(got["hash"]) == [full]
+    assert dbxpipelines.hash_entries("pkg.Eval", "bbbbbbbb", str(tmp_path), {}, 2) is None
+
+
+def test_a_rows_paths_are_put_where_the_lake_is_read():
+    from hyp import dbxpipelines
+
+    row = {"datalake": "/mnt/t/lake", "anchorkeypath": "/mnt/t/lake/pkg.Eval/k", "note": "in /mnt/t/lake", "n": 1}
+    assert dbxpipelines.relocated(row, "sftp://h/data/lake") == {
+        "datalake": "/data/lake", "anchorkeypath": "/data/lake/pkg.Eval/k", "note": "in /mnt/t/lake", "n": 1}
+    assert dbxpipelines.relocated(row, "ssh://h/mnt/t/lake") is row
+
+
+def test_a_comment_quoted_in_the_text_stays():
+    _, shown, _ = dashboard.markdown(TEXT.replace("## Running", "ends in `<!-- dbx: lake=home -->`, hidden\n\n## Running"))
+    assert "ends in `<!-- dbx: lake=home -->`, hidden" in shown
+
+
+def test_a_datablocks_window_reads_a_lake_served_at_another_path(tmp_path):
+    """Recorded by a job under its own mount, `/mnt/t/lake`, read where the lake is now."""
+    import pandas as pd
+    from hyp import dbxpipelines
+
+    journal = tmp_path / "pkg.Eval" / "version=1" / "2eb65a0e" / ".journal" / "pkg.Eval" / "journal" / "2eb65a0e11"
+    journal.mkdir(parents=True)
+    recorded = {"hash": "2eb65a0e11", "datetime": "2026-12-15T00-00-00.000000", "event": "create", "datalake": "/mnt/t/lake",
+                "anchorkeypath": "/mnt/t/lake/pkg.Eval/version=1/2eb65a0e"}
+    pd.DataFrame([recorded]).to_parquet(journal / "e.parquet")
+    row = dbxpipelines.relocated(recorded, str(tmp_path))
+    text, newest = dbxpipelines.entrypoint_text(row["anchorkeypath"], row)
+    assert newest is not None and "create" in text

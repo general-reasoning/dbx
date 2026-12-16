@@ -283,13 +283,14 @@ def test_a_right_click_in_the_points_menu_offers_the_placements(app):
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=menu.button.center), 0.0)
     app.draw(0)
     items = menu.current()
-    k = [v for _, v in items].index(2)
+    i = next(i for i, on in enumerate(app.shown()) if on and app.snap.points[i].get("kind") != think.DIR)  # a file shown
+    k = [v for _, v in items].index(i)
     row = (menu.list.x + 20, menu.list.y + 4 + k * menu.row_h + menu.row_h // 2)
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=row), 0.0)
     assert not menu.open and isinstance(app.popup, think.TilePicker)
     app.draw(0)
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.popup._icons_()["center"].center), 0.0)
-    assert app.center is not None and app.center.title == app.snap.summaries[2]
+    assert app.center is not None and app.center.title == app.snap.summaries[i]
 
 
 def test_a_placed_window_replaces_those_it_overlaps(app):

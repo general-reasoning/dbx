@@ -1962,25 +1962,24 @@ def _tree_app_(app):
     return lambda: [p.get("rel", "turn") for p, on in zip(pts, app.shown()) if on]
 
 
-def test_folded_the_directories_show_unfolded_the_files_and_a_directory_opened_its_own(app):
+def test_the_directory_open_shows_its_own_files_and_directories_each_drawn_as_its_kind(app):
     shown = _tree_app_(app)
-    assert shown() == ["a.md", "sub/b.md", "sub/deep/c.py", "turn"], "unfolded: every file, at every depth, and the sessions"
-    app.toggle_fold()
-    assert shown() == ["sub", "sub/deep", "turn"] and app.fold_button.label == "unfold"
+    assert shown() == ["a.md", "sub", "turn"], "--dir's own: a.md and sub/ -- not what is deeper -- and Claude"
+    assert [app.__point_shape__(i) for i in (0, 3, 5)] == ["circle", "square", "diamond"], "a file, a directory, a turn"
+    assert app.__point_label__(3) == "sub/"
     app.__click_point__(3, 0)
-    assert app.cwd == "sub" and shown() == ["sub/b.md", "sub/deep/c.py", "turn"], "a directory opened: its files alone"
+    assert app.cwd == "sub" and shown() == ["sub/b.md", "sub/deep", "turn"], "a directory opened: its own"
+    assert app.__point_label__(1) == "b.md" and app.__point_label__(4) == "deep/", "named in the directory open"
     assert app.path_parts() == [os.path.basename(app.root(app.args)), "sub"]
-    app.toggle_fold()
-    assert shown() == ["sub/deep", "turn"], "folded, the directories under it, not itself"
     app.toggle_sessions()
-    assert shown() == ["sub/deep"] and app.sessions_button.label == "show sessions"
+    assert shown() == ["sub/b.md", "sub/deep"] and app.sessions_button.label == "show Claude"
     app.open_dir("sub/deep")
     app.path_bar.draw_button(app.screen, app.small, 300, 10, (200, 200, 200))  # as the top bar draws it
     assert len(app.path_bar.rects) == 3, "the top, sub, deep: each a part of the path in the top bar"
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.path_bar.rects[1].center), 0)
     assert app.cwd == "sub", "a click on a part of the path: back up to it"
     app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=app.path_bar.rects[0].center), 0)
-    assert app.cwd == "" and not app.folded and app.path_parts() == [os.path.basename(app.root(app.args))]
+    assert app.cwd == "" and app.path_parts() == [os.path.basename(app.root(app.args))]
 
 
 def test_a_new_file_and_an_upload_land_in_the_directory_open(app, saved, tmp_path):

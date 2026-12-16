@@ -71,14 +71,15 @@ All notable changes to this project will be documented in this file.
   **Directory**: made empty in the directory open (`ml/vae`, its parents
   too) and opened; in the cloud's repository, a `.gitkeep` checked in to
   keep it. An empty directory is a point too.
-- **hyp --think: the directory tree on the disk.** A file is labeled by its
-  path from `--dir`, and each directory is a point of its own. **fold**
-  shows the directories under the one open, **unfold** its files at every
-  depth; a click on a directory opens it; the top bar shows where you are
-  as a path, `THINK / qm / meas`, each part a click back up to it. **hide sessions** hides the conversations' turns,
-  shown otherwise wherever you are. A new file -- `path/to/solver.py`, its
-  directories made -- and an upload or a dropped file land in the directory
-  open.
+- **hyp --think: the directory tree on the disk.** Each directory is a
+  point of its own. The disk shows the directory open and only what is in
+  it -- its own files and directories, named there -- a click on a
+  directory opening it; the top bar shows where you are as a path,
+  `THINK / qm / meas`, each part a click back up to it. A file is drawn a
+  circle, a directory a square, a Claude turn a diamond. **hide Claude**
+  hides the conversations' turns, shown otherwise wherever you are. A new
+  file -- `path/to/solver.py`, its directories made -- and a dropped file
+  land in the directory open.
 - **hyp --think: files of any kind, and uploads.** Every file of text under
   `--dir` is a point -- code too, shown as a code block -- not only markdowns
   and pdfs. A right click on empty disk offers **File** -- a name with its

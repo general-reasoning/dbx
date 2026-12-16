@@ -1643,6 +1643,10 @@ class Hyp:
         """What the paths shown are relative to -- first in the status line -- or None for nothing: here, nothing."""
         return None
 
+    def __point_shape__(self, i):
+        """How point *i* is drawn: "circle", "square" or "diamond" -- here, a circle, every one."""
+        return "circle"
+
     def __point_shown__(self, i):
         """Whether point *i* is on the disk: here, every one. A corpus that hides some calls `reshow()` as what it hides changes."""
         return True
@@ -2341,7 +2345,15 @@ class Hyp:
                     continue
                 col = self.point_color(data[i])
                 rad = 1.5 + 6.0 * (1.0 - r2[i])
-                pygame.draw.circle(surf, col, (sx[i], sy[i]), rad)
+                shape = self.__point_shape__(i)
+                if shape == "square":
+                    side = rad * 1.7
+                    pygame.draw.rect(surf, col, pygame.Rect(sx[i] - side / 2, sy[i] - side / 2, side, side))
+                elif shape == "diamond":
+                    d = rad * 1.35
+                    pygame.draw.polygon(surf, col, [(sx[i], sy[i] - d), (sx[i] + d, sy[i]), (sx[i], sy[i] + d), (sx[i] - d, sy[i])])
+                else:
+                    pygame.draw.circle(surf, col, (sx[i], sy[i]), rad)
                 if i == self.hover:
                     pygame.draw.circle(surf, EDGE, (sx[i], sy[i]), rad + 3, 2)
 

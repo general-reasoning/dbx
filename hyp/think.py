@@ -670,17 +670,15 @@ class HypThink(Hyp):
         self.capture = None  # the window a drag began in
         # A Claude session is opened by a right click: on empty disk, or on a document. Every turn sent to the cloud, by a button.
         self.cwd = ""  # the directory open, relative to --dir: "" for --dir itself
-        self.folded = False  # its directories shown, not its files
         self.sessions_shown = True  # Claude conversations' turns shown, wherever the directory open is
-        self.fold_button = Button("fold", self.toggle_fold)
-        self.sessions_button = Button("hide sessions", self.toggle_sessions)
+        self.sessions_button = Button("hide Claude", self.toggle_sessions)
         # Where in --dir's tree the disk is, each part of the path a click back up to it.
         self.path_bar = PathBar(self.path_parts, lambda n: self.open_dir("/".join(self.cwd.split("/")[:n]) if n else ""))
         self.left_controls = [self.path_bar]
         # Drawn right to left, from the points menu: the directory's buttons nearest the disk's own.
         committing = claude.github_repo(self.root(args)) is not None if args is not None else False
         self.commit_button = Button("commit", self.ask_commit, visible=lambda: committing)
-        self.controls = [Button("all to the cloud", self.all_to_cloud), self.commit_button, self.sessions_button, self.fold_button]
+        self.controls = [Button("all to the cloud", self.all_to_cloud), self.commit_button, self.sessions_button]
         self.claude_account = None  # who Claude Code runs as, as last read: when a session's window opens, and after each turn
         self.handoffs = {}  # session id -> its Handoff, while a session closed here goes on on the phone
         # Every session not open here is on remote -- handed off as hyp starts, and as its window closes -- and one
@@ -783,16 +781,28 @@ class HypThink(Hyp):
         self.upload(path)
 
     def __point_shown__(self, i):
-        """A Claude conversation's turn: while sessions are shown. A directory, under the one open: folded. A file under it: unfolded."""
+        """A Claude conversation's turn: while Claude is shown. A file or a directory: in the directory open, itself -- not
+        deeper."""
         point = self.snap.points[i] if self.snap.points else {}
         kind, rel = point.get("kind"), point.get("rel")
         if kind == TURN:
             return self.sessions_shown
         if rel is None:  # a text typed in as a point of its own: no place in the tree
             return True
-        if not (not self.cwd or rel.startswith(self.cwd + "/")):
-            return False
-        return self.folded if kind == DIR else not self.folded
+        return posixpath.dirname(rel) == self.cwd
+
+    def __point_shape__(self, i):
+        """A file, a circle; a directory, a square; a Claude conversation's turn, a diamond."""
+        kind = (self.snap.points[i] if self.snap.points else {}).get("kind")
+        return "diamond" if kind == TURN else "square" if kind == DIR else "circle"
+
+    def __point_label__(self, i):
+        """A file's or a directory's name, in the directory open -- a directory's with a / -- any other point's, as ever."""
+        point = self.snap.points[i] if self.snap.points else {}
+        rel = point.get("rel")
+        if rel is None or point.get("kind") == TURN:
+            return super().__point_label__(i)
+        return posixpath.basename(rel) + ("/" if point.get("kind") == DIR else "")
 
     def path_parts(self):
         """The directory open, as the path bar shows it: --dir's name, then each directory down to it."""
@@ -800,25 +810,18 @@ class HypThink(Hyp):
         return [name, *(self.cwd.split("/") if self.cwd else [])]
 
     def open_dir(self, rel):
-        """The directory *rel*, relative to --dir -- "" for --dir itself -- open: its files shown, at every depth, and no others."""
-        self.cwd, self.folded = rel.strip("/"), False
-        self.fold_button.label = "fold"
+        """The directory *rel*, relative to --dir -- "" for --dir itself -- open: its own files and directories shown, no others."""
+        self.cwd = rel.strip("/")
         self.reshow()
 
     def up(self):
         """The directory open's parent, open."""
         self.open_dir(posixpath.dirname(self.cwd))
 
-    def toggle_fold(self):
-        """Folded: the directories under the one open shown, not its files; unfolded, the files."""
-        self.folded = not self.folded
-        self.fold_button.label = "unfold" if self.folded else "fold"
-        self.reshow()
-
     def toggle_sessions(self):
         """Claude conversations' turns hidden, or shown again."""
         self.sessions_shown = not self.sessions_shown
-        self.sessions_button.label = "hide sessions" if self.sessions_shown else "show sessions"
+        self.sessions_button.label = "hide Claude" if self.sessions_shown else "show Claude"
         self.reshow()
 
     def __point_datetime__(self, i):

@@ -349,17 +349,19 @@ first 30 pages). Hidden directories,
 not read again. hyp writes nothing into the directory except the files and
 Claude sessions you make or upload there.
 
-Each file is labeled by its path relative to `--dir`, and every directory
-is a point too, an empty one included, embedded by its path and the names of
-the files under it. The top bar steers what the disk shows:
+Every directory under `--dir` is a point too, an empty one included,
+embedded by its path and the names of the files under it. The disk shows
+the directory open -- `--dir` at first -- and only what is in it: its own
+files, each labeled by its name, and its own directories, each by its name
+and a `/`; what is deeper is not shown. The three kinds of point look apart:
+a file is a circle, a directory a square, a turn of a Claude conversation a
+diamond.
 
-- **fold** / **unfold**: unfolded (the default), every file under the
-  directory open, at any depth; folded, only the directories under it;
-- a **click on a directory** opens it: only what is under it is shown. The
-  top bar shows where you are as a path, `THINK / qm / meas`: a click on
-  any part of it goes back up to that directory, `THINK` to `--dir`;
-- **hide sessions** / **show sessions**: the Claude conversations' turns,
-  shown wherever you are, hidden or shown again.
+- a **click on a directory** opens it. The top bar shows where you are as a
+  path, `THINK / qm / meas`: a click on any part of it goes back up to that
+  directory, `THINK` to `--dir`;
+- **hide Claude** / **show Claude**: the Claude conversations' turns, shown
+  wherever you are, hidden or shown again.
 - **commit** (where `--dir` is the cloud's repository): everything under
   `--dir` committed as it is -- added, changed and deleted -- and pushed.
   A box opens with a message saying what changed, `hyp: 2 changed

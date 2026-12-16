@@ -687,7 +687,11 @@ class TextField:
 
     Shown only while *visible()*. A click elsewhere while editing puts it back too. The text is edited at a
     cursor: a click places it; Left/Right move it a character, Alt+Left/Right a word, Home/End and Cmd+Left/Right
-    to either end; typing, a paste, Backspace and Delete act there. The text scrolls to keep the cursor in view as it
+    to either end; typing, a paste, Backspace and Delete act there.
+
+    The mouse dragged takes the cursor along and selects what it passes, scrolling on past either end; Shift with a
+    click or a key that moves the cursor selects up to it, a double click a word, Cmd+A all. Cmd+C and Cmd+X copy and
+    cut what is selected -- Cmd+C all of it, when nothing is -- and what is typed or pasted replaces it. The text scrolls to keep the cursor in view as it
     moves; and, edited or not, under the mouse: held at either end of the field, or by the wheel over it. A key leaves
     the mouse's scrolling off till the mouse moves again, so that it does not pull the text from under the typing.
 
@@ -697,8 +701,10 @@ class TextField:
     """
 
     WIDTH = 300
+    SELECTION = (60, 90, 140)  # beneath the text selected
     # How near either end of the text the mouse scrolls it, in pixels, and how fast, in characters a second.
     EDGE_PX = 16
+    DRAG_PX = 3  # how far the mouse held down moves before it selects
     SCROLL_CHARS_S = 25
 
     def __init__(self, label, on_submit, placeholder="", visible=lambda: True, text="", history=lambda: ()):
@@ -708,6 +714,10 @@ class TextField:
         self.visible = visible
         self.text = self.committed = text
         self.cursor = len(text)  # where an edit goes: an index into the text
+        self.anchor = None  # where the selection began, the cursor its other end; None for none
+        self.pressed = None  # where the mouse went down in the text, while it is held
+        self.dragging = False  # whether it has moved since, far enough to be a drag
+        self._clicked = None  # the last click, for a double one: `_double_click_`
         self.first = 0  # the first character in view
         self.scrolling = False  # whether the mouse is scrolling it now: it is to be drawn again
         self._room = 0  # how wide the text in view may be, as last drawn
@@ -734,6 +744,13 @@ class TextField:
         typed = self.text.strip().lower() if self.text != self.committed else ""
         return [t for t in self.earlier if t != self.committed and typed in t.lower()]
 
+    def selection(self):
+        """`(first, past)` of the text selected, or None."""
+        if self.anchor is None:
+            return None
+        a, b = sorted((min(self.anchor, len(self.text)), min(self.cursor, len(self.text))))
+        return (a, b) if a < b else None
+
     def _submit_(self, text):
         self.text = self.committed = text
         self._stop_(keep=True)
@@ -744,11 +761,33 @@ class TextField:
             self.text = self.committed
         self.cursor = min(self.cursor, len(self.text))
         self.editing, self.picked = False, None
+        self.anchor, self.pressed, self.dragging = None, None, False
         self.list = pygame.Rect(0, 0, 0, 0)
 
     def _insert_(self, text):
-        self.text = self.text[: self.cursor] + text + self.text[self.cursor :]
-        self.cursor += len(text)
+        """Put *text* at the cursor, in place of what is selected."""
+        a, b = self.selection() or (self.cursor, self.cursor)
+        self.text = self.text[:a] + text + self.text[b:]
+        self.cursor, self.anchor = a + len(text), None
+
+    def _move_(self, to, select):
+        """Take the cursor to *to*: selecting up to it, with *select*; else with nothing selected."""
+        if not select:
+            self.anchor = None
+        elif self.anchor is None:
+            self.anchor = self.cursor
+        self.cursor = to
+
+    def _select_word_(self, i):
+        """Select the word at *i*: a key, or a value, of the filter."""
+        for m in re.finditer(r"[^\s,=~]+", self.text):
+            if m.start() <= i <= m.end():
+                self.anchor, self.cursor = m.span()
+                return
+
+    def _drag_to_(self, x):
+        """Take the cursor to the mouse at *x*, no further than the text in view: past its ends it is scrolled to."""
+        self.cursor = self._at_(max(self._text_x, min(x, self._text_x + self._room)))
 
     def _word_(self, step):
         """Where the cursor goes a word to the left (*step* -1) or right (+1): past spaces, then past the word."""
@@ -789,7 +828,7 @@ class TextField:
         if mouse != self._typed_at:
             self._typed_at = None
         way = 0
-        if self._typed_at is None and self.button.collidepoint(mouse):
+        if self._typed_at is None and (self.dragging or self.button.collidepoint(mouse)):
             if mouse[0] < self._text_x + self.EDGE_PX and self.first > 0:
                 way = -1
             elif mouse[0] >= self.button.right - self.EDGE_PX and self.first < self._last_first_():
@@ -799,6 +838,8 @@ class TextField:
             return
         if self._scroll_at is not None:
             self._scroll_(way * self.SCROLL_CHARS_S * min(now - self._scroll_at, 0.2))
+            if self.dragging:
+                self._drag_to_(mouse[0])
         self.scrolling, self._scroll_at = True, now
 
     def _at_(self, x):
@@ -820,10 +861,17 @@ class TextField:
             return False
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
             if self.button.collidepoint(ev.pos):
-                self.cursor = self._at_(ev.pos[0]) if self.editing or self._scrolled else len(self.text)
+                shift = self.editing and pygame.key.get_mods() & pygame.KMOD_SHIFT
                 if not self.editing:
                     self.earlier, self.picked = list(self.history()), None
                 self.editing = True
+                self._move_(self._at_(ev.pos[0]), shift)
+                double, self._clicked = _double_click_(self._clicked, ev.pos, time.monotonic())
+                if double and not shift:
+                    self._select_word_(self.cursor)
+                else:
+                    self.pressed, self.dragging = ev.pos, False
+                self._typed_at = mouse_pos()  # a click at an end is no hold there: the text stays till the mouse moves
                 return True
             if self.editing and self.list.collidepoint(ev.pos):
                 offered, i = self.offered(), (ev.pos[1] - self.list.y) // self._row_h
@@ -833,6 +881,20 @@ class TextField:
             if self.editing:
                 self._stop_(keep=False)
             return False
+        if self.pressed is not None and ev.type == pygame.MOUSEMOTION:
+            if not getattr(ev, "buttons", (1,))[0]:  # let go where no event of it came
+                self.pressed, self.dragging = None, False
+                return False
+            if not self.dragging and abs(ev.pos[0] - self.pressed[0]) >= self.DRAG_PX:
+                self.dragging = True
+                if self.anchor is None:
+                    self.anchor = self.cursor
+            if self.dragging:
+                self._drag_to_(ev.pos[0])
+            return True
+        if self.pressed is not None and ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+            self.pressed, self.dragging, self._typed_at = None, False, mouse_pos()
+            return True
         if ev.type == pygame.MOUSEWHEEL and self.button.collidepoint(mouse_pos()):
             dx, dy = _wheel_(ev)
             self._scroll_(3 * (dx - dy))
@@ -846,7 +908,8 @@ class TextField:
             self._insert_(ev.text)
         elif ev.type == pygame.KEYDOWN:
             mods = pygame.key.get_mods() | getattr(ev, "mod", 0)
-            cmd = mods & (pygame.KMOD_META | pygame.KMOD_CTRL)
+            cmd, shift = mods & (pygame.KMOD_META | pygame.KMOD_CTRL), mods & pygame.KMOD_SHIFT
+            selected = self.selection()
             if ev.key == pygame.K_ESCAPE:
                 self._stop_(keep=False)
             elif ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
@@ -859,23 +922,38 @@ class TextField:
             elif ev.key == pygame.K_TAB:
                 if offered := self.offered():
                     self.text = offered[self.picked or 0]
-                    self.cursor = len(self.text)
+                    self.cursor, self.anchor = len(self.text), None
+            elif ev.key in (pygame.K_BACKSPACE, pygame.K_DELETE) and selected:
+                self._insert_("")
             elif ev.key == pygame.K_BACKSPACE:
                 if self.cursor:
                     start = self._word_(-1) if mods & pygame.KMOD_ALT else self.cursor - 1
                     self.text = self.text[:start] + self.text[self.cursor :]
-                    self.cursor = start
+                    self.cursor, self.anchor = start, None
             elif ev.key == pygame.K_DELETE:
                 self.text = self.text[: self.cursor] + self.text[self.cursor + 1 :]
+                self.anchor = None
             elif ev.key == pygame.K_LEFT:
-                self.cursor = 0 if cmd else self._word_(-1) if mods & pygame.KMOD_ALT else max(0, self.cursor - 1)
+                if selected and not (shift or mods & pygame.KMOD_ALT or cmd):
+                    self._move_(selected[0], False)
+                else:
+                    self._move_(0 if cmd else self._word_(-1) if mods & pygame.KMOD_ALT else max(0, self.cursor - 1), shift)
             elif ev.key == pygame.K_RIGHT:
                 n = len(self.text)
-                self.cursor = n if cmd else self._word_(1) if mods & pygame.KMOD_ALT else min(n, self.cursor + 1)
+                if selected and not (shift or mods & pygame.KMOD_ALT or cmd):
+                    self._move_(selected[1], False)
+                else:
+                    self._move_(n if cmd else self._word_(1) if mods & pygame.KMOD_ALT else min(n, self.cursor + 1), shift)
             elif ev.key == pygame.K_HOME:
-                self.cursor = 0
+                self._move_(0, shift)
             elif ev.key == pygame.K_END:
-                self.cursor = len(self.text)
+                self._move_(len(self.text), shift)
+            elif ev.key == pygame.K_a and cmd:
+                self.anchor, self.cursor = 0, len(self.text)
+            elif ev.key in (pygame.K_c, pygame.K_x) and cmd:
+                a, b = selected or (0, len(self.text))
+                if a < b and (selected or ev.key == pygame.K_c) and _copy_(self.text[a:b]) and ev.key == pygame.K_x:
+                    self._insert_("")  # cut only once it is on the clipboard
             elif ev.key == pygame.K_v and cmd:
                 try:
                     self._insert_((pygame.scrap.get_text() or "").replace("\n", " "))
@@ -911,6 +989,10 @@ class TextField:
         shown = self.text[self.first :]
         while shown and font.size(shown)[0] > room:
             shown = shown[:-1]
+        if selected := self.selection():
+            a, b = (max(self.first, min(i, self.first + len(shown))) for i in selected)
+            xa, xb = (self._text_x + font.size(self.text[self.first : i])[0] for i in (a, b))
+            pygame.draw.rect(surf, self.SELECTION, (xa, y, xb - xa, font.get_linesize()))
         surf.blit(font.render(shown, True, LABEL), (self._text_x, y))
         if self.editing and self.first <= self.cursor <= self.first + len(shown) and time.time() % 1 < 0.5:
             cx = self._text_x + font.size(self.text[self.first : self.cursor])[0]

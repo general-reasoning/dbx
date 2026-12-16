@@ -1218,6 +1218,100 @@ def test_the_wheel_over_a_text_field_scrolls_it(held, monkeypatch):
     assert f.handle(wheel) and _drawn_(f) == most - 3
 
 
+def _drag_(f, held, x0, x1, release=True):
+    """The mouse pressed in *f* at *x0*, taken to *x1*, and let go."""
+    import pygame
+
+    y = f.button.centery
+    held["at"] = (x0, y)
+    f.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(x0, y)))
+    for x in ((x0 + x1) // 2, x1):
+        held["at"] = (x, y)
+        assert f.handle(pygame.event.Event(pygame.MOUSEMOTION, pos=(x, y), rel=(0, 0), buttons=(1, 0, 0)))
+    if release:
+        assert f.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(x1, y)))
+
+
+@pytest.fixture
+def clipboard(monkeypatch):
+    """The clipboard, a test's own: a list, its last what is on it."""
+    import pygame
+    import hyp.app as module
+
+    held = []
+    monkeypatch.setattr(module, "_copy_", lambda text: held.append(text) or True)
+    monkeypatch.setattr(pygame.scrap, "get_text", lambda: held[-1])
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: 0)
+    return held
+
+
+def test_the_mouse_dragged_in_a_text_field_selects_and_takes_the_cursor_along(held, clipboard):
+    import pygame
+    from hyp.app import TextField
+
+    f = _field_("tag=sctx, x=1")
+    x = lambda i: f._text_x + f._font.size(f.text[:i])[0]
+    _drag_(f, held, x(4), x(8))  # the first click of all: where it is, not at the end
+    assert f.selection() == (4, 8) and f.cursor == 8
+    surf = pygame.Surface((600, 60))
+    f.draw_button(surf, f._font, 10, 10, (255, 255, 255))
+    colors = {tuple(surf.get_at((i, f.button.y + 3)))[:3] for i in range(x(4), x(8))}
+    assert TextField.SELECTION in colors and tuple(surf.get_at((x(3), f.button.y + 3)))[:3] != TextField.SELECTION
+    _key_(f, pygame.K_c, pygame.KMOD_META)
+    assert clipboard == ["sctx"] and f.text == "tag=sctx, x=1"
+    f.handle(pygame.event.Event(pygame.TEXTINPUT, text="Q"))
+    assert f.text == "tag=Q, x=1" and f.cursor == 5 and f.selection() is None
+    held["now"] += 10
+    _drag_(f, held, x(7), x(0))
+    assert f.selection() == (0, 7) and f.cursor == 0, "leftwards too"
+    _key_(f, pygame.K_x, pygame.KMOD_META)
+    assert f.text == "x=1" and clipboard[-1] == "tag=Q, "
+    _key_(f, pygame.K_END)
+    _key_(f, pygame.K_v, pygame.KMOD_META)
+    assert f.text == "x=1tag=Q, "
+
+
+def test_a_drag_past_the_end_of_a_text_field_scrolls_and_selects_on(held, clipboard):
+    f = _field_(LONG)
+    most = _drawn_(f)
+    _drag_(f, held, f.button.right - 60, f.button.x - 200, release=False)
+    began = f.anchor
+    assert most < began < len(LONG) and f.cursor == most
+    assert _drawn_(f, 60) == 0 and f.selection() == (0, began)
+
+
+def test_a_click_at_the_end_of_a_text_field_neither_scrolls_nor_selects(held, clipboard):
+    import pygame
+
+    f = _field_(LONG)
+    most = _drawn_(f)
+    held["at"] = (f._text_x + 2, f.button.centery)
+    f.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=held["at"]))
+    assert _drawn_(f, 10) == most and f.cursor == most and f.selection() is None
+
+
+def test_keys_and_a_double_click_select_in_a_text_field(held, clipboard):
+    import pygame
+
+    f = _field_("tag=sctx, x=1")
+    pos = (f._text_x + f._font.size("tag=sc")[0], f.button.centery)
+    for _ in range(2):
+        f.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos))
+        f.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=pos))
+    assert f.selection() == (4, 8)
+    _key_(f, pygame.K_LEFT)
+    assert f.selection() is None and f.cursor == 4, "to the selection's start"
+    _key_(f, pygame.K_RIGHT, pygame.KMOD_SHIFT)
+    _key_(f, pygame.K_RIGHT, pygame.KMOD_SHIFT)
+    assert f.selection() == (4, 6)
+    _key_(f, pygame.K_BACKSPACE)
+    assert f.text == "tag=tx, x=1" and f.cursor == 4
+    _key_(f, pygame.K_a, pygame.KMOD_META)
+    assert f.selection() == (0, len(f.text))
+    _key_(f, pygame.K_DELETE)
+    assert f.text == "" and f.editing
+
+
 class Selectable(Hyp):
     """Points that can be selected, and one thing to do with them."""
 

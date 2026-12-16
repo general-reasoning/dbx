@@ -12,7 +12,7 @@ anchor_prefix: pkg.
 
 ## Running
 
-| cluster | job | agent | entrypoint | hash | dbx session | when | comment |
+| cluster | job | agent | entrypoint | dbx hash | dbx session | when | comment |
 |---|---|---|---|---|---|---|---|
 | Lambda | `f1bae` | sctx | `run('p')` | `2eb65a0e` | `67388d86` | now | x <!-- dbx: lake=lambda hash=2eb65a0e{'1' * 56} session=67388d86-aaaa --> |
 | Crusoe + Lambda | `a1` / `b2` | vx | `run('q')` | `c1b41cf3` | `7a65493b` / `4cfde8fd` | now | <!-- dbx: lake=home hash=-- session=7a65493b-bbbb --> <!-- dbx: lake=lambda hash=-- session=4cfde8fd-cccc --> |

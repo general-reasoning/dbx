@@ -15,8 +15,8 @@ header -- may carry its storage options after a `|`: `ssh://host/path|key=val;ke
 (`split_location`); quote it in a shell.
 
 Its tables are found by their header rows, their columns by name, any others
-ignored. A job table -- `| cluster | job | agent | entrypoint | hash | dbx
-session | ... |` -- has its pipeline's hash's first eight characters in
+ignored. A job table -- `| cluster | job | agent | entrypoint | dbx hash |
+dbx session | ... |` -- has its pipeline's hash's first eight characters in
 backticks (the pipeline journal holds every pipeline: the hash finds it) and those of the dbx session the job was
 submitted in, two of them, ` / ` between, for twin jobs; `--` for none. The
 Shipments table -- `| direction | datablocks | what | size | dbx session | ...
@@ -143,7 +143,7 @@ def links(text):
         row = cells(line)
         names = [c[2] for c in row]
         if columns is None:
-            if ("hash" in names and "entrypoint" in names) or "datablocks" in names:
+            if ("dbx hash" in names and "entrypoint" in names) or "datablocks" in names:
                 columns = {n: i for i, n in enumerate(names)}
             continue
         if all(set(n) <= set(":- ") for n in names):  # the |---|---| under the header
@@ -179,7 +179,7 @@ def _row_links_(head, columns, row, said):
         return next((c[key] for c in said if c.get(key, "").startswith(prefix)), prefix)
 
     out = []
-    if got := cell("hash"):
+    if got := cell("dbx hash"):
         for a, b, h in _ticked_(got[2], got[0]):
             if HEX.match(h):
                 out.append((a, b, ("pipeline", full(h, "hash"), lake(0))))

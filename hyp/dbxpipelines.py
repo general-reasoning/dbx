@@ -1126,6 +1126,14 @@ def journal_entries(n_workers=16):
     return df
 
 
+def _hash_rows_(df, h):
+    """The rows of *df*, a journal's entries, whose hash begins with *h*, newest first."""
+    if not len(df):
+        return df
+    df = df[df["hash"].astype(str).str.startswith(h)]
+    return df.sort_values("datetime", ascending=False) if "datetime" in df else df
+
+
 def constructed_entrypaths(n_workers=16, extra_events=()):
     """`{anchorkeypath: [entrypath]}`: each pipeline's entry datablocks that were built, redirected or noted -- or have an event of *extra_events*."""
     df = _dbx_().pipejournal(constructed_entrypoints_only=True, extra_construction_events=extra_events, n_workers=n_workers)
@@ -2565,8 +2573,8 @@ class HypDbxJournal(Hyp):
             window.window.sx, window.window.sy = at
             if head is None:
                 self._say_(f"{path}: no `<!-- dbx-dashboard: N` header -- nothing linked")
-            elif head["version"] not in dashboard.VERSIONS:
-                self._say_(f"{path}: dashboard version {head['version']}, hyp reads {' and '.join(map(str, dashboard.VERSIONS))} -- nothing linked")
+            elif head["version"] != dashboard.VERSION:
+                self._say_(f"{path}: dashboard version {head['version']}, hyp reads {dashboard.VERSION} -- nothing linked")
 
         def flip():
             state["comments"] = not state["comments"]
@@ -2634,7 +2642,7 @@ class HypDbxJournal(Hyp):
             self._say_(f"{lake}: {line}", failed=True)
 
         if link[0] == "pipeline":
-            return self._follow_pipeline_(link, failed)
+            return self._follow_pipeline_(link, options, failed)
         if link[0] == "datablock":
             _, anchor, h, lake = link
             self._say_(f"reading {anchor}'s journal for {h[:8]} …")
@@ -2683,14 +2691,16 @@ class HypDbxJournal(Hyp):
             return then(execs)
         self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then, failed=failed)
 
-    def _follow_pipeline_(self, link, failed):
+    def _follow_pipeline_(self, link, options, failed):
         """A click on a pipeline's hash: its window, as its point opens -- or, where it has none, from its newest `create` entry in the journal.
 
-        It is the disk's datalake's journal, whatever cluster its job is on: a pipeline is journaled where it was submitted from.
+        The disk's datalake's journal is read first, whatever cluster its job is
+        on: a pipeline is journaled where it was submitted from. One not in it
+        is looked for in the link's own datalake, read with *options*. That one,
+        and any while an anchor's journal is shown, opens as its entries alone
+        (`_open_pipeline_entries_`).
         """
-        h = link[1]
-        if self.anchor is not None:
-            return self._say_(f"pipeline {h[:8]}: pick pipelines in the journal menu to open it")
+        _, h, lake = link
 
         def opened():
             self.viewers[-1].dashboard_link = link
@@ -2702,20 +2712,52 @@ class HypDbxJournal(Hyp):
             return opened()
 
         def read():
-            df = self.journal if self.journal is not None else journal_entries(self.n_workers)
-            rows = df[df["hash"].astype(str).str.startswith(h)]
-            created = rows[rows["event"] == "create"]
-            return None if not len(rows) else entry((created if len(created) else rows).iloc[0])
+            """Its entries, newest first, and whether they are the disk's datalake's."""
+            dbx, shown = _dbx_(), self.journal if self.anchor is None else None
+            rows = _hash_rows_(shown if shown is not None else journal_entries(self.n_workers), h)
+            if len(rows) or lake == datalake():
+                return rows, True
+            try:
+                df = pd.DataFrame(dbx.PipeJournal.read(dbx.PipeJournal.ANCHOR, datalake=lake, storage_options=options,
+                                                       n_workers=self.n_workers, index=None))
+            except FileNotFoundError:  # no pipeline was ever journaled there
+                return rows, False
+            return _hash_rows_(df, h), False
 
-        def then(e):
-            if e is None:
-                return self._say_(f"pipeline {h[:8]}: not in the pipeline journal -- not created yet, or in another datalake")
-            row = e.extra["row"]
-            self._open_pipeline_(row, e.extra.get("name"), str(row.get("tag", "")), e.text)
+        def then(got):
+            rows, here = got
+            found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
+            if not found:
+                return self._say_(f"pipeline {h[:8]}: not in the pipeline journal, nor in that of {lake} -- not created yet?")
+            if len(found) > 1:
+                return self._say_(f"pipeline {h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}")
+            if here and self.anchor is None:
+                created = rows[rows["event"] == "create"]
+                e = entry((created if len(created) else rows).iloc[0])
+                row = e.extra["row"]
+                self._open_pipeline_(row, e.extra.get("name"), str(row.get("tag", "")), e.text)
+            else:
+                self._open_pipeline_entries_([entry(r) for _, r in rows.iterrows()], here)
             opened()
 
-        self._say_(f"reading pipeline {h[:8]} …")
+        self._say_(f"reading the pipeline journal for {h[:8]} …")
         self.run_async(read, then, failed=failed)
+
+    def _open_pipeline_entries_(self, entries, here):
+        """A window of one pipeline's *entries*, the newest shown, each picked from the title; *here*, a button shows it among the pipelines."""
+        viewer = TextViewer(entries[0].summary, entries[0].text)
+        viewer.row = entries[0].extra["row"]
+
+        def show(i):
+            viewer.set_text(entries[i].text)
+            viewer.row = entries[i].extra["row"]
+
+        viewer.menus = [
+            Dropdown(entries[0].summary, [(f"{e.summary}   {e.extra['row'].get('event', '')}", i) for i, e in enumerate(entries)], show),
+            Button("among the pipelines", lambda: self.switch(None, {"hash": f"^{viewer.row['hash']}"}), visible=lambda: here),
+            self._output_button_(viewer),
+        ]
+        self.push_viewer(viewer)
 
     def _points_of_(self, links):
         """The points of what *links* -- dashboard links -- name: a pipeline or a datablock by its hash, a pipeline by an entry datablock's too."""

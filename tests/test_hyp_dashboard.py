@@ -7,7 +7,7 @@ from hyp import dashboard
 
 HOME = "/lake"
 LAMBDA = "sftp://host/lake"
-TEXT = f"""<!-- dbx-dashboard: 1
+TEXT = f"""<!-- dbx-dashboard: 2
 datalake: {HOME}
 datalakes:
   lambda: {LAMBDA}
@@ -17,17 +17,18 @@ anchor_prefix: pkg.
 
 ## Running
 
-| cluster | job | agent | entrypoint | anchor | hash | dbx session | when | comment |
-|---|---|---|---|---|---|---|---|---|
-| Lambda | `f1bae` | sctx | `run('p')` | Eval | `2eb65a0e` | `67388d86` | now | x <!-- dbx: lake=lambda hash=2eb65a0e{'1' * 56} session=67388d86-aaaa --> |
-| Crusoe + Lambda | `a1` / `b2` | vx | `run('q')` | Eval | `c1b41cf3` | `7a65493b` / `4cfde8fd` | now | <!-- dbx: lake=home hash=-- session=7a65493b-bbbb --> <!-- dbx: lake=lambda hash=-- session=4cfde8fd-cccc --> |
-| Crusoe | `0a931` | vx | `run('r')` | -- | -- | -- | then | none |
+| cluster | job | agent | entrypoint | dbx hash | dbx session | when | comment |
+|---|---|---|---|---|---|---|---|
+| Lambda | `f1bae` | sctx | `run('p')` | `2eb65a0e` | `67388d86` | now | x <!-- dbx: lake=lambda hash=2eb65a0e{'1' * 56} session=67388d86-aaaa --> |
+| Crusoe + Lambda | `a1` / `b2` | vx | `run('q')` | `c1b41cf3` | `7a65493b` / `4cfde8fd` | now | <!-- dbx: lake=home hash=-- session=7a65493b-bbbb --> <!-- dbx: lake=lambda hash=-- session=4cfde8fd-cccc --> |
+| Crusoe | `0a931` | vx | `run('r')` | -- | -- | then | none |
 
 ## Shipments
 
-| direction | datablocks | what | size | dbx session | state | comment |
-|---|---|---|---|---|---|---|
-| Lambda → here | `Train:79fc7add`, `Clips:7a3917dc` | weights | 9 GB | `35c818c0` | done | |
+| direction | datablocks | dbx hash | what | size | dbx session | state | comment |
+|---|---|---|---|---|---|---|---|
+| Lambda → here | Train, Clips | `79fc7add`, `7a3917dc` | weights | 9 GB | `35c818c0` | done | |
+| here → Lambda | -- | -- | nothing | 0 | -- | proposed | |
 """
 
 
@@ -46,36 +47,36 @@ def by_text():
 
 def test_header():
     head, _, _ = by_text()
-    assert head == {"version": 1, "datalake": HOME, "datalakes": {"lambda": LAMBDA}, "anchor_prefix": "pkg."}
+    assert head == {"version": 2, "datalake": HOME, "datalakes": {"lambda": LAMBDA}, "anchor_prefix": "pkg."}
 
 
 def test_comments_hidden_and_full_values_used():
     _, shown, got = by_text()
     assert "dbx:" not in shown
-    assert got["2eb65a0e"] == ("datablock", "pkg.Eval", "2eb65a0e" + "1" * 56, LAMBDA)
+    assert got["2eb65a0e"] == ("pipeline", "2eb65a0e" + "1" * 56, LAMBDA)
     assert got["67388d86"] == ("session", "67388d86-aaaa", LAMBDA)
 
 
 def test_twins_each_their_own_lake():
     _, _, got = by_text()
-    assert got["c1b41cf3"] == ("datablock", "pkg.Eval", "c1b41cf3", HOME)  # hash=--: the prefix
+    assert got["c1b41cf3"] == ("pipeline", "c1b41cf3", HOME)  # hash=--: the prefix
     assert got["7a65493b"] == ("session", "7a65493b-bbbb", HOME)
     assert got["4cfde8fd"] == ("session", "4cfde8fd-cccc", LAMBDA)
 
 
-def test_shipments_class_hash():
+def test_shipments_classes_and_hashes_in_order():
     _, _, got = by_text()
-    assert got["Train:79fc7add"] == ("datablock", "pkg.Train", "79fc7add", HOME)
-    assert got["Clips:7a3917dc"] == ("datablock", "pkg.Clips", "7a3917dc", HOME)
+    assert got["79fc7add"] == ("datablock", "pkg.Train", "79fc7add", HOME)
+    assert got["7a3917dc"] == ("datablock", "pkg.Clips", "7a3917dc", HOME)
     assert got["35c818c0"] == ("session", "35c818c0", HOME)
 
 
 def test_no_links_without_values_or_header():
     _, _, got = by_text()
-    assert not any(k[0] == "datablock" and k[1] == "pkg.--" for k in got.values())
+    assert not any(k[1] in ("pkg.--", "--") for k in got.values())
     head, shown, links = dashboard.links(TEXT.split("-->", 1)[1])
     assert head is None and links == {}
-    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 1", "dbx-dashboard: 3"))
+    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 2", "dbx-dashboard: 3"))
     assert head["version"] == 3 and links == {}
 
 
@@ -83,7 +84,7 @@ def test_without_comment_a_cluster_names_its_lake():
     text = TEXT.replace(f"<!-- dbx: lake=lambda hash=2eb65a0e{'1' * 56} session=67388d86-aaaa -->", "")
     _, _, links = dashboard.links(text)
     got = {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
-    assert got["2eb65a0e"] == ("datablock", "pkg.Eval", "2eb65a0e", LAMBDA)
+    assert got["2eb65a0e"] == ("pipeline", "2eb65a0e", LAMBDA)
 
 
 def test_cli_needs_journal_and_a_file(tmp_path, monkeypatch):
@@ -165,17 +166,11 @@ def test_cli_datalake_from_dashboard(tmp_path, monkeypatch):
 
 def test_markdown_links_what_links_finds():
     head, shown, targets = dashboard.markdown(TEXT)
-    assert head["version"] == 1 and "<!--" not in shown and "dbx-dashboard" not in shown
+    assert head["version"] == 2 and "<!--" not in shown and "dbx-dashboard" not in shown
     got = {m[1]: targets[int(m[2])] for m in re.finditer(r"\[`([^`]*)`\]\(hyp:(\d+)\)", shown)}
     assert got == by_text()[2]
     _, with_comments, same = dashboard.markdown(TEXT, comments=True)
     assert "dbx: lake=lambda" in with_comments and same == targets
-
-
-def test_markdown_cuts_a_code_span_around_its_links():
-    text = TEXT.replace("`Train:79fc7add`, `Clips:7a3917dc`", "`Train:79fc7add, Clips:7a3917dc`")
-    _, shown, _ = dashboard.markdown(text)
-    assert re.search(r"\[`Train:79fc7add`\]\(hyp:\d+\)`,` \[`Clips:7a3917dc`\]\(hyp:\d+\)", shown)
 
 
 @pytest.fixture
@@ -231,7 +226,7 @@ def test_the_dashboard_fills_its_window_and_its_links_are_followed(journal_app, 
     window.sy = max(0, run.y - 40)
     side.draw(app.font, app.mono)
     click(side.handle, (window.body.x - round(window.sx) + run.x + run.w // 2, window.body.y - round(window.sy) + run.y + run.h // 2))
-    assert followed == [("datablock", "pkg.Eval", "2eb65a0e" + "1" * 56, LAMBDA)]
+    assert followed == [("pipeline", "2eb65a0e" + "1" * 56, LAMBDA)]
     side.close()
 
 
@@ -306,18 +301,19 @@ def test_a_datablocks_window_reads_a_lake_served_at_another_path(tmp_path):
 
 def test_a_column_title_links_its_tables_datablocks():
     _, shown, targets = dashboard.markdown(TEXT)
-    columns = {m[1]: targets[int(m[2])] for m in re.finditer(r"\[(hash|datablocks)\]\(hyp:(\d+)\)", shown)}
-    assert [k[2] for k in columns["hash"][2]] == ["2eb65a0e" + "1" * 56, "c1b41cf3"]
-    assert [k[1] for k in columns["datablocks"][2]] == ["pkg.Train", "pkg.Clips"]
+    columns = [targets[int(m[2])] for m in re.finditer(r"\[(dbx hash|datablocks)\]\(hyp:(\d+)\)", shown)]
+    assert [c[1] for c in columns] == ["dbx hash", "datablocks", "dbx hash"]
+    assert [k[1] for k in columns[0][2]] == ["2eb65a0e" + "1" * 56, "c1b41cf3"]
+    assert [k[1] for k in columns[1][2]] == ["pkg.Train", "pkg.Clips"] and columns[1][2] == columns[2][2]
 
 
 def test_hovering_a_hash_rings_its_points_and_a_title_all_of_its_columns(journal_app):
     app = journal_app
-    rows = [{"entrypaths": "['/l/pkg.Eval/version=1/2eb65a0e']"}, {"hash": "c1b41cf3ff"}, {"entrypaths": "['/l/pkg.Eval/x2eb65a0e']"}]
+    rows = [{"entrypaths": "['/l/pkg.Train/version=1/79fc7add']"}, {"hash": "7a3917dcff"}, {"entrypaths": "['/l/pkg.Train/x79fc7add']"}]
     app.snap = SimpleNamespace(points=[{"row": r} for r in rows])
-    hashes = dashboard.markdown(TEXT)[2]
-    one = next(k for k in hashes if k[0] == "datablock" and k[2].startswith("2eb65a0e"))
-    column = next(k for k in hashes if k[0] == "column" and k[1] == "hash")
+    links = dashboard.markdown(TEXT)[2]
+    one = next(k for k in links if k[0] == "datablock" and k[2] == "79fc7add")
+    column = next(k for k in links if k[0] == "column" and k[1] == "datablocks")
     assert app._points_of_([one]) == (0,)
     assert app._points_of_(column[2]) == (0, 1)
 
@@ -326,12 +322,12 @@ def test_a_title_clicked_filters_the_disk_to_its_datablocks(journal_app, monkeyp
     app, switched = journal_app, []
     app.filters = {"tag": "sc_"}
     monkeypatch.setattr(app, "switch", lambda anchor, filters: switched.append((anchor, filters)))
-    column = next(k for k in dashboard.markdown(TEXT)[2] if k[0] == "column" and k[1] == "hash")
+    column = next(k for k in dashboard.markdown(TEXT)[2] if k[0] == "column" and k[1] == "datablocks")
     app._filter_to_(column)
-    app.anchor = "pkg.Eval"
+    app.anchor = "pkg.Train"
     app._filter_to_(column)
-    assert switched == [(None, {"tag": "sc_", "entrypath": "/(2eb65a0e|c1b41cf3)"}),
-                        ("pkg.Eval", {"tag": "sc_", "hash": "^(2eb65a0e|c1b41cf3)"})]
+    assert switched == [(None, {"tag": "sc_", "entrypath": "/(79fc7add|7a3917dc)"}),
+                        ("pkg.Train", {"tag": "sc_", "hash": "^(79fc7add|7a3917dc)"})]
 
 
 def test_a_hash_clicked_again_brings_its_window_forward(journal_app, monkeypatch):
@@ -342,18 +338,6 @@ def test_a_hash_clicked_again_brings_its_window_forward(journal_app, monkeypatch
     app.viewers = [shown, other]
     app._follow_dashboard_(link)
     assert reads == [] and app.viewers == [other, shown]
-
-
-TEXT_2 = (TEXT.replace("dbx-dashboard: 1", "dbx-dashboard: 2").replace("| entrypoint | anchor |", "| entrypoint |")
-          .replace("| Eval |", "|").replace("| -- | -- | -- |", "| -- | -- |"))
-
-
-def test_version_2_links_a_jobs_pipeline():
-    _, _, targets = dashboard.markdown(TEXT_2)
-    jobs = next(k for k in targets if k[0] == "column" and k[1] == "hash")
-    assert jobs[2] == [("pipeline", "2eb65a0e" + "1" * 56, LAMBDA), ("pipeline", "c1b41cf3", HOME)]
-    assert ("datablock", "pkg.Train", "79fc7add", HOME) in targets, "the shipments' are datablocks still"
-    assert ("session", "67388d86-aaaa", LAMBDA) in targets
 
 
 def test_a_pipelines_hash_opens_its_point_rings_it_and_filters_to_it(journal_app, monkeypatch):
@@ -386,13 +370,21 @@ def test_a_pipeline_with_no_point_opens_from_the_journal(journal_app, monkeypatc
     assert app.viewers == [] and "not in the pipeline journal" in app.status
 
 
-def test_a_hash_column_may_be_titled_dbx_hash():
-    for text in (TEXT, TEXT_2):
-        _, shown, targets = dashboard.markdown(text.replace("| hash |", "| dbx hash |"))
-        assert "[dbx hash](hyp:" in shown
-        as_hash = dashboard.markdown(text)[2]
-        assert [k for k in targets if k[0] != "column"] == [k for k in as_hash if k[0] != "column"]
-        assert [k[2] for k in targets if k[0] == "column"] == [k[2] for k in as_hash if k[0] == "column"]
+def test_a_pipeline_not_in_the_disks_journal_is_read_from_its_jobs_datalake(journal_app, monkeypatch):
+    import pandas as pd
+    from hyp import dbxpipelines
+
+    app, reads = journal_app, []
+    app.journal = pd.DataFrame([{"hash": "ffff", "event": "create"}])
+    there = pd.DataFrame([{"hash": "c1b41cf3aa", "event": e, "datetime": d} for e, d in (("create", "1"), ("job:submit", "2"))])
+    pipejournal = SimpleNamespace(ANCHOR=".pipelines", read=lambda anchor, datalake, **kw: reads.append(datalake) or there)
+    dbx = SimpleNamespace(PipeJournal=pipejournal, default_storage_options=dict, default_datalake=lambda: HOME)
+    monkeypatch.setattr(dbxpipelines, "_dbx_", lambda: dbx)
+    monkeypatch.setattr(dbxpipelines, "entry", lambda r: SimpleNamespace(text="T", summary="s", extra={"row": dict(r)}))
+    app._follow_dashboard_(("pipeline", "c1b41cf3", LAMBDA))
+    assert reads == [LAMBDA] and app.viewers[-1].row["event"] == "job:submit", "its newest entry"
+    button = next(m for m in app.viewers[-1].menus if getattr(m, "label", "") == "among the pipelines")
+    assert not button.visible(), "it is not in the datalake shown"
 
 
 def test_hovering_in_the_run_loop_rings_the_point_though_the_disk_has_the_focus(journal_app, monkeypatch):
@@ -401,7 +393,7 @@ def test_hovering_in_the_run_loop_rings_the_point_though_the_disk_has_the_focus(
     import pygame
 
     app = journal_app
-    app.snap = SimpleNamespace(points=[{"row": {"entrypaths": "['/l/pkg.Eval/version=1/2eb65a0e']", "tag": "a:b"}}, {"row": {"tag": "c:d"}}],
+    app.snap = SimpleNamespace(points=[{"row": {"hash": "2eb65a0e" + "1" * 56, "tag": "a:b"}}, {"row": {"tag": "c:d"}}],
                                positions=np.array([0.1 + 0j, 0.5j]), neighbors=[[], []], summaries=["a", "b"], texts=["A", "B"], added=[])
     monkeypatch.setattr(app, "links", lambda: [])
     monkeypatch.setattr(app, "positions", lambda now: app.snap.positions)
@@ -425,7 +417,7 @@ def test_hovering_in_the_run_loop_rings_the_point_though_the_disk_has_the_focus(
         origin[:] = [x + window.body.x - round(window.sx) + r.x + 3, y + window.body.y - round(window.sy) + r.y + 3]
 
     monkeypatch.setattr(pygame.mouse, "get_pos", lambda desktop=False: tuple(origin) if desktop else (0, 0))
-    drawn, steps = [], iter(["hash", None, "2eb65a0e", None, "67388d86", None, "quit"])
+    drawn, steps = [], iter(["dbx hash", None, "2eb65a0e", None, "67388d86", None, "quit"])
     real = app.draw
     monkeypatch.setattr(app, "draw", lambda now: (drawn.append(app.highlighted), real(now)))
     seen = []
@@ -462,7 +454,7 @@ def test_the_mouse_is_not_in_a_side_window_the_disk_covers():
 
 
 def test_a_hashs_jobs_say_where_they_are():
-    text = TEXT_2.replace("| hash |", "| dbx hash |").replace("## Shipments", """## Queued
+    text = TEXT.replace("## Shipments", """## Queued
 
 | cluster | job | agent | entrypoint | dbx hash | dbx session | comment |
 |---|---|---|---|---|---|---|

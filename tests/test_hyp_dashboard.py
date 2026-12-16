@@ -31,6 +31,14 @@ anchor_prefix: pkg.
 """
 
 
+@pytest.fixture(autouse=True)
+def hyp_home(tmp_path, monkeypatch):
+    """~/.hyp a test's own: what hyp keeps there -- the filter history -- is not the user's."""
+    from hyp.app import Hyp
+
+    monkeypatch.setattr(Hyp, "HOME", str(tmp_path / ".hyp"))
+
+
 def by_text():
     head, shown, links = dashboard.links(TEXT)
     return head, shown, {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
@@ -385,3 +393,69 @@ def test_a_hash_column_may_be_titled_dbx_hash():
         as_hash = dashboard.markdown(text)[2]
         assert [k for k in targets if k[0] != "column"] == [k for k in as_hash if k[0] != "column"]
         assert [k[2] for k in targets if k[0] == "column"] == [k[2] for k in as_hash if k[0] == "column"]
+
+
+def test_hovering_in_the_run_loop_rings_the_point_though_the_disk_has_the_focus(journal_app, monkeypatch):
+    """No event of the dashboard's comes while the disk is in focus, and the mouse rests where it got to."""
+    import numpy as np
+    import pygame
+
+    app = journal_app
+    app.snap = SimpleNamespace(points=[{"row": {"entrypaths": "['/l/pkg.Eval/version=1/2eb65a0e']", "tag": "a:b"}}, {"row": {"tag": "c:d"}}],
+                               positions=np.array([0.1 + 0j, 0.5j]), neighbors=[[], []], summaries=["a", "b"], texts=["A", "B"], added=[])
+    monkeypatch.setattr(app, "links", lambda: [])
+    monkeypatch.setattr(app, "positions", lambda now: app.snap.positions)
+    app._toggle_dashboard_()
+    side = app.dashboard_window
+    side.draw(app.font, app.mono)
+    window = side.viewer.window
+    runs = {}
+    for r in window._laid_.runs:
+        runs.setdefault(r.text, r)
+    origin = [0, 0]
+    main = pygame.Window.from_display_module()
+    main.position = (-5000, 0)  # beside it
+    monkeypatch.setattr(app, "raise_window", lambda: None)
+
+    def over(text):
+        r = runs[text]
+        window.sy = r.y - 40
+        window._clamp_()  # as the drawing will
+        x, y = side.window.position
+        origin[:] = [x + window.body.x - round(window.sx) + r.x + 3, y + window.body.y - round(window.sy) + r.y + 3]
+
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda desktop=False: tuple(origin) if desktop else (0, 0))
+    drawn, steps = [], iter(["hash", None, "2eb65a0e", None, "67388d86", None, "quit"])
+    real = app.draw
+    monkeypatch.setattr(app, "draw", lambda now: (drawn.append(app.highlighted), real(now)))
+    seen = []
+
+    def events():
+        step = next(steps)
+        if step is None:
+            seen.append((drawn[-1], window.sub))
+        elif step == "quit":
+            return [pygame.event.Event(pygame.QUIT)]
+        else:
+            over(step)
+        return []
+
+    monkeypatch.setattr(pygame.event, "get", events)
+    monkeypatch.setattr(pygame, "quit", lambda: None)
+    app.run()
+    assert seen[0] == ((0,), "1 on the disk, of 2 named here")
+    assert seen[1] == ((0,), "1 on the disk, of 1 named here")
+    assert seen[2] == ((), " "), "a session is no point"
+    side.close()
+
+
+def test_the_mouse_is_not_in_a_side_window_the_disk_covers():
+    pytest.importorskip("pygame", reason="hyp is the [hyp] extra")
+    from hyp.app import SideWindow
+
+    side, main = SideWindow("d", None, (100, 100)), SimpleNamespace(position=(50, 0), size=(100, 100))
+    assert not side.under((10, 10), main), "not open"
+    side.window = SimpleNamespace(position=(0, 0), size=(100, 100), focused=False)
+    assert side.under((10, 10), main) and not side.under((60, 10), main) and not side.under((300, 10), main)
+    side.window.focused = True
+    assert side.under((60, 10), main), "in front"

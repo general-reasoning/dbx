@@ -20,11 +20,14 @@ without a protocol, and are read through the protocol and host of the row's
 """
 
 import ast
+import json
+import os
 import posixpath
 import pprint
 import re
 import shlex
 import threading
+import time
 import traceback
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -961,6 +964,7 @@ def exec_entry(row, lake):
 # either, starting with a dot.
 PIPELINES = ".pipelines"
 EXEC = ".exec"
+FILTERS_KEPT = 20  # how many filters applied before are kept, the newest
 
 
 class _DataViewer_(DocViewer):
@@ -1082,6 +1086,27 @@ def parse_filters(text):
 
 def format_filters(filters):
     return ", ".join(f"{k}={v}" for k, v in (filters or {}).items())
+
+
+def filter_history(path):
+    """The filters applied before, as `format_filters` writes them, newest first, from *path*; none where there is no such file, or it is no list."""
+    try:
+        with open(path) as f:
+            said = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [t for t in said if isinstance(t, str)][:FILTERS_KEPT] if isinstance(said, list) else []
+
+
+def keep_filter(path, text):
+    """Put the filter *text* first in the history at *path*, once, its oldest past FILTERS_KEPT let go."""
+    if not text:
+        return
+    kept = [text, *(t for t in filter_history(path) if t != text)][:FILTERS_KEPT]  # read anew: another hyp may have added to it
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(f"{path}.{os.getpid()}", "w") as f:
+        json.dump(kept, f, indent=1)
+    os.replace(f.name, path)
 
 
 def journal_entries(n_workers=16):
@@ -2160,7 +2185,8 @@ class HypDbxJournal(Hyp):
         self.settings.setdefault(TOPIC_DOCS, False)
         self.journal_menu = Dropdown(self._journal_label_(), self._journal_items_, self._pick_journal_, empty="no anchors")
         self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key~=not this, ...",
-                                      text=format_filters(self.filters))
+                                      text=format_filters(self.filters), history=lambda: filter_history(self._filters_path_()))
+        self._keep_filter_()  # --filter's
         # Set before the pipelines are picked from the journal menu, it is what they are read with.
         self.entrypoints_menu = Dropdown(self._entrypoints_label_(), self._entrypoints_items_, self._pick_entrypoints_)
         # Right to left from points: the journal, its filter, which pipelines, then whether tags are shown in full.
@@ -2250,11 +2276,21 @@ class HypDbxJournal(Hyp):
         if self.anchor is None:
             self.switch(None, self.filters)
 
+    def _filters_path_(self):
+        return os.path.join(self.HOME, "filters.json")
+
+    def _keep_filter_(self):
+        """The filters in force, kept in the history; where they cannot be, the status line says so."""
+        try:
+            keep_filter(self._filters_path_(), format_filters(self.filters))
+        except OSError as e:
+            self.error, self.error_at = f"filter history not kept: {e}", time.monotonic()
+
     def _apply_filter_(self, text):
         try:
             filters = parse_filters(text)
         except ValueError as e:
-            self.error, self.error_at = f"filter: {e}", __import__("time").monotonic()
+            self.error, self.error_at = f"filter: {e}", time.monotonic()
             return
         self.switch(self.anchor, filters)
 
@@ -2270,6 +2306,7 @@ class HypDbxJournal(Hyp):
         same = opened is not None and anchor == self.anchor and str(getattr(opened, "root", "")) == data
         self.anchor, self.filters = anchor, dict(filters or {})
         self.filter_field.text = self.filter_field.committed = format_filters(self.filters)
+        self._keep_filter_()
         self.journal_menu.label = self._journal_label_()
         self._titled_()
         self.viewers, self.popup, self.snap, self.tween = [], None, None, None
@@ -2411,7 +2448,9 @@ class HypDbxJournal(Hyp):
             match=lambda k: self._is_entry_(k, viewer.row),
         )
         roots = Dropdown("constructed entry datablocks", lambda: self._entrypoints_(viewer.row), lambda p: self._open_entrypoint_(viewer.row, p, viewer.title_color),
-                         empty="none constructed", **self._copies_anchorkey_(viewer.row))
+                         empty="none constructed",
+                         enabled=lambda: self._entrypoints_(viewer.row) != [],  # dimmed for none; not while they are read
+                         **self._copies_anchorkey_(viewer.row))
         # The datablocks journaled under the pipeline's session -- as an entry datablock's window lists them -- each opened as one.
         session = Dropdown(
             "session datablocks",
@@ -2511,11 +2550,18 @@ class HypDbxJournal(Hyp):
 
         def hover(href):
             link = target(href)
-            self.highlighted = () if link is None else self._points_of_(link[2] if link[0] == "column" else [link])
+            links = [] if link is None else link[2] if link[0] == "column" else [link]
+            self.highlighted = self._points_of_(links)
+            named = {k[:-1] for k in links if k[0] != "session"}
+            # Under the title, whose line is always there: one that came and went would move the links from under the mouse.
+            window.window.sub = window.said if not named else \
+                f"{len(self.highlighted)} on the disk, of {len(named)} named here" if self.highlighted else \
+                "not on the disk: filtered out, not created yet, or not of the journal shown"
 
         toggle = Button("[ ]  row comments", flip)
         window = _DashboardViewer_(f"dashboard · {path}", toggle)
         window.show = show
+        window.said = window.window.sub = " "  # what `_say_` said last
         window.window.on_link = follow
         window.window.on_hover = hover
         return window
@@ -2673,7 +2719,8 @@ class HypDbxJournal(Hyp):
         if not failed:
             self.status = text
         if self.dashboard_window is not None:
-            self.dashboard_window.viewer.window.sub = "" if text == "ready" else text
+            viewer = self.dashboard_window.viewer
+            viewer.said = viewer.window.sub = " " if text == "ready" else text
 
     # Helpers -----------------------------------------------------------------
 

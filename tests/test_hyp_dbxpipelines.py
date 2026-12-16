@@ -16,6 +16,14 @@ from hyp.store import Store
 from test_hyp_engine import EchoSummarizer, quiet
 
 
+@pytest.fixture(autouse=True)
+def hyp_home(tmp_path, monkeypatch):
+    """~/.hyp a test's own: what hyp keeps there -- the filter history -- is not the user's."""
+    from hyp.app import Hyp
+
+    monkeypatch.setattr(Hyp, "HOME", str(tmp_path / ".hyp"))
+
+
 def write_run(lake, anchor, key, i, spec, signature=None, inline=False, **columns):
     """One pipeline journal entry, laid out as dbx's PipeJournal writes it: *inline*, its spec, signature and cite in it, as since 2026-11-03; else in side files.
 
@@ -2433,3 +2441,71 @@ def test_a_key_ending_in_a_tilde_keeps_what_does_not_match():
     df = pd.DataFrame({"tag": ["sc_qa:x", "sc_vqa:y", "other"], "event": ["create"] * 3})
     assert list(filter_journal_frame(df, **dbxpipelines.parse_filters("tag=sc_, tag~=sc_qa"))["tag"]) == ["sc_vqa:y"]
     assert len(filter_journal_frame(df, **{"nope~": "x"})) == 3, "a column not there drops none"
+
+
+def test_filters_are_kept_newest_first_once_each_and_only_so_many(tmp_path):
+    path = str(tmp_path / "h" / "filters.json")
+    assert dbxpipelines.filter_history(path) == []
+    for i in range(dbxpipelines.FILTERS_KEPT + 5):
+        dbxpipelines.keep_filter(path, f"tag={i}")
+    dbxpipelines.keep_filter(path, "tag=10")
+    dbxpipelines.keep_filter(path, "")
+    kept = dbxpipelines.filter_history(path)
+    assert kept[:2] == ["tag=10", f"tag={dbxpipelines.FILTERS_KEPT + 4}"]
+    assert len(kept) == dbxpipelines.FILTERS_KEPT and kept.count("tag=10") == 1
+
+
+def test_an_earlier_filter_is_picked_under_the_field(pipelines_app, monkeypatch):
+    import pygame
+
+    app, applied = pipelines_app, []
+    for text in ("event=note", "tag=sc_qa", "tag=sc_wm"):
+        dbxpipelines.keep_filter(app._filters_path_(), text)
+    field = app.filter_field
+    monkeypatch.setattr(field, "on_submit", applied.append)
+    surf, font = app.screen, app.small
+
+    def edit():
+        field.draw_button(surf, font, 400, 10, (200, 200, 200))
+        field.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=field.button.center))
+        field.draw_list(surf, font)
+
+    def key(k):
+        field.handle(pygame.event.Event(pygame.KEYDOWN, key=k, mod=0, unicode=""))
+
+    edit()
+    assert field.offered() == ["tag=sc_wm", "tag=sc_qa", "event=note"]
+    field.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(field.list.x + 5, field.list.y + field._row_h + 3)))
+    assert applied == ["tag=sc_qa"] and not field.editing
+    edit()
+    assert field.offered() == ["tag=sc_wm", "event=note"], "not the one in force"
+    key(pygame.K_DOWN), key(pygame.K_DOWN), key(pygame.K_RETURN)
+    assert applied[-1] == "event=note"
+    edit()
+    field.text, field.cursor = "", 0
+    field.handle(pygame.event.Event(pygame.TEXTINPUT, text="wm"))
+    assert field.offered() == ["tag=sc_wm"]
+    key(pygame.K_TAB)
+    assert field.text == "tag=sc_wm" and field.editing, "in the field, to edit"
+
+
+def test_a_filter_applied_is_kept(pipelines_app, monkeypatch):
+    app = pipelines_app
+    app.engine = SimpleNamespace(store=None)
+    monkeypatch.setattr(dbxpipelines, "corpus_dir", lambda anchor=None: "/c")
+    monkeypatch.setattr(dbxpipelines, "journal_source", lambda *a: None)
+    monkeypatch.setattr(app.worker, "submit", lambda fn: None)
+    app.filter_field.on_submit("tag=sc_, tag~=sc_q")
+    assert dbxpipelines.filter_history(app._filters_path_()) == ["tag=sc_, tag~=sc_q"]
+
+
+def test_the_constructed_menu_is_dimmed_for_a_pipeline_with_none(pipelines_app):
+    app = pipelines_app
+    row = app.snap.points[0]["row"]
+    app._open_pipeline_(row, None, "train", "t")
+    menu = next(m for m in app.viewers[0].menus if getattr(m, "label", "") == "constructed entry datablocks")
+    assert menu.enabled()
+    app.constructed = None
+    assert menu.enabled(), "still read: it says so"
+    app.constructed = {}
+    assert not menu.enabled()

@@ -1186,6 +1186,7 @@ class DocWindow:
 
     def set_doc(self, doc):
         self.doc, self.sx, self.sy = doc, 0, 0
+        self._hovered_ = None  # its links are others now: found again as it is drawn
         self.anchor = self.cursor = None
 
     def pin_heading(self, text, n):

@@ -12,6 +12,9 @@ import os
 import pickle
 import time
 from dataclasses import dataclass
+from typing import Annotated
+
+import typing_extensions
 
 import pandas as pd
 import pytest
@@ -1289,6 +1292,45 @@ def test_a_classs_doc_is_journaled_and_out_of_the_hash(tmp_path, monkeypatch):
     entry = documented.buildjournal(event='build:end').get(0)
     assert entry.doc == 'one output, said by its class' and entry.pretty.DOC == entry.doc
     assert entry.pretty.to_dict()['doc'] == entry.doc
+
+
+class Documented(Datablock):
+    TOPICS = {'output': 'output.txt'}
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        x: Annotated[int, dbx.Doc("how many, never a str")] = 1
+        y: Annotated[str, typing_extensions.Doc("a name")] = 'a'
+        z: int = 0
+
+    def __build__(self):
+        with open(self.path('output', ensure_dirpath=True), 'w') as f:
+            f.write('data')
+
+
+class Undocumented(Datablock):
+    TOPICS = {'output': 'output.txt'}
+
+    @dataclass
+    class VAR(Datablock.VAR):
+        x: int = 1
+        y: str = 'a'
+        z: int = 0
+
+
+def test_a_vars_docs_are_its_annotations_journaled_and_out_of_the_hash(tmp_path):
+    """`Annotated[int, Doc(...)]` documents a VAR field: in its entries, beside its value in hyp, never in its hash."""
+    assert dbx.var_docs(Documented.VAR) == {'x': 'how many, never a str', 'y': 'a name'}
+    assert dbx.var_types(Documented.VAR) == {'x': int, 'y': str, 'z': int}
+    documented = Documented(datalake=str(tmp_path), spec={'x': '2'})
+    assert "'x': 2" in documented.signaturestr(), "a doc saying str does not stop '2' becoming 2"
+    plain = Undocumented(datalake=str(tmp_path), spec={'x': 2})
+    assert plain.identitystr().replace('Undocumented', 'Documented') == documented.identitystr()
+    assert plain.signaturestr().replace('Undocumented', 'Documented') == documented.signaturestr()
+    documented.build()
+    entry = documented.buildjournal(event='build:end').get(0)
+    assert entry.pretty.var_docs() == {'x': 'how many, never a str', 'y': 'a name'}
+    assert Built(datalake=str(tmp_path)).build().buildjournal(event='build:end').get(0).pretty.var_docs() == {}
 
 def test_a_frame_with_the_old_entry_path_is_read_under_journal_entry_path():
     import pandas as pd

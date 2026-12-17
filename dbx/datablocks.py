@@ -45,6 +45,7 @@ import tarfile
 import tempfile
 import types
 import threading
+import typing
 from typing import Callable, Optional, Union
 import uuid
 import warnings
@@ -558,6 +559,62 @@ def _map_var_datablocks_(key, value, fn):
         return {k: _map_var_datablocks_(f"{key}[{k!r}]", v, fn) for k, v in value.items()}
     mapped = [_map_var_datablocks_(f"{key}[{i}]", v, fn) for i, v in enumerate(value)]
     return tuple(mapped) if isinstance(value, tuple) else mapped
+
+
+@dataclass(frozen=True)
+class Doc:
+    """A VAR field's documentation, as an annotation's extra: `x: Annotated[int, Doc("what x is")] = 1`.
+
+    `var_docs` reads it, the journal records it (`vardocs`), and hyp shows it beside the field's value;
+    no identity holds it. `typing_extensions.Doc`, which this mirrors, is taken as well.
+    """
+    documentation: str
+
+
+def _is_doc_(extra) -> bool:
+    """Whether an `Annotated` extra is a `Doc`: dbx's, or `typing_extensions`' of the same shape."""
+    return type(extra).__name__ == 'Doc' and isinstance(getattr(extra, 'documentation', None), str)
+
+
+def var_types(var) -> dict:
+    """`{field: its type}` of the dataclass *var* -- a VAR class or instance -- without its `Annotated` docs.
+
+    By `typing.get_type_hints`, which also evaluates annotations written as strings; a field whose
+    annotation does not evaluate keeps what the dataclass recorded, its `Annotated` unwrapped.
+    """
+    var = var if isinstance(var, type) else type(var)
+    hints = _var_hints_(var, False) or {}
+    return {f.name: hints.get(f.name, _unannotated_(f.type)) for f in fields(var)}
+
+
+def var_docs(var) -> dict:
+    """`{field: doc}` of the dataclass *var* -- a VAR class or instance -- for each field annotated with a `Doc`.
+
+    A field's doc is the `Doc` of its annotation, `Annotated[int, Doc("...")]`, the innermost class's
+    where a subclass redeclares the field. Documentation: no identity holds it.
+    """
+    var = var if isinstance(var, type) else type(var)
+    hints = _var_hints_(var, True) or {f.name: f.type for f in fields(var)}
+    out = {}
+    for f in fields(var):
+        doc = next((m.documentation for m in getattr(hints.get(f.name), '__metadata__', ()) if _is_doc_(m)), None)
+        if doc is not None:
+            out[f.name] = doc
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def _var_hints_(var: type, extras: bool) -> dict | None:
+    """`typing.get_type_hints` of the VAR class *var*, with its `Annotated` extras or without; None where they do not evaluate."""
+    try:
+        return typing.get_type_hints(var, include_extras=extras)
+    except Exception:
+        return None
+
+
+def _unannotated_(annotation):
+    """*annotation* without its `Annotated[...]` extras: `Annotated[int, Doc('...')]` is `int`."""
+    return typing.get_args(annotation)[0] if typing.get_origin(annotation) is typing.Annotated else annotation
 
 
 def _var_field_(path) -> str:
@@ -2023,7 +2080,7 @@ class Datablock:
         'hash', 'code', 'tree', 'pipeline', 'session', 'id',
         'datetime', 'build:start:datetime', 'build:end:datetime',
         'version', 'dbx_version', 'revision',
-        'datalake', 'anchor', 'doc', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
+        'datalake', 'anchor', 'doc', 'vardocs', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
         'topics', 'paths', 'slices', 'note',
         'manifest', 'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'identity',
         'env', 'python', 'host', 'gitrepo', 'wrkrepo', 'journal_entry_path', 'event',
@@ -7079,7 +7136,7 @@ class Datablock:
                     evaluated = None
                 out[out_key] = nested_identity(evaluated) if isinstance(evaluated, Datablock) else raw
             else:
-                out[out_key] = self._coerce_to_annotation_(value, fields[k].type)
+                out[out_key] = self._coerce_to_annotation_(value, var_types(self.VAR)[k])
         if moves or deep_omit:
             out = self._restructured_specdict_(out, renames, moves, deep_omit, legacy)
         return out
@@ -9122,7 +9179,7 @@ class Datablock:
             # An entry of a nested datablock's spec: compared as given, since the
             # annotation it would be coerced toward is the nested class's.
             return value
-        return self._coerce_to_annotation_(value, self.VAR.__dataclass_fields__[key].type)
+        return self._coerce_to_annotation_(value, var_types(self.VAR)[key])
 
     @staticmethod
     def _spec_entry_(typed: dict, key: str):

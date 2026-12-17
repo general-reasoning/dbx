@@ -343,6 +343,12 @@ TOPICS = {
   spelling out an inherited VAR: a datablock's identity follows them, so check
   its hash is unchanged (sctx, 2026-11-18: every pipeline and QA datablock VAR,
   no hash moved).
+- **Document a VAR field with `Annotated[type, dbx.Doc("...")]`**, not a comment
+  over it: `split: Annotated[str, dbx.Doc("the scenery split to represent")] = 'val'`.
+  `dbx.var_docs` reads it, every journal entry records it (`vardocs`), and hyp
+  shows it beside the field's value in the spec. Like `doc=`, it reaches no
+  identity: reword it freely. `typing_extensions.Doc` works too. A comment
+  over a group of fields, naming the datablock they feed, stays a comment.
 - **One entry per line** when a declaration does not fit on one: each key of a
   DATADICT, each column of a DATAFRAME, each child, `over=` and `doc=` of a
   DATADIR on its own line, aligned under the first (python-style).

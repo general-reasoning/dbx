@@ -441,6 +441,31 @@ def documented_topics(text, docs):
     return _nested_topics_(text, documented, docs)
 
 
+def with_var_docs(text, docs, *, under=None, indent="    "):
+    """*text*, a dict laid out by `dict_lines`, each of *docs*' fields followed by `  # its doc`: dbx's VAR `Doc`s, `vardocs`.
+
+    The fields are the dict's own keys -- or, *under* a key, that key's dict's -- as a manifest holds the spec.
+    """
+    lines, depth = text.split("\n"), 1
+    if under is not None:
+        at = next((i for i, ln in enumerate(lines) if ln == f"{indent}{under!r}: {{"), None)
+        if at is None:
+            return text
+        depth, end = 2, next((i for i in range(at + 1, len(lines)) if lines[i] == f"{indent}}}" or lines[i] == f"{indent}}},"), len(lines))
+        span = range(at + 1, end)
+    else:
+        span = range(len(lines))
+    pad = indent * depth
+    for i in span:
+        ln = lines[i]
+        if not ln.startswith(pad) or ln[len(pad) : len(pad) + 1] in (" ", ""):
+            continue
+        name = next((f for f in docs if ln[len(pad) :].startswith(f"{f!r}:")), None)
+        if name is not None:
+            lines[i] = f"{ln}  # {' '.join(str(docs[name]).split())}"
+    return "\n".join(lines)
+
+
 def topic_docs(topics_text):
     """`{path: marker text, documented}` of a `topics` column as an entry records it -- `doc=` and `over=` included."""
     from dbx.datablocks import is_topicmarker, literal_topics, render_topics  # dbx, as hyp imports it: when a datablock is read
@@ -924,6 +949,13 @@ def entry(row):
         note = t[0]
     compact = {c: text for c, (_, text) in read.items()}
     lake = recorded_lake(row)
+    # The VAR fields' docs, beside their values in the spec -- the manifest's, where it holds the spec.
+    docs = yaml.safe_load(row["vardocs"]) if isinstance(row.get("vardocs"), str) else None
+    if isinstance(docs, dict) and docs and ("manifest" in sides or "spec" in sides):
+        hidden.add("vardocs")  # shown beside the values instead
+        for c, under in (("manifest", "spec"), ("spec", None)):
+            if c in sides:
+                sides[c] = with_var_docs(sides[c], docs, under=under)
 
     def shown(c):
         v = row[c]

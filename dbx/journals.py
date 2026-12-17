@@ -2285,6 +2285,7 @@ class Pretty:
             'hash', 'code', 'version', 'revision', 'gitrepo', 'datalake',
             'anchor', 'tag', 'description', 'key', 'keyby', 'tree', 'session', 'id')}
         d['doc'] = self.DOC
+        d['vardocs'] = self.var_docs()
         d['note'] = self.note()
         d['spec'], d['ops'] = self.spec, self.ops
         # The TEXT of each rendering, not the path of the file it was written to.
@@ -2346,6 +2347,11 @@ class Pretty:
         Named for `Datablock.DOC`, recorded in the entry as `doc`.
         """
         return BuildJournalEntry.column(self._entry, 'doc')
+
+    def var_docs(self) -> dict:
+        """`{field: doc}` of the datablock's VAR as its `Doc`s said when this entry was written (`datablocks.var_docs`); empty for none."""
+        text = BuildJournalEntry.column(self._entry, 'vardocs')
+        return dict(yaml.safe_load(text) or {}) if isinstance(text, str) else {}
 
     @property
     def hash(self):
@@ -3890,7 +3896,7 @@ class BuildJournal:
                                          'build:start:datetime': dblk._build_start_dt,
                                          'build:end:datetime': dblk._build_end_dt,
                                          **{k: record[k] for k in ('version', 'dbx_version', 'revision', 'datalake',
-                                                              'anchor', 'doc', 'hash', 'keyby', 'key',
+                                                              'anchor', 'doc', 'vardocs', 'hash', 'keyby', 'key',
                                                               'anchorkeypath', 'code', 'tree', 'pipeline')},
                                          'session': dj.session,
                                          'id': entry_id,
@@ -4277,8 +4283,8 @@ class BuildJournal:
 
     # What an entry records of its datablock (`_datablock_record_`'s columns, and the repo it came from): what
     # `write_as` copies from an entry to the next one it writes.
-    _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'doc', 'hash', 'keyby',
-                           'key', 'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
+    _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'doc', 'vardocs', 'hash',
+                           'keyby', 'key', 'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
                            'slices', 'manifest', 'spec', 'ops', 'quote', 'cite', 'signature', 'identity', 'repr')
     # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
     # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
@@ -4371,6 +4377,8 @@ class BuildJournal:
                 'datalake': nfs.url(dblk.datalake),
                 'anchor': dblk.anchor,
                 'doc': dblk.DOC,
+                # Its VAR fields' `Doc`s, `{field: doc}`; None for none.
+                'vardocs': _yaml_text_(docs, sort_keys=False) if (docs := datablocks.var_docs(dblk.VAR)) else None,
                 'hash': dblk.hash,
                 'keyby': dblk.keyby,
                 'key': dblk.key,

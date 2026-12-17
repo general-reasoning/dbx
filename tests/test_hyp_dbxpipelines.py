@@ -591,6 +591,18 @@ def test_the_doc_is_right_under_the_anchor():
     lines = dbxpipelines.entry(row).text.split("\n")
     assert lines[0].split()[0] == "anchor" and lines[1].split(maxsplit=1) == ["doc", "what T is"]
 
+
+def test_a_vars_docs_are_beside_their_values_in_the_spec_or_the_manifests():
+    row = {"anchor": "pkg.T", "datetime": "2026-10-12T20-54-57.071615", "vardocs": "n: how many\nm: the map\n",
+           "manifest": "anchor: pkg.T\nspec:\n  n: 1\n  m:\n    n: 2\n  k: 3\n"}
+    lines = dbxpipelines.entry(row).text.split("\n")
+    assert "        'n': 1,  # how many" in lines and "        'm': {  # the map" in lines
+    assert "            'n': 2" in lines and "        'k': 3" in lines, "a nested key or an undocumented one, as it was"
+    assert not any(ln.startswith("vardocs") for ln in lines), "shown beside the values, not as a row"
+    row.pop("manifest")
+    row["spec"] = "n: 1\n"
+    assert "    'n': 1  # how many" in dbxpipelines.entry(row).text.split("\n")
+
 def test_reload_picks_up_new_pipelines_and_lays_out_afresh(tmp_path, monkeypatch):
     from hyp import layout
 

@@ -584,6 +584,12 @@ def test_note_follows_slices_and_dfn_follows_cite_deslashed(tmp_path):
     assert dfn[0] == "table: '$pkg.T(spec={'n': 1})'", "shown deslashed"
 
 
+
+def test_the_doc_is_right_under_the_anchor():
+    row = {"tag": "pkg.t", "doc": "what T is", "anchor": "pkg.T", "datetime": "2026-10-12T20-54-57.071615"}
+    lines = dbxpipelines.entry(row).text.split("\n")
+    assert lines[0].split()[0] == "anchor" and lines[1].split(maxsplit=1) == ["doc", "what T is"]
+
 def test_reload_picks_up_new_pipelines_and_lays_out_afresh(tmp_path, monkeypatch):
     from hyp import layout
 

@@ -47,7 +47,7 @@ from .thinkview import FONTS, DocViewer, MarkdownDoc, Message
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
-HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "entrypaths")
+HEAD_COLUMNS = ("anchor", "doc", "tag", "description", "key", "event", "datetime", "entrypaths")
 TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
 # Columns holding what the datablock recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,

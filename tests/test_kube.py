@@ -804,6 +804,13 @@ class TestWatching:
         row = cluster.jobs(status='all').iloc[0]
         assert (row['n_gpus'], row['n_pods']) == (24, 3)
 
+    def test_a_jobs_priority_is_its_kueue_class(self, cluster, kubectl):
+        cluster.submit('true')
+        assert cluster.jobs(status='all').iloc[0]['priority'] == cluster.priority     # the cluster's default
+        cluster.submit('true', priority='high-priority')
+        kubectl.created[0]['metadata']['labels'].pop('kueue.x-k8s.io/priority-class')
+        assert sorted(cluster.jobs(status='all')['priority'].fillna('')) == ['', 'high-priority']
+
     def test_jobs_are_everyones_or_one_users_or_mine(self, cluster, kubectl, monkeypatch):
         cluster.submit('true')
         cluster.user = 'someone-else'

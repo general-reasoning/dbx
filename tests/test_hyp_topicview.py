@@ -103,29 +103,44 @@ def test_a_doc_viewer_draws_below_the_header_of_the_one_it_was_opened_over(entry
 
 
 class PerRecording(Datablock):
-    TOPICS = {'gradients': DATADIR(DATADICT('{recording}.npz', saliency='float32[R,T]', base='str[R]'),
-                                   {'shares': (DATADICT('{recording}.npz', g='float32[R]'),)},
-                                   over={'recording': 'the recordings'})}
+    TOPICS = {'gradients': DATADIR(DATADICT('{recording}.npz', saliency='ndarray'), DATADICT('shares.yaml', n='int'))}
 
     def __build__(self):
         root = self.path('gradients', ensure_dirpath=True)
-        os.makedirs(os.path.join(root, 'shares'), exist_ok=True)
-        for r in ('r1', 'r2'):
-            np.savez(os.path.join(root, f'{r}.npz'), base=np.array(['a', 'b']), saliency=np.ones((2, 20), dtype='float32'))
-            np.savez(os.path.join(root, 'shares', f'{r}.npz'), g=np.arange(3.0))
+        os.makedirs(root, exist_ok=True)
+        for recording in ('r1', 'r2'):
+            np.savez(os.path.join(root, f'{recording}.npz'), saliency=np.arange(3.0))
+        with open(os.path.join(root, 'shares.yaml'), 'w') as f:
+            yaml.safe_dump({'n': 2}, f)
 
 
-def test_a_datadict_of_a_file_each_lists_its_files_and_lays_out_each_by_its_schema(tmp_path):
+def test_a_patterns_files_are_each_found_once_listed_and_laid_out_by_the_patterns_name(tmp_path):
     dblk = PerRecording(datalake=str(tmp_path))
     dblk.build()
     entry = dblk.buildjournal(event='build:end').get(0)
-    names = [name for name, _, _ in topicview.datadicts(entry)]
-    assert names == ['gradients/{recording}.npz', 'gradients/shares/{recording}.npz']
-    files = topicview.matching(entry, names[0])
-    assert [n for n, _ in files] == ['r1.npz', 'r2.npz'], "not the shares/ ones"
-    shares = topicview.matching(entry, names[1])
-    assert [n for n, _ in shares] == ['r1.npz', 'r2.npz'] and all('/shares/' in p for _, p in shares)
-    text, images = topicview.file_document(entry, files[1][1], names[0])
-    assert text.startswith('## r2.npz') and 'Not read' not in text and images
-    whole, _ = topicview.document(entry)
-    assert 'Not read' not in whole and 'pick one' in whole
+    assert [n for n, _, _ in topicview.datadicts(entry)] == ['gradients/{recording}.npz', 'gradients/shares.yaml']
+    found = topicview.datadicts(entry, entry.pretty._fs_(entry))
+    assert [n for n, _, _ in found] == ['gradients/r1.npz', 'gradients/r2.npz', 'gradients/shares.yaml']
+    assert all(os.path.isfile(path) for _, path, _ in found)
+    text, _ = topicview.document(entry, ('gradients/{recording}.npz',))
+    assert '## gradients/r1.npz' in text and '## gradients/r2.npz' in text and 'shares' not in text
+
+
+class InSubdirs(Datablock):
+    TOPICS = {'grads': DATADIR({'shares': (DATADICT('{r}.npz', g='ndarray'),)})}
+
+    def __build__(self):
+        root = os.path.join(self.path('grads', ensure_dirpath=True), 'shares')
+        os.makedirs(root, exist_ok=True)
+        for r in ('r1', 'r2'):
+            np.savez(os.path.join(root, f'{r}.npz'), g=np.arange(20.0))
+
+
+def test_a_datadict_in_a_subdirectory_of_a_datadir_is_found(tmp_path):
+    """A DATADIR keeps a subdirectory as `(name, children)`, not the dict it was declared as."""
+    dblk = InSubdirs(datalake=str(tmp_path))
+    dblk.build()
+    entry = dblk.buildjournal(event='build:end').get(0)
+    assert [name for name, _, _ in topicview.datadicts(entry)] == ['grads/shares/{r}.npz']
+    text, _ = topicview.document(entry)
+    assert 'r1.npz' in text and 'r2.npz' in text and 'Not read' not in text

@@ -2023,7 +2023,7 @@ class Datablock:
         'hash', 'code', 'tree', 'pipeline', 'session', 'id',
         'datetime', 'build:start:datetime', 'build:end:datetime',
         'version', 'dbx_version', 'revision',
-        'datalake', 'anchor', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
+        'datalake', 'anchor', 'doc', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
         'topics', 'paths', 'slices', 'note',
         'manifest', 'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'identity',
         'env', 'python', 'host', 'gitrepo', 'wrkrepo', 'journal_entry_path', 'event',
@@ -2804,6 +2804,10 @@ class Datablock:
     # How a copy's note names the topics it skipped, after the source: what `_copied_topics_` reads back from a
     # partial copy journaled before its entries named the topics copied.
     _COPY_SKIPPED_ = '; skipped, not at the source: '
+
+    # What the class is, in words: recorded as each entry's `doc`, which hyp shows right under the anchor.
+    # A subclass says its own; it is no part of the hash.
+    DOC: str = "Datablock"
 
     ### anchorage: begin
     # The anchor every instance of this class is stored under, unless it is

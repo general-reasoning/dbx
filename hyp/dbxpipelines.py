@@ -49,7 +49,7 @@ from .thinkview import FONTS, DocViewer, MarkdownDoc, Message
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
-HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "entrypaths")
+HEAD_COLUMNS = ("anchor", "doc", "tag", "description", "key", "event", "datetime", "entrypaths")
 TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
 # Columns holding what the datablock recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
@@ -86,8 +86,6 @@ CUT_LINE = re.compile(r"^… cut short at [\d,]+ characters -- click here, or pi
 CUT = "\0cut"
 # What a `view` item for a DATADIR of pictures and videos is tagged with, to pick a file of it from: a name no topic has.
 MEDIA = "\0media"
-# What a `view` item for a DATADICT whose name is a pattern -- a file each -- is tagged with, to pick a file of it from.
-PATTERN = "\0pattern"
 # What stands for a topic that is one file in a `view` menu's items, opened when picked: `(FILE, its path)`.
 FILE = "\0file"
 # A captured output longer than this is shown by its end: what a run came to.
@@ -3525,12 +3523,10 @@ class HypDbxJournal(Hyp):
     def _datadict_items_(self, window):
         """The DATADICTs of the datablock *window* shows, as dropdown items -- each alone, then all of them -- for `view`."""
         try:
-            found = [(name, path) for name, path, _ in topicview.datadicts(_entry_(window.row))]
+            names = [name for name, _, _ in topicview.datadicts(_entry_(window.row))]
         except Exception:
             return []
-        names = [name for name, path in found if not topicview.is_pattern(path)]
-        each = [(f"{name} …   a file each {posixpath.basename(path)}", (PATTERN, name)) for name, path in found if topicview.is_pattern(path)]
-        return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else []) + each
+        return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
 
     def _view_items_(self, window):
         """The `view` menu's items: the DATADICTs of the datablock *window* shows, then its topics that are one picture,
@@ -3552,8 +3548,6 @@ class HypDbxJournal(Hyp):
         """
         if isinstance(picked, tuple) and picked and picked[0] == FILE:
             return self._open_media_(row, picked[1])
-        if isinstance(picked, tuple) and picked and picked[0] == PATTERN:
-            return self._pick_datadict_file_(row, picked[1])
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
@@ -3566,22 +3560,13 @@ class HypDbxJournal(Hyp):
                        failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}",
                                                            pinned=True))
 
-    def _pick_datadict_file_(self, row, name):
-        """The files of the DATADICT *name* of *row*'s datablock -- a pattern, a file each -- listed at the mouse, pinned, to lay out one after another."""
-        pos = mouse_pos()
-        self.status = f"listing the files of {name} …"
-        self.run_async(lambda: topicview.matching(_entry_(row), name),
-                       lambda found: self.open_popup(found, lambda p: self._open_media_(row, p, datadict=name), pos,
-                                                     empty=f"no file of {name} is there", pinned=True),
-                       failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}", pinned=True))
-
-    def _open_media_(self, row, path, datadict=None):
+    def _open_media_(self, row, path):
         """Open the picture, video or data file at *path* -- a file of *row*'s datablock -- in a window over the one it
         was asked from: a json or yaml laid out as a DATADICT is, keys as tables and arrays as plots.
 
         One picked while another is open takes its place, rather than piling
         up: the list it was picked from stays open, to look at one after
-        another. One of the files of the DATADICT *datadict*, a pattern, is laid out by its schema.
+        another.
         """
         if self.viewers and isinstance(self.viewers[-1], (mediaview.MediaViewer, _DataViewer_)):
             self.viewers.pop().close()  # its decoder and the file it read from go with it
@@ -3589,7 +3574,7 @@ class HypDbxJournal(Hyp):
             window = _DataViewer_(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                                   "keys as tables; arrays plotted against their <prefix>_step")
             self.push_viewer(window)
-            self.run_async(lambda: topicview.file_document(_entry_(row), path, datadict),
+            self.run_async(lambda: topicview.file_document(_entry_(row), path),
                            lambda got: window.set_doc(MarkdownDoc(got[0], images=got[1])),
                            failed=lambda line: window.set_doc(Message(line)))
             return

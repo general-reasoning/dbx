@@ -1277,6 +1277,19 @@ def test_a_description_is_journaled_and_out_of_the_hash(tmp_path):
     assert pickle.loads(pickle.dumps(described)).description == described.description
 
 
+
+def test_a_classs_doc_is_journaled_and_out_of_the_hash(tmp_path, monkeypatch):
+    """`DOC` says what a class is, in words: `Datablock`'s own unless a subclass says otherwise, in its entries, never in its hash."""
+    assert Built.DOC == "Datablock"
+    plain = block(tmp_path).hash
+    monkeypatch.setattr(Built, 'DOC', 'one output, said by its class')
+    documented = block(tmp_path)
+    assert documented.hash == plain
+    documented.build()
+    entry = documented.buildjournal(event='build:end').get(0)
+    assert entry.doc == 'one output, said by its class' and entry.pretty.DOC == entry.doc
+    assert entry.pretty.to_dict()['doc'] == entry.doc
+
 def test_a_frame_with_the_old_entry_path_is_read_under_journal_entry_path():
     import pandas as pd
 

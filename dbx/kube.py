@@ -177,7 +177,7 @@ class KubeCluster(_clusters_.Cluster):
         """The Jobs in the cluster's namespace, as a table, newest first; raises when kubectl cannot reach it.
 
         One row per Job: `cluster, job, tag` (its pipeline's, `module.fn:preset`, from its `dbx/tag` annotation or
-        its expression), `user, status, n_gpus` (all its pods'), `n_pods`, `pods` (their states,
+        its expression), `user, status, priority` (its Kueue priority class, None for the queue's default), `n_gpus` (all its pods'), `n_pods`, `pods` (their states,
         `_pods_summary_`), `created, started, ended, command`, and `reason`, why a pending one is not running
         (`_pending_reason_`). A Job is running only once one of its pods is (`_job_status_`): admitted with its pods
         unscheduled, or their containers still being created, it is pending, and its reason says which. Every user's by default; *user*'s when given; with
@@ -209,7 +209,8 @@ class KubeCluster(_clusters_.Cluster):
             n_pods = int(j['spec'].get('parallelism') or 1)
             per_pod = int(float(cont.get('resources', {}).get('requests', {}).get('nvidia.com/gpu', 0)))
             tag = md.get('annotations', {}).get('dbx/tag') or _clusters_._tag_of_({'expression': expression})
-            rows.append(dict(cluster=self.name, job=md['name'], tag=tag, user=owner, status=s, n_gpus=per_pod * n_pods,
+            rows.append(dict(cluster=self.name, job=md['name'], tag=tag, user=owner, status=s,
+                             priority=md.get('labels', {}).get('kueue.x-k8s.io/priority-class'), n_gpus=per_pod * n_pods,
                              n_pods=n_pods,
                              pods=_pods_summary_(pods.get(md['name'], [])),
                              created=md.get('creationTimestamp'), started=st.get('startTime'),
@@ -549,7 +550,7 @@ def queues_main(argv: list | None = None) -> None:
 # What `KubeCluster.jobs` can be asked for: a Job's status, or every one.
 _JOB_STATUSES_ = ('running', 'pending', 'complete', 'failed', 'all')
 # The columns of `KubeCluster.jobs` and `KubeCluster.queues`.
-_JOB_COLUMNS_ = ['cluster', 'job', 'tag', 'user', 'status', 'n_gpus', 'n_pods', 'pods', 'created', 'started', 'ended', 'reason',
+_JOB_COLUMNS_ = ['cluster', 'job', 'tag', 'user', 'status', 'priority', 'n_gpus', 'n_pods', 'pods', 'created', 'started', 'ended', 'reason',
                  'command']
 # The quantity columns of `KubeCluster.queues`, by the resource they count: a count, or a quantity with its unit.
 _RESOURCE_PREFIXES_ = {'nvidia.com/gpu': 'n_gpus', 'cpu': 'n_cpus', 'memory': 'mem_gib'}

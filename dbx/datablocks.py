@@ -52,6 +52,8 @@ import warnings
 
 
 import tqdm
+# A VAR field's documentation, `x: Annotated[int, dbx.Doc("what x is")] = 1` (`var_docs`): no identity holds it.
+from typing_extensions import Doc
 
 # Disable tqdm's background TMonitor thread.
 # The monitor races with explicit update() calls (causing the bar count to
@@ -561,21 +563,6 @@ def _map_var_datablocks_(key, value, fn):
     return tuple(mapped) if isinstance(value, tuple) else mapped
 
 
-@dataclass(frozen=True)
-class Doc:
-    """A VAR field's documentation, as an annotation's extra: `x: Annotated[int, Doc("what x is")] = 1`.
-
-    `var_docs` reads it, the journal records it (`vardocs`), and hyp shows it beside the field's value;
-    no identity holds it. `typing_extensions.Doc`, which this mirrors, is taken as well.
-    """
-    documentation: str
-
-
-def _is_doc_(extra) -> bool:
-    """Whether an `Annotated` extra is a `Doc`: dbx's, or `typing_extensions`' of the same shape."""
-    return type(extra).__name__ == 'Doc' and isinstance(getattr(extra, 'documentation', None), str)
-
-
 def var_types(var) -> dict:
     """`{field: its type}` of the dataclass *var* -- a VAR class or instance -- without its `Annotated` docs.
 
@@ -597,7 +584,7 @@ def var_docs(var) -> dict:
     hints = _var_hints_(var, True) or {f.name: f.type for f in fields(var)}
     out = {}
     for f in fields(var):
-        doc = next((m.documentation for m in getattr(hints.get(f.name), '__metadata__', ()) if _is_doc_(m)), None)
+        doc = next((m.documentation for m in getattr(hints.get(f.name), '__metadata__', ()) if isinstance(m, Doc)), None)
         if doc is not None:
             out[f.name] = doc
     return out

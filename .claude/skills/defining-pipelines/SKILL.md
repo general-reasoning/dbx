@@ -347,7 +347,7 @@ TOPICS = {
   over it: `split: Annotated[str, dbx.Doc("the scenery split to represent")] = 'val'`.
   `dbx.var_docs` reads it, every journal entry records it (`vardocs`), and hyp
   shows it beside the field's value in the spec. Like `doc=`, it reaches no
-  identity: reword it freely. `typing_extensions.Doc` works too. A comment
+  identity: reword it freely. `dbx.Doc` is `typing_extensions.Doc`. A comment
   over a group of fields, naming the datablock they feed, stays a comment.
 - **One entry per line** when a declaration does not fit on one: each key of a
   DATADICT, each column of a DATAFRAME, each child, `over=` and `doc=` of a

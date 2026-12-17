@@ -35,9 +35,10 @@ process dies and the server notices its connection is gone (TCP keepalives, a mi
 table, `dbx_locks`, says which datablock each one is, and who holds or waits for it; `locks`
 reads it against the server's own lock table, so a row whose holder is gone is never shown.
 
-A lock is keyed by the storage the datablock is on and its path there (`storage_key`): the source
-of the network filesystem mounted at that path (`/proc/mounts`), or the host, for a local one, or
-the URL, for an object store. Two clusters mounting different shares at the same path do not
+A lock is keyed by the storage the datablock is on and its path there (`storage_key`): an NFS
+share's `nfs://` url (`dbx.nfs`), as a journal records the datalake; the source of another network
+filesystem mounted at that path (`/proc/mounts`), or the host, for a local one, or the URL, for an
+object store. Two clusters mounting different shares at the same path do not
 contend; a workspace and the Jobs that mount its share do. A process that writes another
 cluster's storage through a URL -- a ship from the workspace onto Lambda's share, over SFTP --
 would key it by that URL, which no pod there computes. So it keys it as the cluster's pods do:
@@ -73,6 +74,7 @@ import urllib.parse
 
 import pandas as pd
 
+from . import nfs
 from .journals import SESSION_ENV, log_section
 from .databits import _env_
 
@@ -197,7 +199,8 @@ def enabled() -> bool:
 def storage_key(path: str, *, mounts: dict | None = None) -> str:
     """What names *path*'s storage everywhere: the key a lock on it is taken under.
 
-    The network filesystem's source and the path on it, `host:path` for a local filesystem, or the
+    An NFS share's `nfs://` url (`dbx.nfs.url`), the name a journal records its datalake by; another
+    network filesystem's source and the path on it, `host:path` for a local filesystem, or the
     URL itself for an object store. The filesystems are this machine's, from `/proc/mounts`, and
     *path* is resolved here first. *mounts*, `{mountpoint: source}`, are another machine's network
     filesystems instead -- a cluster's pods' (`KubeCluster.mount_sources`): *path* is then as that
@@ -212,6 +215,8 @@ def storage_key(path: str, *, mounts: dict | None = None) -> str:
         mountpoint = _mountpoint_(path, mounts)
         if mountpoint is None:
             raise ValueError(f"storage_key: {path} is under none of the mounts {sorted(mounts)}")
+        if ':' in mounts[mountpoint]:  # an NFS export, `server:/export`: named as a datalake on it is
+            return nfs.url(path, mounts={mountpoint: mounts[mountpoint]})
         return f"{mounts[mountpoint].rstrip('/')}{path[len(mountpoint.rstrip('/')):]}"
     path = os.path.realpath(path)
     best = ('', '', '')
@@ -223,6 +228,8 @@ def storage_key(path: str, *, mounts: dict | None = None) -> str:
             if inside and len(mountpoint) > len(best[1]):
                 best = (source, mountpoint, fstype)
     source, mountpoint, fstype = best
+    if fstype in nfs.FSTYPES:
+        return nfs.url(path, mounts={mountpoint: source})
     if fstype in _NETWORK_FSTYPES_ or fstype.startswith('fuse'):
         return f"{source}{path[len(mountpoint.rstrip('/')):]}"
     return f"{socket.gethostname()}:{path}"

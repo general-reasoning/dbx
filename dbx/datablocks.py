@@ -2806,8 +2806,8 @@ class Datablock:
     _COPY_SKIPPED_ = '; skipped, not at the source: '
 
     # What the class is, in words: recorded as each entry's `doc`, which hyp shows right under the anchor.
-    # A subclass says its own; it is no part of the hash.
-    DOC: str = "Datablock"
+    # None says nothing; a subclass says its own. It is no part of the hash.
+    DOC: str = None
 
     ### anchorage: begin
     # The anchor every instance of this class is stored under, unless it is

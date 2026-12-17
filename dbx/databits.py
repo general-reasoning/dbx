@@ -347,7 +347,8 @@ def fs_full_path(fs, path):
     `ssh://[user@]host[:port]/path` is reconstructed from the filesystem.
     """
     protocol = fs.protocol if isinstance(fs.protocol, str) else fs.protocol[0]
-    if protocol in ('file', 'local', ''):
+    # `nfs` (`dbx.nfs`) too: a share mounted here, read at its local path.
+    if protocol in ('file', 'local', 'nfs', ''):
         return path
     if '://' in str(path):  # already in full: named once, not prefixed again (ssh://host/ssh://host/...)
         return path

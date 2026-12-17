@@ -1279,8 +1279,8 @@ def test_a_description_is_journaled_and_out_of_the_hash(tmp_path):
 
 
 def test_a_classs_doc_is_journaled_and_out_of_the_hash(tmp_path, monkeypatch):
-    """`DOC` says what a class is, in words: `Datablock`'s own unless a subclass says otherwise, in its entries, never in its hash."""
-    assert Built.DOC == "Datablock"
+    """`DOC` says what a class is, in words: nothing unless a subclass says so, in its entries, never in its hash."""
+    assert Built.DOC is None
     plain = block(tmp_path).hash
     monkeypatch.setattr(Built, 'DOC', 'one output, said by its class')
     documented = block(tmp_path)

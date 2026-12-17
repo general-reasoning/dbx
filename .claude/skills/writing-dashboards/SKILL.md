@@ -20,6 +20,11 @@ skill is how to write to it.
   `DBX_DASHBOARD='ssh://ws/home/me/acme/acme/dbx/DASHBOARD.md|key_filename=~/.ssh/id_ws'`.
 - A datalake path in the header is read on the dashboard's own host: a dashboard opened over `ssh://ws/...` finds its
   `/data/me/datalake` there.
+- A datalake may also be named by its NFS share, `nfs://server/export/path` -- what a journal entry records as its
+  `datalake` since dbx 2026-12-17 (`dbx.nfs`). hyp reads it where hyp itself runs, at wherever that machine mounts
+  the share, never on the dashboard's host; on a machine that does not mount it, it fails rather than read the same
+  path there. Write a plain path or an `sftp://` URL for a lake hyp reaches only through another host -- another
+  cluster's, in `datalakes` -- and don't paste an entry's `nfs://` datalake there.
 - With `DBX_DATALAKE` unset, hyp takes the header's `datalake` (so placed, with the dashboard's `|options`) as the
   journal it shows; each row's links still go to that row's own lake.
 
@@ -41,7 +46,8 @@ anchor_prefix: acme.dbx.datablocks.
   markdown, with no links, and the status line says which version it found. Bump it only together with `hyp/dashboard.py`.
 - `datalake`: the home datalake, where every hash lives unless a row says otherwise.
 - `datalakes`: the other clusters' own datalakes, by a short name. A job's row names its cluster; a cluster whose name
-  is a key here (any case) builds in that lake. A path or URL may carry `|options`.
+  is a key here (any case) builds in that lake. A path or URL may carry `|options`; an `nfs://` URL only where hyp
+  runs on a machine mounting that share.
 - `anchor_prefix`: the package of the bare datablock class names in the Shipments table (`FooTrain` is
   `acme.dbx.datablocks.FooTrain`).
 

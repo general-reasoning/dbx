@@ -54,7 +54,7 @@ import pyarrow.parquet as pq
 import tqdm
 import yaml
 
-from . import databits
+from . import databits, nfs
 from .databits import _env_
 from .databits import (
     OutputTee,
@@ -1670,6 +1670,15 @@ def _on_fs_of_(path, url):
     return m[1] + path if m else path
 
 
+def _writer_lake_(entry):
+    """The datalake *entry* -- a row, an entry -- recorded, as its writer saw it: what its paths are under (`dbx.nfs.recorded_lake`).
+
+    Its `datalake` column names it by its share, `nfs://`, since 2026-12-17; its paths stay the writer's.
+    """
+    column = functools.partial(BuildJournalEntry.column, entry)
+    return nfs.recorded_lake(column('datalake'), column('anchorkeypath'), column('anchor'), column('key'))
+
+
 def _datalakes_seen_(recorded, read_from):
     """Where a datalake its writer recorded as *recorded* is, to a reader of *read_from*: the likeliest first.
 
@@ -2409,7 +2418,7 @@ class Pretty:
     @property
     def root(self):
         """Protocol-free root derived from `datalake` via `fsspec.url_to_fs`."""
-        url = self.datalake
+        url = _writer_lake_(self._entry)
         if url is None:
             return self._entry.get('root')  # legacy fallback
         _, root = fsspec.url_to_fs(url, **self._entry.storage_options)
@@ -2469,7 +2478,7 @@ class Pretty:
     # attribute namespace with every column name in the journal.
     @staticmethod
     def _fs_(entry):
-        url = BuildJournalEntry.column(entry, 'datalake') or entry.get('root')  # legacy fallback
+        url = _writer_lake_(entry) or entry.get('root')  # legacy fallback
         fs, _ = fsspec.url_to_fs(_on_fs_of_(url, entry.get('journal_entry_path')), **entry.storage_options)
         return fs
 
@@ -2886,7 +2895,7 @@ class BuildJournalEntry(pd.Series):
             raise ValueError(f"{self.__tag__()} records no quote to instantiate from")
 
         if handle is None:
-            env = {**({'DBX_DATALAKE': datalake} if (datalake := self.column(self, 'datalake')) else {}),
+            env = {**({'DBX_DATALAKE': datalake} if (datalake := _writer_lake_(self)) else {}),
                    **(remote_kwargs.pop('env', None) or {})}
             handle = remote(revision=revision, gitrepo=gitrepo, env=env, **remote_kwargs)
 
@@ -4038,7 +4047,7 @@ class BuildJournal:
                     'event': event,
                     'redirection': redirection if (redirection is None or isinstance(redirection, str))
                     else str(redirection),
-                    'env': dj._env_(BuildJournalEntry.column(entry, 'datalake'), storage_options),
+                    'env': dj._env_(_writer_lake_(entry), storage_options),
                     'gitrepo': databits.DBX_GIT_REPO,
                     'wrkrepo': databits.DBX_USE_WORK_REPO,
                     'python': sys.executable,
@@ -4358,7 +4367,8 @@ class BuildJournal:
         return {'version': dblk.version,
                 'dbx_version': dblk.dbx_version,
                 'revision': dblk.revision,
-                'datalake': dblk.datalake,
+                # By its share, where it is on one (`dbx.nfs`): what tells apart lakes mounted at one path.
+                'datalake': nfs.url(dblk.datalake),
                 'anchor': dblk.anchor,
                 'doc': dblk.DOC,
                 'hash': dblk.hash,
@@ -5358,7 +5368,7 @@ class PipeJournal(BuildJournal):
     def _journals_of_(cls, entry) -> str:
         """`{datalake}/.pipelines/{anchor}/{key}/.journal`: where the pipeline *entry* records keeps its entries."""
         column = functools.partial(BuildJournalEntry.column, entry)
-        return os.path.join(column('datalake'), cls.ANCHOR, column('anchor'), column('key'), '.journal')
+        return os.path.join(_writer_lake_(entry), cls.ANCHOR, column('anchor'), column('key'), '.journal')
 
     @classmethod
     def _lake_(cls, dblk):
@@ -5550,7 +5560,7 @@ class PipeJournalEntry(BuildJournalEntry):
         if paths is None or (isinstance(paths, float) and pd.isna(paths)):
             one = row.get('entrypath')
             paths = [one] if isinstance(one, str) and one else []
-        lake = datalake or BuildJournalEntry.column(row, 'datalake') or default_datalake()
+        lake = datalake or _writer_lake_(row) or default_datalake()
         return [(str(p), lake) for p in paths]
 
 

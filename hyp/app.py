@@ -2009,6 +2009,10 @@ class Hyp:
         """A tag for point *i*, as text, drawn under its label on a line of its own, above its name and datetime; or None: here, none."""
         return None
 
+    def __point_doc__(self, i):
+        """Point *i*'s class's documentation, its tooltip's, above the datetime; None for none: here, none."""
+        return None
+
     def __point_description__(self, i):
         """What point *i* is, in words, drawn under its label below its tag, on lines of its own; or None: here, none."""
         return None
@@ -2577,6 +2581,9 @@ class Hyp:
         version = self.__point_version__(i) if self.settings.get("versions") else None
         parts = [name, f"v{version}" if version else None, self.__point_datetime__(i) if self.settings.get("datetimes") else None]
         rest = " · ".join(p for p in parts if p)
+        doc = self.__point_doc__(i) if full else None  # the tooltip's alone: a label has no room for it
+        if doc:
+            return "\n".join(t for t in (tag, description, doc, rest) if t)
         if description:
             return "\n".join(t for t in (tag, description, rest) if t)
         if not tag:

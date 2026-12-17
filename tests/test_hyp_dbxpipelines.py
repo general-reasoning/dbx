@@ -2810,3 +2810,15 @@ def test_a_nested_datablocks_topics_are_documented_with_its_hash_after_them_as_a
 }"""
     shown = dbxpipelines.documented_topics(text, {"bbbbbbbb22": {("plans",): "DATAFILE('plans.jsonl', doc='the plans')"}})
     assert "doc='the plans'" in shown
+
+
+def test_a_datablocks_doc_is_in_its_tooltip_above_its_datetime_and_not_in_its_label(journal_app):
+    app = journal_app
+    row = app.snap.points[0]["row"]
+    row["doc"] = "a model, trained"
+    lines = app.__point_tooltip__(0).split("\n")
+    assert "a model, trained" in lines and lines[lines.index("a model, trained") + 1].endswith(app.__point_datetime__(0))
+    assert "a model, trained" not in (app.sublabel(0) or "")
+    for none in (None, "", "Datablock"):
+        row["doc"] = none
+        assert "Datablock" not in app.__point_tooltip__(0).split("\n")[1:]

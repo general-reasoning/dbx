@@ -2624,6 +2624,13 @@ class HypDbxJournal(Hyp):
             return None
         return self._point_tag_(i)
 
+    def __point_doc__(self, i):
+        """A datablock's class's `DOC`, as its entry records it; None for none, or the default `Datablock`, which says nothing of the class."""
+        if self.anchor == EXEC:
+            return None
+        doc = self.snap.points[i].get("row", {}).get("doc")
+        return None if _is_blank_(doc) or str(doc).strip() in ("", "Datablock") else str(doc).strip()
+
     def __point_description__(self, i):
         """A pipeline's or a datablock's `description=`, as its entry records it; None for a command, or none."""
         if self.anchor == EXEC:

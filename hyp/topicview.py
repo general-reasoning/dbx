@@ -1,7 +1,8 @@
 """A datablock's topics viewed by their declared schemas, as a document -- so far its DATADICTs: their keys laid out as tables, their arrays as plots.
 
 `datadicts` finds every `DATADICT` a journal entry's TOPICS declares -- a topic of its own, or a file in a
-`DATADIR` -- at the path the entry recorded. `document` reads each file (`.yaml`, `.yml`, `.json` or `.npz`) and
+`DATADIR` -- at the path the entry recorded; one whose name is a pattern -- `{recording}.npz`, a file each -- is a
+file at a time, those that match listed by `matching` and laid out by `file_document`. `document` reads each file (`.yaml`, `.yml`, `.json` or `.npz`) and
 lays it out by what it holds, its keys in the order the schema declares them:
 
 - scalars, short lists of them, and dicts of them, however nested, as a table of `key` and `value`, a nested key
@@ -18,6 +19,7 @@ The plots are rendered by matplotlib, off the UI thread, at twice the size they 
 import io
 import json
 import posixpath
+import re
 
 import numpy as np
 import yaml
@@ -28,6 +30,8 @@ PLOT_MIN = 16
 LEAVES_MAX = 80
 # A 2-D array of more columns than this is a heatmap, not lines.
 LINES_MAX = 24
+# A field of a file's name declared as a pattern: `{recording}` of `{recording}.npz`.
+_FIELD_ = re.compile(r"\{[^{}]*\}")
 # The plots' colors: the document window's.
 _BG_, _FG_, _GRID_ = "#181c24", "#cdd4e1", "#3c4454"
 
@@ -52,13 +56,33 @@ def datadicts(entry):
         for child in subdirs:
             if is_topicmarker(child, DATADICT):
                 found.append((f"{name}/{child.filename}", posixpath.join(dirpath, child.filename), child))
-            elif isinstance(child, dict):
-                for key, grandchildren in child.items():
+            elif isinstance(child, (dict, tuple)):
+                pairs = child.items() if isinstance(child, dict) else [child] if len(child) == 2 and isinstance(child[0], str) else []
+                for key, grandchildren in pairs:  # a subdirectory, as declared -- a dict -- or as DATADIR keeps it: (name, children)
                     children(grandchildren if isinstance(grandchildren, (list, tuple)) else (grandchildren,),
                              posixpath.join(dirpath, key), f"{name}/{key}")
 
     walk(pretty.TOPICS, pretty.paths(), "")
     return found
+
+
+def is_pattern(path):
+    """Whether *path* names a file each -- `{recording}.npz` -- not one file."""
+    return bool(_FIELD_.search(str(path)))
+
+
+def matching(entry, name):
+    """`[(name, path)]`: the files of *entry*'s DATADICT *name* -- a pattern -- each named by its path under the
+    directory the pattern begins in, sorted. What keeps them from being listed is raised."""
+    pattern = next(path for found, path, _ in datadicts(entry) if found == name)
+    fs = entry.pretty._fs_(entry)
+    root = posixpath.dirname(pattern[: _FIELD_.search(pattern).start()] + "x")
+    parts = _FIELD_.split(pattern)
+    exact = re.compile("[^/]+".join(re.escape(p) for p in parts) + "$")
+    found = [str(p) for p in fs.glob(_FIELD_.sub("*", pattern))]
+    # a field holds no `/`, as a glob's `*` does not; the root as fs gives it back, protocol and all
+    return sorted((p.split(posixpath.basename(root) + "/", 1)[-1] if root else p, p) for p in found
+                  if exact.search(p) or exact.search("/" + p.lstrip("/")))
 
 
 def read(fs, path):
@@ -85,6 +109,9 @@ def document(entry, names=None):
         parts.append(f"## {name}")
         if marker.__dict__.get('doc'):
             parts.append(f"*{_cell_(marker.doc)}*")
+        if is_pattern(path):
+            parts.append(f"A file each `{posixpath.basename(path)}`: pick one under `{name} …` in `view`.")
+            continue
         try:
             data = read(fs, path)
         except Exception as e:  # missing, unreadable: said where it would be shown
@@ -94,13 +121,17 @@ def document(entry, names=None):
     return "\n\n".join(parts), images
 
 
-def file_document(entry, path):
-    """`(markdown, images)`: the json or yaml file at *path* of *entry*'s datablock, laid out as a DATADICT is, its
-    keys in its own order -- whatever it holds, with no schema to read it by."""
+def file_document(entry, path, datadict=None):
+    """`(markdown, images)`: the json, yaml or npz file at *path* of *entry*'s datablock, laid out as a DATADICT is:
+    one of the files of its DATADICT *datadict*, a pattern, by that one's schema; else its keys in its own order --
+    whatever it holds, with no schema to read it by."""
     images = {}
     name = posixpath.basename(path)
+    marker = next((m for found, _, m in datadicts(entry) if found == datadict), None) if datadict else None
+    order = list(marker.__dict__.get('schema') or {}) if marker is not None else []
+    head = [f"## {name}"] + ([f"*{_cell_(marker.doc)}*"] if marker is not None and marker.__dict__.get('doc') else [])
     data = read(entry.pretty._fs_(entry), path)
-    return "\n\n".join([f"## {name}"] + lay_out(data, [], name, images)), images
+    return "\n\n".join(head + lay_out(data, order, name, images)), images
 
 
 def lay_out(data, order, name, images):

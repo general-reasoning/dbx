@@ -100,3 +100,32 @@ def test_a_doc_viewer_draws_below_the_header_of_the_one_it_was_opened_over(entry
     assert over.rect.top == under.header_bottom + 6
     ev = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode='')
     assert over.handle(ev) == 'close'
+
+
+class PerRecording(Datablock):
+    TOPICS = {'gradients': DATADIR(DATADICT('{recording}.npz', saliency='float32[R,T]', base='str[R]'),
+                                   {'shares': (DATADICT('{recording}.npz', g='float32[R]'),)},
+                                   over={'recording': 'the recordings'})}
+
+    def __build__(self):
+        root = self.path('gradients', ensure_dirpath=True)
+        os.makedirs(os.path.join(root, 'shares'), exist_ok=True)
+        for r in ('r1', 'r2'):
+            np.savez(os.path.join(root, f'{r}.npz'), base=np.array(['a', 'b']), saliency=np.ones((2, 20), dtype='float32'))
+            np.savez(os.path.join(root, 'shares', f'{r}.npz'), g=np.arange(3.0))
+
+
+def test_a_datadict_of_a_file_each_lists_its_files_and_lays_out_each_by_its_schema(tmp_path):
+    dblk = PerRecording(datalake=str(tmp_path))
+    dblk.build()
+    entry = dblk.buildjournal(event='build:end').get(0)
+    names = [name for name, _, _ in topicview.datadicts(entry)]
+    assert names == ['gradients/{recording}.npz', 'gradients/shares/{recording}.npz']
+    files = topicview.matching(entry, names[0])
+    assert [n for n, _ in files] == ['r1.npz', 'r2.npz'], "not the shares/ ones"
+    shares = topicview.matching(entry, names[1])
+    assert [n for n, _ in shares] == ['r1.npz', 'r2.npz'] and all('/shares/' in p for _, p in shares)
+    text, images = topicview.file_document(entry, files[1][1], names[0])
+    assert text.startswith('## r2.npz') and 'Not read' not in text and images
+    whole, _ = topicview.document(entry)
+    assert 'Not read' not in whole and 'pick one' in whole

@@ -550,6 +550,76 @@ def test_the_points_menu_is_cut_short(placed, monkeypatch):
     placed.go_to(None)  # the note picks nothing
 
 
+def _type_(app, text):
+    import pygame
+
+    app.handle(pygame.event.Event(pygame.TEXTINPUT, text=text), 0.0)
+
+
+def _key_down_(app, key):
+    import pygame
+
+    app.handle(pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode=""), 0.0)
+
+
+@pytest.fixture
+def searched(placed, monkeypatch):
+    """The app with its points menu just opened by a click, and the points it goes to."""
+    import pygame
+
+    went = []
+    monkeypatch.setattr(placed.points_menu, "on_select", went.append)
+    placed.points_menu.draw_button(placed.screen, placed.small, 900, 10, (255, 255, 255))
+    placed.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=placed.points_menu.button.center), 0.0)
+    placed.points_menu.draw_list(placed.screen, placed.small)
+    return placed, placed.points_menu, went
+
+
+def test_typing_in_the_open_points_menu_finds_points_and_enter_goes_to_the_first(searched):
+    import pygame
+
+    app, menu, went = searched
+    assert menu.open and app.__wants_text__()
+    _type_(app, "A")
+    assert [i for _, i in menu.current()] == [1, 0], "Alpha and zeta, in any case"
+    _key_down_(app, pygame.K_DOWN)
+    _key_down_(app, pygame.K_RETURN)
+    assert went == [0] and not menu.open and not app.__wants_text__()
+
+
+def test_the_points_search_reaches_points_the_menu_does_not_list(searched, monkeypatch):
+    from hyp import app as app_mod
+
+    app, menu, _ = searched
+    monkeypatch.setattr(app_mod, "POINTS_MENU_LIMIT", 1)
+    assert [i for _, i in menu.current()] == [1, None]
+    _type_(app, "ta ze")
+    assert [i for _, i in menu.current()] == [0], "every word, in any order"
+
+
+def test_esc_clears_the_points_search_then_closes_the_menu(searched):
+    import pygame
+
+    app, menu, went = searched
+    _type_(app, "nothing has this")
+    assert menu.current() == []
+    _key_down_(app, pygame.K_RETURN)
+    assert menu.open and went == []
+    _key_down_(app, pygame.K_ESCAPE)
+    assert menu.open and len(menu.current()) == 3
+    _key_down_(app, pygame.K_ESCAPE)
+    assert not menu.open
+
+
+def test_a_click_picks_what_the_points_search_found(searched):
+    app, menu, went = searched
+    _type_(app, "mid")
+    menu.draw_list(app.screen, app.small)
+    assert menu.field.button.bottom < menu.list.y and menu.field.button.width == menu.list.width
+    click(menu, 1, 0)
+    assert went == [2] and not menu.open
+
+
 def test_picking_a_point_centers_it_however_far(placed):
     placed.go_to(2, now=0.0)
     end = placed.view.isometry(100.0)
@@ -1435,3 +1505,16 @@ def test_points_are_not_selected_where_nothing_can_be_done_with_them(placed, mon
     placed.hover = 0
     placed.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(450, 300)), 0)
     assert placed.selection() == []
+
+
+def test_a_tooltip_breaks_a_name_too_long_for_it_rather_than_cut_it():
+    import pygame
+    from hyp.app import _wrap_
+
+    pygame.font.init()
+    font = pygame.font.Font(None, 16)
+    name = "sctx.dbx.pipelines.sc_vplan_open_loop:gatik-fleet-nov-2026_val_w6s1hz_qwen-drive-1.0-4b_reasoning_tuned_ctxdet"
+    lines = _wrap_(font, f"{name} and more", 200)
+    assert len(lines) > 2 and "".join(lines).replace("and more", " and more") .startswith(name) and "…" not in "".join(lines)
+    assert all(font.size(line)[0] <= 200 for line in lines)
+    assert lines[0][-1] in "_-:./", "broken after a separator"

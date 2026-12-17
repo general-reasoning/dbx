@@ -2703,3 +2703,104 @@ def test_a_nested_datablocks_tag_is_shown_from_the_quote_however_deep():
         assert "lined" not in compact or column == "quote", "what it is embedded from is as recorded"
     untagged = dbxpipelines._side_file_("manifest", row["manifest"], "", row={**row, "quote": "not a call"})[0]
     assert "'tag'" not in untagged and "pkg.UpUp" in untagged
+
+
+def test_entries_whose_datetimes_were_read_as_text_and_as_timestamps_sort_together():
+    """Entry datablocks of several pipelines, read from several journals: some datetimes text, some timestamps."""
+    from hyp import dbxpipelines as dp
+
+    journal = pd.DataFrame({"hash": ["a", "b", "c"], "anchor": ["X"] * 3, "tag": ["t"] * 3,
+                            "datetime": pd.Series(["2026-12-16T21:37:00", pd.Timestamp("2026-12-16 21:38"), "2026-12-16T21:36:00"], dtype=object)})
+    assert list(dp.diff_hashes(journal, None)) == ["b", "a", "c"]
+
+
+
+MANIFEST_TEXT = """── manifest ──
+{
+    'anchor': 'pkg.Plan',
+    'hash': 'aaaaaaaa11',
+    'VERSION': '6',
+    'TOPICS': {
+        'clips': "DATAFILE('clips.jsonl')",
+        'grads': "DATADIR(DATADICT('{r}.npz', a='int'))"
+    },
+    'spec': {
+        'mpc': {
+            'anchor': 'pkg.MPC',
+            'tag': 'sc_mpc',
+            'hash': 'bbbbbbbb22',
+            'VERSION': '2',
+            'TOPICS': {
+                'plans': "DATAFILE('plans.jsonl')",
+                'group': {
+                    'rows': "DATAFILE('rows.parquet')"
+                }
+            },
+            'spec': {'doc': "DATAFILE('x', doc='a spec value, not a topic')"}
+        }
+    }
+}"""
+
+
+def test_nested_topics_are_documented_from_their_own_entries_their_docs_on_lines_of_their_own():
+    docs = {"aaaaaaaa11": dbxpipelines.topic_docs("{'clips': DATAFILE('clips.jsonl', doc='the clips'), "
+                                                  "'grads': DATADIR(DATADICT('{r}.npz', a='int'), doc='a file each', over={'r': 'recordings'})}"),
+            "bbbbbbbb22": {("plans",): "DATAFILE('plans.jsonl', doc='the plans')",
+                           ("group", "rows"): "DATAFILE('rows.parquet', doc='rows')"}}
+    shown = dbxpipelines.documented_topics(MANIFEST_TEXT, docs)
+    assert "        'clips': DATAFILE('clips.jsonl',\n            doc='the clips',\n        )," in shown, "indented under its topic"
+    assert "\n            over={'r': 'recordings'},\n" in shown and "\n            doc='a file each',\n" in shown
+    assert "\n                        doc='rows',\n" in shown, "a group's topic, a level deeper"
+    assert "\n                    doc='the plans',\n" in shown
+    assert "doc='a spec value, not a topic'" in shown and shown.count("'spec': {'doc'") == 1, "a spec is no TOPICS"
+    assert not any("\\'" in line for line in shown.split("\n")), "no quote escaped"
+
+
+def test_the_topic_docs_render_a_window_documented_and_as_recorded(journal_app):
+    app = journal_app
+    app.documented_texts["text"] = "text, documented"
+    app.settings[dbxpipelines.TOPIC_DOCS] = True
+    key, fn = app.__text_rendering__()
+    assert fn("text") == "text, documented" and fn("other") == "other"
+    app.documented_version += 1
+    assert app.__text_rendering__()[0] != key, "rendered again as docs arrive"
+    app.settings[dbxpipelines.TOPIC_DOCS] = False
+    assert app.__text_rendering__()[1]("text") == "text"
+
+
+def test_a_nested_marker_is_documented_only_where_its_identity_is_the_one_recorded():
+    docs = {"bbbbbbbb22": {("plans",): "DATAFILE('other.jsonl', doc='another topic')"}}
+    assert dbxpipelines.documented_topics(MANIFEST_TEXT, docs) == MANIFEST_TEXT
+
+
+def test_a_datablock_window_toggles_the_topic_docs(journal_app, monkeypatch):
+    app = journal_app
+    read = []
+    monkeypatch.setattr(app, "_document_nested_", lambda window, text: read.append(window))
+    app.__click_point__(1, 0.0)
+    window = app.viewers[-1]
+    window.row = {"hash": "h"}
+    button = next(m for m in window.menus if getattr(m, "label", "").endswith("topic docs"))
+    assert button.label == "[ ] topic docs" and button.visible()
+    button.on_click()
+    assert app.settings[dbxpipelines.TOPIC_DOCS] and button.label == "[x] topic docs" and read == [window]
+    assert app.__text_rendering__()[1]("t") == "t", "every window rendered with them"
+    button.on_click()
+    assert button.label == "[ ] topic docs" and app.__text_rendering__()[1] is dbxpipelines.without_topic_docs
+
+
+def test_a_nested_datablocks_topics_are_documented_with_its_hash_after_them_as_a_spec_sorts_it():
+    text = """── spec ──
+{
+    'mpc': {
+        'TOPICS': {
+            'plans': "DATAFILE('plans.jsonl')"
+        },
+        'VERSION': '2',
+        'anchor': 'pkg.MPC',
+        'hash': 'bbbbbbbb22',
+        'spec': {}
+    }
+}"""
+    shown = dbxpipelines.documented_topics(text, {"bbbbbbbb22": {("plans",): "DATAFILE('plans.jsonl', doc='the plans')"}})
+    assert "doc='the plans'" in shown

@@ -352,6 +352,12 @@ class Dropdown:
     what it is over: it stays up, for picking one after another and looking
     at each, until the x in its corner closes it: Esc is left to the window
     it is over, which it outlives.
+
+    With *search*, a function from what is typed to the items found, the open
+    list has a field to type in above it, a `TextField`: while anything is
+    typed there, the list is of what is found. Up/Down go through the list,
+    Enter picks the one they are at -- the first found, till they are used --
+    and Esc clears what is typed, then closes the list.
     """
 
     ROWS = 16
@@ -370,7 +376,8 @@ class Dropdown:
                  copy=None,
                  copy_hint="right-click: copy",
                  keep_open=False,
-                 pinned=False):
+                 pinned=False,
+                 search=None):
         self.label = label
         self.keep_open = keep_open
         self.pinned = pinned  # it stays open until closed: see the class
@@ -397,8 +404,19 @@ class Dropdown:
         self._widest_ = (None, 0)  # (what the items were, as told apart, the widest's width): measured once, not each frame
         self._vbar = None  # longer than it shows: (track, thumb, how far it scrolls), as last drawn
         self.vdrag = None  # the scrollbar's thumb dragged: (y pressed at, top then)
+        self.search = search
+        self.field = None if search is None else TextField("search", lambda text: None, placeholder="type to search")
+        self.at = None  # with *search*: the index of the item Enter picks; None for none
+        self._width_ = 0  # with *search*: the widest the list has been since it opened, kept as what is found narrows
+
+    @property
+    def editing(self):
+        """Whether it is being typed into: open, with a field to search by."""
+        return self.open and self.field is not None
 
     def current(self):
+        if self.editing and self.field.text.strip():
+            return self.search(self.field.text)
         return self.items() if callable(self.items) else self.items
 
     def select(self, value):
@@ -416,14 +434,54 @@ class Dropdown:
             i = next((j for j, v in enumerate(values) if self.match and self.match(v)), -1 if d > 0 else 0)
         self.select(values[(i + d) % len(values)])
 
+    def _reset_search_(self):
+        """Nothing typed, and the field ready to be: as the list opens."""
+        self.field.text = self.field.committed = ""
+        self.field.cursor, self.field.anchor, self.field.pressed, self.field.dragging = 0, None, None, False
+        self.field.button = pygame.Rect(0, 0, 0, 0)  # till drawn
+        self.field.editing, self.at, self._width_ = True, None, 0
+
+    def _search_event_(self, ev):
+        """Whether *ev*, the list open, was for its search: typed, a key, or the mouse in the field."""
+        field = self.field
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
+            if not field.text:
+                return False  # closes the list
+            self._reset_search_()
+            self.top = 0
+            return True
+        if ev.type == pygame.KEYDOWN and ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            items = self.current() or []
+            if self.at is not None and self.at < len(items) and items[self.at][1] is not None:
+                self.open = self.keep_open
+                self.select(items[self.at][1])
+            return True
+        if ev.type == pygame.KEYDOWN and ev.key in (pygame.K_UP, pygame.K_DOWN):
+            if n := len(self.current() or []):
+                self.at = 0 if self.at is None else max(0, min(n - 1, self.at + (1 if ev.key == pygame.K_DOWN else -1)))
+                self.top = max(self.at - self.ROWS + 1, min(self.top, self.at))  # in view
+            return True
+        if ev.type == pygame.MOUSEBUTTONDOWN and not (ev.button == 1 and field.button.collidepoint(ev.pos)):
+            return False  # the list's: the field would stop being typed into
+        before = field.text
+        taken = field.handle(ev)
+        if field.text != before:
+            self.top, self.at = 0, 0 if field.text.strip() else None
+            self._vbar = self.vdrag = None  # drawn anew, for another list
+        return taken
+
     def handle(self, ev):
         """Whether *ev* was this dropdown's to handle."""
         if not self.visible():
             self.open = False
             return False
+        if self.editing and self._search_event_(ev):
+            return True
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
             if self.button.collidepoint(ev.pos):
                 self.open, self.top = (not self.open and self.enabled()), 0
+                if self.editing:
+                    self._reset_search_()
                 self._vbar = self.vdrag = None  # drawn anew, for what the list holds when it opens
                 return True
             if not self.open:
@@ -529,7 +587,9 @@ class Dropdown:
         if not self.open or not self.visible() or not self.enabled():
             return
         items = self.current()
-        texts = [t for t, _ in items] if items else ["loading…" if items is None else self.empty() if callable(self.empty) else self.empty]
+        searching = self.editing and self.field.text.strip()
+        texts = [t for t, _ in items] if items else ["loading…" if items is None else "none found" if searching
+                                                     else self.empty() if callable(self.empty) else self.empty]
         self.row_h = font.get_linesize() + 2
         shown = texts[self.top : self.top + self.ROWS]
         footer = None
@@ -541,8 +601,16 @@ class Dropdown:
         if self._widest_[0] != key:
             self._widest_ = (key, max(font.size(t)[0] for t in texts + ([self.copy_hint] if footer else [])))
         width = max(self.button.width, self._widest_[1] + 24 + (18 if self.pinned else 0))
+        if self.field is not None:
+            width = self._width_ = max(width, self._width_, TextField.WIDTH)
         width = min(width, surf.get_width() - 8)
         self.list = pygame.Rect(self.button.x, self.button.bottom + 2, width, self.row_h * (len(shown) + bool(footer)) + 8)
+        if self.field is not None:
+            # The field, between the button and the list, as wide as the list.
+            self.field.WIDTH = width
+            x = min(self.list.x, surf.get_width() - 4 - width)
+            self.field.draw_button(surf, font, x + 4, self.list.y + 2, STATUS)
+            self.list.y = self.field.button.bottom + 2
         self.list.right = min(self.list.right, surf.get_width() - 4)
         if self.list.bottom > surf.get_height() - 4:
             self.list.bottom = self.button.top - 2  # no room below: open upwards
@@ -561,7 +629,7 @@ class Dropdown:
                 pygame.draw.line(surf, EDGE if hot else LABEL, a, b, 1)
         for i, t in enumerate(shown):
             row = pygame.Rect(self.list.x + 1, self.list.y + 4 + i * self.row_h, self.list.width - 2, self.row_h)
-            if items and row.collidepoint(mx, my):
+            if items and (row.collidepoint(mx, my) or self.at == self.top + i):
                 pygame.draw.rect(surf, (52, 60, 76), row)
             surf.blit(font.render(t, True, LABEL if items else STATUS), (row.x + 10, row.y + 1))
         if footer:
@@ -1089,8 +1157,10 @@ class TextViewer:
         if key == self._rendering_:
             return
         self._rendering_ = key
-        top = self.top
+        top, collapsed, n = self.top, self.collapsed, len(self.paras)
         self._show_(self.given if fn is None else fn(self.given))
+        if len(self.paras) == n:
+            self.collapsed = collapsed  # the same lines, folded as they were
         self.top = min(top, max(0, len(self.paras) - 1))
 
     def _show_(self, text):
@@ -1561,13 +1631,22 @@ def _fit_(font, text, width):
 
 
 def _wrap_(font, text, width):
-    """*text* broken at spaces into lines *font* renders within *width*; a word wider than that alone is cut short with …."""
+    """*text* broken at spaces into lines *font* renders within *width*; a word wider than that alone -- a long tag --
+    is broken too, after the last `_ - : . /` that fits, else at the width: shown whole, never cut short."""
     lines = []
     for word in text.split(" "):
         if lines and font.size(f"{lines[-1]} {word}")[0] <= width:
             lines[-1] = f"{lines[-1]} {word}"
-        else:
-            lines.append(_fit_(font, word, width))
+            continue
+        while font.size(word)[0] > width and len(word) > 1:
+            n = 1
+            while n < len(word) and font.size(word[: n + 1])[0] <= width:
+                n += 1
+            cut = max((i + 1 for i in range(n) if word[i] in "_-:./"), default=n)
+            cut = cut if cut > n // 2 else n  # not so early that the line is mostly empty
+            lines.append(word[:cut])
+            word = word[cut:]
+        lines.append(word)
     return lines or [""]
 
 
@@ -1870,8 +1949,8 @@ class Hyp:
         """What reload does besides reloading the corpus: here, nothing."""
 
     def __wants_text__(self):
-        """Whether anything is being typed into, so that text input is on: here, the box, or a field of the top bar being edited."""
-        return self.box is not None or any(getattr(c, "editing", False) for c in self.controls)
+        """Whether anything is being typed into, so that text input is on: here, the box, a field of the top bar being edited, or the points menu's search."""
+        return self.box is not None or self._searching_() or any(getattr(c, "editing", False) for c in self.controls)
 
     def __snapshot_arrived__(self):
         """What the specialization does as the points are read in, or again: here, nothing."""
@@ -1963,6 +2042,7 @@ class Hyp:
         """The tooltip of point *i*: its label, both lines, as the settings show them -- in full, where the label is cut short."""
         sub = self.sublabel(i, full=True)
         return f"{self.__point_label__(i)}\n{sub}" if sub else self.__point_label__(i)
+
 
     def __animating__(self):
         """What of the specialization's layers asks to be redrawn: anything with an `animating()` that says so."""
@@ -2110,8 +2190,9 @@ class Hyp:
         self.settings_menu = Dropdown("settings", self._settings_items_, self._toggle_setting_)
         self.layers_menu = Dropdown("layers", self._layers_items_, self._arrange_)
         self.points_menu = Dropdown("points", self._points_items_, self.go_to, empty="no points",
-                                    on_context=lambda i, pos: self.__context_point__(i, pos))
-        self._points_ = (None, None, [])  # (snapshot, settings, items): what the points menu last listed
+                                    on_context=lambda i, pos: self.__context_point__(i, pos), search=self._search_points_)
+        self._points_ = (None, None, [])  # (snapshot, settings, [(text, point)]): every point's, as the points menu last listed them
+        self._found_ = (None, None, [])  # (that list, the words searched for, items): what its search last found
         self.popup = None  # a menu opened on the disk, at the mouse: see open_popup
         self.popup_under = []  # the windows open when it opened, drawn under it: any other is drawn over it
         self.reload_button = Button("reload", self.reload)
@@ -2523,24 +2604,39 @@ class Hyp:
         return lambda: (self.point_color(snap.positions[i]) if self.settings.get("title colors") and i < len(snap.positions)
                         else None)
 
-    def _points_items_(self):
-        """Every point, by its label and second line in full, alphabetically: at most POINTS_MENU_LIMIT of them."""
-        if self.snap is None:
-            return []
+    def _searching_(self):
+        """Whether the points menu is open, its search typed into: not under a window, which the keys go to."""
+        return self.points_menu.editing and not self.viewers
+
+    def _points_texts_(self):
+        """`(text, point)` of every point, its label and second line in full, alphabetically."""
         known = (self.snap, tuple(self.settings.items()))
         if self._points_[:2] != known:
             def text(i):
                 sub = self.sublabel(i, full=True)
                 sub = sub.replace("\n", " · ") if sub else sub  # one line, in a menu
                 label = str(self.__point_label__(i)).replace("\n", " · ")  # one line, in a menu
-                t = f"{label}  ·  {sub}" if sub else label
-                return t if len(t) <= POINTS_MENU_CHARS else t[: POINTS_MENU_CHARS - 1] + "…"
+                return f"{label}  ·  {sub}" if sub else label
 
-            items = sorted(((text(i), i) for i in range(len(self.snap.positions))), key=lambda t: t[0].lower())
-            if len(items) > POINTS_MENU_LIMIT:
-                items = items[:POINTS_MENU_LIMIT] + [(f"… and {len(items) - POINTS_MENU_LIMIT:,} more, not listed", None)]
-            self._points_ = (*known, items)
+            self._points_ = (*known, sorted(((text(i), i) for i in range(len(self.snap.positions))), key=lambda t: t[0].lower()))
         return self._points_[2]
+
+    def _points_items_(self, words=()):
+        """The points whose text holds every one of *words*, in any case, alphabetically: at most POINTS_MENU_LIMIT of them."""
+        if self.snap is None:
+            return []
+        texts = self._points_texts_()
+        if self._found_[0] is not texts or self._found_[1] != (words, POINTS_MENU_LIMIT):
+            found = [(t, i) for t, i in texts if all(w in t.lower() for w in words)] if words else texts
+            items = [(t if len(t) <= POINTS_MENU_CHARS else t[: POINTS_MENU_CHARS - 1] + "…", i) for t, i in found[:POINTS_MENU_LIMIT]]
+            if len(found) > POINTS_MENU_LIMIT:
+                items.append((f"… and {len(found) - POINTS_MENU_LIMIT:,} more, not listed", None))
+            self._found_ = (texts, (words, POINTS_MENU_LIMIT), items)
+        return self._found_[2]
+
+    def _search_points_(self, text):
+        """The points menu's search: the points holding every word of *text*."""
+        return self._points_items_(tuple(text.lower().split()))
 
     def go_to(self, i, now=None):
         """Slide point *i* to the center of the disk, however far it is; a pick of the points menu."""
@@ -2978,7 +3074,7 @@ class Hyp:
             # at 60 fps costs half a core for nothing.
             moving = (self.view.anim is not None or self.tween is not None
                       or any(getattr(v, "animating", lambda: False)() for v in [*self.viewers, *(s.viewer for s in self.side_windows if s.window is not None), *self.__animating__()]))
-            editing = any(getattr(c, "editing", False) or getattr(c, "scrolling", False) for c in self.controls)
+            editing = self._searching_() or any(getattr(c, "editing", False) or getattr(c, "scrolling", False) for c in self.controls)
             if events or news or pointed or moving or self.busy() or self.box is not None or editing:
                 before = self.highlighted
                 self.draw(now)

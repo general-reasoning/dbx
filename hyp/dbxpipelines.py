@@ -30,6 +30,7 @@ import shlex
 import threading
 import time
 import traceback
+import weakref
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -85,6 +86,8 @@ CUT_LINE = re.compile(r"^… cut short at [\d,]+ characters -- click here, or pi
 CUT = "\0cut"
 # What a `view` item for a DATADIR of pictures and videos is tagged with, to pick a file of it from: a name no topic has.
 MEDIA = "\0media"
+# What a `view` item for a DATADICT whose name is a pattern -- a file each -- is tagged with, to pick a file of it from.
+PATTERN = "\0pattern"
 # What stands for a topic that is one file in a `view` menu's items, opened when picked: `(FILE, its path)`.
 FILE = "\0file"
 # A captured output longer than this is shown by its end: what a run came to.
@@ -337,6 +340,115 @@ def _value_end_(text, i):
     return i
 
 
+# A line of a nested datablock's TOPICS: `'name': "MARKER(...)"` as `dict_lines` lays one out, `'name': MARKER(...)` as
+# `documented_topics` shows one -- a call, as the entry's own topics are -- or `'name': {` opening a group.
+_TOPIC_LINE_ = re.compile(r"""^( *)'([^']*)': (?:(\{)|((["']).*\5)|([A-Z]\w*(?:\(.*\))?))(,?)$""")
+_TOPICS_OPEN_ = re.compile(r"""^( *)'TOPICS': \{$""")
+_HASH_FIELD_ = re.compile(r"""^( *)'hash': '([0-9a-f]{8,64})',?$""")
+
+
+def _nested_topics_(text, change, docs=None):
+    """*text* with each marker of every nested `'TOPICS'` -- a manifest's, a spec's nested datablock's -- as
+    `change(path, marker)` has it: *path* the topic's names, *marker* its text; with *docs*, `change` is asked only of
+    the TOPICS of a hash *docs* has, and given `(hash, path, marker)`."""
+    lines = text.split("\n")
+    out, block = [], None  # block: (indent, hash, [names])
+    for i, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip(" "))
+        if block is not None and (indent <= block[0] or not line.strip()):
+            block = None
+        if block is None:
+            if m := _TOPICS_OPEN_.match(line):
+                block = (len(m[1]), _dict_hash_(lines, i, len(m[1])), [])
+            out.append(line)
+            continue
+        m = _TOPIC_LINE_.match(line)
+        if m is None:
+            out.append(line)
+            continue
+        depth = (indent - block[0]) // 4 - 1
+        names = block[2][:depth] + [m[2]]
+        if m[3]:
+            block[2][:] = names  # a group: its topics below it
+            out.append(line)
+            continue
+        h = block[1]
+        if docs is not None and h not in docs:
+            out.append(line)
+            continue
+        try:
+            marker = m[6] or ast.literal_eval(m[4])
+        except (SyntaxError, ValueError):
+            out.append(line)
+            continue
+        changed = change(h, tuple(names), marker) if docs is not None else change(tuple(names), marker)
+        if changed == marker:
+            out.append(line)  # left as it was
+            continue
+        # A marker changed is shown as a call, its quotes unescaped, laid out as the entry's own topics are.
+        try:
+            changed = laid_out(ast.parse(changed, mode="eval").body, m[1])
+        except SyntaxError:
+            pass
+        out.append(f"{m[1]}'{m[2]}': {changed}{m[7]}")
+    return "\n".join(out)
+
+
+def _dict_hash_(lines, i, indent):
+    """The `'hash'` of the dict *lines*[*i*] is an entry of, at *indent*: before it, as a manifest has it, or after it,
+    as a spec, its keys sorted, does; None where it has none."""
+    for step in (-1, 1):
+        j = i + step
+        while 0 <= j < len(lines) and lines[j].strip():
+            at = len(lines[j]) - len(lines[j].lstrip(" "))
+            if at < indent:
+                break  # out of the dict
+            if at == indent and (m := _HASH_FIELD_.match(lines[j])):
+                return m[2]
+            j += step
+    return None
+
+
+def documented_topics(text, docs):
+    """*text* with every nested datablock's TOPICS documented -- each marker's `doc=` and `over=` -- from *docs*,
+    `{hash: {path: the marker as its own entry records it, documented}}`; a marker only where its identity is the
+    one recorded here, so that nothing but its documentation is changed."""
+    def documented(h, path, marker):
+        found = docs[h].get(path)
+        return found if found is not None and drop_kwargs(found, ("doc", "over")) == drop_kwargs(marker, ("doc", "over")) else marker
+
+    return _nested_topics_(text, documented, docs)
+
+
+def topic_docs(topics_text):
+    """`{path: marker text, documented}` of a `topics` column as an entry records it -- `doc=` and `over=` included."""
+    from dbx.datablocks import is_topicmarker, literal_topics, render_topics  # dbx, as hyp imports it: when a datablock is read
+
+    out = {}
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, (*path, str(k)))
+        elif is_topicmarker(node) or path:
+            out[path] = render_topics(node, doc=True)
+
+    walk(literal_topics(str(topics_text)), ())
+    return out
+
+
+def datablock_topics(h, anchor, row, n_workers=16):
+    """The `topics` the newest entry of *anchor*'s datablock of hash *h* in *row*'s datalake records, documented; None where its journal has none."""
+    dbx = _dbx_()
+    here = rebase(str(row.get("datalake", "")), row.get("journal_entry_path", ""))
+    found = dbx.BuildJournal._read_datablock_({"hash": h, "datalake": here}, anchor, storage_options=dbx.default_storage_options(),
+                                              log=dbx.Datalog(), n_workers=n_workers)
+    if found is None or "topics" not in found:
+        return None
+    newest = (found.sort_values("datetime", key=_as_times_) if "datetime" in found else found).iloc[-1]
+    return None if _is_blank_(newest["topics"]) else str(newest["topics"])
+
+
 def without_topic_docs(text):
     """An entry's text, as `entry` lays it out, with its `topics` less their documentation: `TOPIC_DOC_KWARGS`.
 
@@ -392,9 +504,11 @@ def topic_lines(text, indent="    "):
 def laid_out(node, indent="", width=TOPIC_WIDTH):
     """The expression *node* as text, its lines after the first at *indent*: a call or dict longer than *width* on one
     line an argument or entry a line, a level deeper, recursively -- a call's leading positional left on its opening
-    line, as a DATADICT call is written -- and anything shorter on one line."""
+    line, as a DATADICT call is written -- and anything shorter on one line; but a call with a `doc=` always an
+    argument a line, its documentation on a line of its own."""
     flat = ast.unparse(node)
-    if len(flat) <= width or not isinstance(node, (ast.Call, ast.Dict)):
+    documented = isinstance(node, ast.Call) and any(kw.arg in TOPIC_DOC_KWARGS for kw in node.keywords)
+    if (len(flat) <= width and not documented) or not isinstance(node, (ast.Call, ast.Dict)):
         return flat
     inner = indent + "    "
     if isinstance(node, ast.Dict):
@@ -418,6 +532,15 @@ def tail(tag):
     """
     head, colon, name = str(tag).partition(":")
     return head.rsplit(".", 1)[-1] + colon + name
+
+
+def _as_times_(datetimes):
+    """A column of datetimes, to sort by: as it is, unless it holds both text and timestamps -- entries joined from
+    several journals do -- which do not compare; then all as times, NaT where none."""
+    kinds = {isinstance(v, str) for v in datetimes if not _is_blank_(v)}
+    if len(kinds) < 2:
+        return datetimes
+    return pd.to_datetime(datetimes.map(lambda v: None if _is_blank_(v) else str(v)), errors="coerce", utc=True, format="mixed")
 
 
 def _is_blank_(v):
@@ -967,7 +1090,7 @@ def datablocks(anchor, progress=print, n_workers=16, filters=None):
     if "journal_entry_path" in df.columns:
         df = df[~df["journal_entry_path"].astype(str).str.contains("/.pipelines/", regex=False)]
     if "datetime" in df.columns:
-        df = df.sort_values("datetime", ascending=False, kind="stable")
+        df = df.sort_values("datetime", key=_as_times_, ascending=False, kind="stable")
     if "anchorkeypath" in df.columns:
         df = df.drop_duplicates("anchorkeypath", keep="first")
     df = df.reset_index(drop=True)
@@ -1185,7 +1308,7 @@ def _hash_rows_(df, h):
     if not len(df):
         return df
     df = df[df["hash"].astype(str).str.startswith(h)]
-    return df.sort_values("datetime", ascending=False) if "datetime" in df else df
+    return df.sort_values("datetime", key=_as_times_, ascending=False) if "datetime" in df else df
 
 
 def constructed_entrypaths(n_workers=16, extra_events=()):
@@ -1515,7 +1638,7 @@ def diff_hashes(journal, row, tag_only=True):
     if row is not None and tag_only and "tag" in rows.columns:
         rows = rows[rows["tag"].astype(str) == str(row.get("tag"))]
     if "datetime" in rows.columns:
-        rows = rows.sort_values("datetime", ascending=False, kind="stable")
+        rows = rows.sort_values("datetime", key=_as_times_, ascending=False, kind="stable")
     out = {}
     for _, r in rows.iterrows():
         h = r.get("hash")
@@ -2121,7 +2244,7 @@ def entrypoint_rows(entrypaths, row, n_workers=16):
     Its rows as read, with their datetimes and the rest as the journal holds them, for `diff_frame` to read again.
     """
     df = pd.DataFrame([e.extra["read"] for e in entrypoint_entries(entrypaths, row, n_workers)])
-    return df.sort_values("datetime", ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
+    return df.sort_values("datetime", key=_as_times_, ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
 
 
 def entrypoint_text(entrypath, row, n_workers=16):
@@ -2213,7 +2336,7 @@ def hash_datablock(h, anchor, row, n_workers=16):
                                               log=dbx.Datalog(), n_workers=n_workers)
     if found is None:
         return None
-    newest = (found.sort_values("datetime") if "datetime" in found else found).iloc[-1].to_dict()
+    newest = (found.sort_values("datetime", key=_as_times_) if "datetime" in found else found).iloc[-1].to_dict()
     return str(relocated(newest, here)["anchorkeypath"])
 
 
@@ -2235,7 +2358,7 @@ def compacted_entries(entrypath, anchor, lake):
     if "journal_entry_path" not in df.columns:  # what side files and sessions are read through: the compacted file's url
         df["journal_entry_path"] = dbx.fs_full_path(fs, path)  # unstrip_protocol would drop an ssh host
     df = dbx.BuildJournal._normalize_columns_(df.reset_index(drop=True))
-    return df.sort_values("datetime", ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
+    return df.sort_values("datetime", key=_as_times_, ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
 
 
 class HypDbxJournal(Hyp):
@@ -2310,6 +2433,10 @@ class HypDbxJournal(Hyp):
         self.qualified_button = Button(self._qualified_label_(), lambda: self._toggle_setting_(QUALIFIED))
         # The topics' docs in a window, in the settings menu: off, the topics without their `doc=` commentary.
         self.settings.setdefault(TOPIC_DOCS, False)
+        self.topic_docs_buttons = weakref.WeakSet()  # every datablock window's toggle of them, relabeled as it is toggled
+        self.topic_docs = {}  # {hash: the topics its entry records, documented; None for none read}: nested datablocks'
+        self.documented_texts = {}  # {a window's text: it with its nested datablocks' TOPICS documented}
+        self.documented_version = 0  # how many of those have been made: every window rendered again as one is
         self.journal_menu = Dropdown(self._journal_label_(), self._journal_items_, self._pick_journal_, empty="no anchors")
         self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key~=not this, ...",
                                       text=format_filters(self.filters), history=lambda: filter_history(self._filters_path_()))
@@ -2525,11 +2652,19 @@ class HypDbxJournal(Hyp):
     def __text_rendering__(self):
         """A window's `topics` without their `doc=`, unless the topic docs setting shows them."""
         docs = bool(self.settings.get(TOPIC_DOCS))
-        return (TOPIC_DOCS, docs), (None if docs else without_topic_docs)
+        if docs:
+            return (TOPIC_DOCS, docs, self.documented_version), lambda text: self.documented_texts.get(text, text)
+        return (TOPIC_DOCS, docs), without_topic_docs
 
     def __setting_changed__(self, name):
         if name == QUALIFIED:
             self.qualified_button.label = self._qualified_label_()
+        if name == TOPIC_DOCS:
+            for button in self.topic_docs_buttons:
+                button.label = self._topic_docs_label_()
+            for window in self.viewers:
+                if getattr(window, "row", None) and getattr(window, "menus", None) and any(m in self.topic_docs_buttons for m in window.menus):
+                    self._document_nested_(window, window.given)
         super().__setting_changed__(name)
 
     def __point_version__(self, i):
@@ -2770,7 +2905,7 @@ class HypDbxJournal(Hyp):
                 elif len(found) > 1:
                     self._say_(f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}")
                 else:
-                    row = rows.sort_values("datetime").iloc[-1].to_dict() if "datetime" in rows else rows.iloc[-1].to_dict()
+                    row = rows.sort_values("datetime", key=_as_times_).iloc[-1].to_dict() if "datetime" in rows else rows.iloc[-1].to_dict()
                     self._say_("ready")
                     self.raise_window()
                     row = relocated(row, lake)
@@ -3020,9 +3155,63 @@ class HypDbxJournal(Hyp):
             *self._slice_menus_(window),
             self._output_button_(window),
             *self._rerun_buttons_(window),
+            self._topic_docs_button_(window),
         ]
         self.push_viewer(window)
         self._show_entrypoint_(window, row, entrypath)
+
+    def _topic_docs_button_(self, window):
+        """A datablock window's toggle of the topic docs: every window's, as the settings menu's is."""
+        button = Button(self._topic_docs_label_(), lambda: self._toggle_setting_(TOPIC_DOCS), visible=lambda: bool(window.row))
+        self.topic_docs_buttons.add(button)
+        return button
+
+    def _topic_docs_label_(self):
+        return f"[{'x' if self.settings.get(TOPIC_DOCS) else ' '}] {TOPIC_DOCS}"
+
+    def _document_nested_(self, window, text):
+        """Read, off the UI thread, the documented TOPICS of each datablock nested in the entry *window* shows -- from its
+        own entry, as a parent's records none -- and show them in its text: only while the topic docs are shown."""
+        shown = window.row
+        if not shown or not self.settings.get(TOPIC_DOCS) or "'TOPICS': {" not in text:
+            return
+        nested = {h: anchor for h, (anchor, _) in datablock_hashes(text, shown).items() if anchor is not None}
+        own = str(shown.get("hash", ""))
+        if not _is_blank_(shown.get("topics")):
+            self.topic_docs[own] = shown["topics"]
+        wanted = {h: a for h, a in nested.items() if h not in self.topic_docs}
+
+        def read():
+            def one(item):
+                h, anchor = item
+                try:
+                    return h, datablock_topics(h, anchor, shown, self.n_workers)
+                except Exception:
+                    return h, None  # not read: its TOPICS shown as recorded, undocumented
+            with ThreadPoolExecutor(max_workers=min(8, max(1, len(wanted)))) as pool:
+                return dict(pool.map(one, wanted.items()))
+
+        def got(found):
+            self.topic_docs.update(found)
+            if window.row is not shown:
+                return  # another datablock shown in it meanwhile
+            docs = {}
+            for h, topics_text in self.topic_docs.items():
+                if h in nested or h == own:
+                    try:
+                        docs[h] = topic_docs(topics_text) if topics_text else {}
+                    except Exception:
+                        pass
+            documented = documented_topics(window.given, docs)
+            if documented != window.given:
+                # Kept beside the text as recorded, and shown in its place while the topic docs are: see __text_rendering__.
+                self.documented_texts[window.given] = documented
+                self.documented_version += 1
+                self.status = "ready"
+
+        if wanted:
+            self.status = f"reading the topic docs of {len(wanted)} nested datablocks …"
+        self.run_async(read, got)
 
     def _show_entrypoint_(self, window, row, entrypath):
         """Show the journal of the datablock at *entrypath* in *window*, read off the UI thread."""
@@ -3038,6 +3227,8 @@ class HypDbxJournal(Hyp):
                 text, window.row = result
                 window.set_text(text)
                 window.link_spans = self._hash_links_(window, row, text)
+                window.pipeline_row = row
+                self._document_nested_(window, text)
                 if declared_columns(window.row):
                     self._slice_info_(window)  # start planning a sample: tablets and workers wait on it
 
@@ -3334,10 +3525,12 @@ class HypDbxJournal(Hyp):
     def _datadict_items_(self, window):
         """The DATADICTs of the datablock *window* shows, as dropdown items -- each alone, then all of them -- for `view`."""
         try:
-            names = [name for name, _, _ in topicview.datadicts(_entry_(window.row))]
+            found = [(name, path) for name, path, _ in topicview.datadicts(_entry_(window.row))]
         except Exception:
             return []
-        return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
+        names = [name for name, path in found if not topicview.is_pattern(path)]
+        each = [(f"{name} …   a file each {posixpath.basename(path)}", (PATTERN, name)) for name, path in found if topicview.is_pattern(path)]
+        return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else []) + each
 
     def _view_items_(self, window):
         """The `view` menu's items: the DATADICTs of the datablock *window* shows, then its topics that are one picture,
@@ -3359,6 +3552,8 @@ class HypDbxJournal(Hyp):
         """
         if isinstance(picked, tuple) and picked and picked[0] == FILE:
             return self._open_media_(row, picked[1])
+        if isinstance(picked, tuple) and picked and picked[0] == PATTERN:
+            return self._pick_datadict_file_(row, picked[1])
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
@@ -3371,13 +3566,22 @@ class HypDbxJournal(Hyp):
                        failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}",
                                                            pinned=True))
 
-    def _open_media_(self, row, path):
+    def _pick_datadict_file_(self, row, name):
+        """The files of the DATADICT *name* of *row*'s datablock -- a pattern, a file each -- listed at the mouse, pinned, to lay out one after another."""
+        pos = mouse_pos()
+        self.status = f"listing the files of {name} …"
+        self.run_async(lambda: topicview.matching(_entry_(row), name),
+                       lambda found: self.open_popup(found, lambda p: self._open_media_(row, p, datadict=name), pos,
+                                                     empty=f"no file of {name} is there", pinned=True),
+                       failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}", pinned=True))
+
+    def _open_media_(self, row, path, datadict=None):
         """Open the picture, video or data file at *path* -- a file of *row*'s datablock -- in a window over the one it
         was asked from: a json or yaml laid out as a DATADICT is, keys as tables and arrays as plots.
 
         One picked while another is open takes its place, rather than piling
         up: the list it was picked from stays open, to look at one after
-        another.
+        another. One of the files of the DATADICT *datadict*, a pattern, is laid out by its schema.
         """
         if self.viewers and isinstance(self.viewers[-1], (mediaview.MediaViewer, _DataViewer_)):
             self.viewers.pop().close()  # its decoder and the file it read from go with it
@@ -3385,7 +3589,7 @@ class HypDbxJournal(Hyp):
             window = _DataViewer_(f"{posixpath.basename(path)} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                                   "keys as tables; arrays plotted against their <prefix>_step")
             self.push_viewer(window)
-            self.run_async(lambda: topicview.file_document(_entry_(row), path),
+            self.run_async(lambda: topicview.file_document(_entry_(row), path, datadict),
                            lambda got: window.set_doc(MarkdownDoc(got[0], images=got[1])),
                            failed=lambda line: window.set_doc(Message(line)))
             return

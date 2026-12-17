@@ -461,7 +461,7 @@ def topic_docs(topics_text):
 def datablock_topics(h, anchor, row, n_workers=16):
     """The `topics` the newest entry of *anchor*'s datablock of hash *h* in *row*'s datalake records, documented; None where its journal has none."""
     dbx = _dbx_()
-    here = rebase(str(row.get("datalake", "")), row.get("journal_entry_path", ""))
+    here = rebase(recorded_lake(row), row.get("journal_entry_path", ""))
     found = dbx.BuildJournal._read_datablock_({"hash": h, "datalake": here}, anchor, storage_options=dbx.default_storage_options(),
                                               log=dbx.Datalog(), n_workers=n_workers)
     if found is None or "topics" not in found:
@@ -2323,7 +2323,7 @@ def datablock_hashes(text, row):
     directory in a path, whose hash is the short one. What is not known is
     None. A git revision, a `code`, an id of a session or a tree name none.
     """
-    lake = re.sub(r"^[a-z0-9+]+://[^/]+", "", str(row.get("datalake") or "")).rstrip("/")
+    lake = re.sub(r"^[a-z0-9+]+://[^/]+", "", recorded_lake(row)).rstrip("/")
     out = {}
     for m in _DATABLOCK_PATH_.finditer(text):
         path = re.sub(r"^[a-z0-9+]+://[^/]+", "", m[0])
@@ -2353,7 +2353,7 @@ def datablock_hashes(text, row):
 def hash_datablock(h, anchor, row, n_workers=16):
     """The directory of *anchor*'s datablock of hash *h* in *row*'s datalake, from its newest entry; None where its journal has none."""
     dbx = _dbx_()
-    lake = str(row.get("datalake", ""))
+    lake = recorded_lake(row)
     here = rebase(lake, row.get("journal_entry_path", ""))
     found = dbx.BuildJournal._read_datablock_({"hash": h, "datalake": here}, anchor, storage_options=dbx.default_storage_options(),
                                               log=dbx.Datalog(), n_workers=n_workers)

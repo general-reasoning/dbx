@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import fsspec
+from fsspec.registry import known_implementations
 from fsspec.core import split_protocol
 import numpy as np
 import pandas as pd
@@ -69,6 +70,10 @@ DESLASHED = ("dfn",)
 DICT_FILES = ("manifest", "spec", "dfn", "ops", "kwargs", "env")
 # Path columns shown relative to the datalake, which is shown once.
 LAKE_PATHS = ("anchorkeypath", "entrypaths")
+# A datalake on an NFS share, as dbx records it and a dashboard may name it: `nfs://` (`dbx.nfs`), read where the share
+# is mounted -- registered by name, so that hyp opens one without importing dbx.
+if "nfs" not in fsspec.registry and "nfs" not in known_implementations:
+    fsspec.register_implementation("nfs", "dbx.nfs.NFSMountFileSystem")
 # Columns holding a dict's repr: shown one key per line.
 DICT_COLUMNS = ("topics", "paths", "slices", "redirection")
 # Dict columns shown as a section of their own, below the table, rather than in it: each after the side file named.
@@ -180,13 +185,31 @@ def rebase(path, url):
     return path
 
 
+def recorded_lake(row):
+    """The datalake *row* recorded, as its writer saw it: what its paths are under; "" for none.
+
+    Since 2026-12-17 dbx records a datalake on an NFS share by the share, `nfs://server/export/...`
+    (`dbx.nfs`), and its paths as the writer saw them: the writer's path of it is its `anchorkeypath`
+    without its `/{anchor}/{key}`, as `dbx.nfs.recorded_lake` has it, without importing dbx.
+    """
+    lake = row.get("datalake")
+    lake = "" if _is_blank_(lake) else str(lake)
+    if not lake.startswith("nfs://"):
+        return lake
+    akp, anchor, key = (str(row.get(c, "")) for c in ("anchorkeypath", "anchor", "key"))
+    tail = f"/{anchor}/{key}".rstrip("/")
+    if anchor and key and not _is_blank_(row.get("key")) and akp.rstrip("/").endswith(tail):
+        return akp.rstrip("/")[: -len(tail)]
+    return lake
+
+
 def relocated(row, lake):
     """*row*, an entry read from the datalake at url *lake*, its paths there: those under the datalake it was recorded in, put under *lake*'s path.
 
     A cluster's job sees its datalake mounted at one path, and the cluster's
     sftp serves it at another.
     """
-    recorded, here = str(row.get("datalake") or "").rstrip("/"), re.sub(r"^[a-z0-9+]+://[^/]+", "", str(lake)).rstrip("/")
+    recorded, here = recorded_lake(row).rstrip("/"), re.sub(r"^[a-z0-9+]+://[^/]+", "", str(lake)).rstrip("/")
     if not recorded.startswith("/") or recorded == here:
         return row
     return {k: here + v[len(recorded):] if isinstance(v, str) and (v == recorded or v.startswith(recorded + "/")) else v
@@ -725,10 +748,12 @@ def entry(row):
     if isinstance(note, str) and (t := _side_file_("note", note, url)):
         note = t[0]
     compact = {c: text for c, (_, text) in read.items()}
-    lake = str(row.get("datalake", ""))
+    lake = recorded_lake(row)
 
     def shown(c):
         v = row[c]
+        if c == "datalake" and str(v).startswith("nfs://") and lake != str(v):  # by its share: where its writer had it too
+            return [str(v), f"at {rebase(lake, url)}"]
         if c == "datalake" and (here := rebase(v, url)) != v:  # as its host recorded it: a path only there
             return [here, f"recorded as {v}"]
         if c in LAKE_PATHS:
@@ -1329,7 +1354,7 @@ def session_datablocks(row, n_workers=16):
     """
 
     dbx = _dbx_()
-    session, lake, url = row.get("session"), str(row.get("datalake", "")), row.get("journal_entry_path", "")
+    session, lake, url = row.get("session"), recorded_lake(row), row.get("journal_entry_path", "")
     if _is_blank_(session) or not lake:
         return []
     options = dbx.default_storage_options()
@@ -1384,7 +1409,7 @@ def pipeline_sessions(row, journal, n_workers=16):
     """
 
     dbx = _dbx_()
-    key, lake, url = str(row.get("anchorkeypath", "")), str(row.get("datalake", "")), row.get("journal_entry_path", "")
+    key, lake, url = str(row.get("anchorkeypath", "")), recorded_lake(row), row.get("journal_entry_path", "")
     mine = pd.DataFrame(journal) if journal is not None else pd.DataFrame()
     if len(mine) and "anchorkeypath" in mine.columns:
         mine = mine[mine["anchorkeypath"].astype(str) == key]
@@ -1673,7 +1698,7 @@ def _entry_(row):
     """*row* -- a datablock's journal row, as a window keeps one -- as a `BuildJournalEntry` whose filesystem is the datalake's, over ssh if it is remote."""
 
     dbx = _dbx_()
-    lake = rebase(str(row.get("datalake", "")), row.get("journal_entry_path", ""))
+    lake = rebase(recorded_lake(row), row.get("journal_entry_path", ""))
     return dbx.BuildJournalEntry(pd.Series({**row, "datalake": lake}), storage_options=dbx.default_storage_options())
 
 
@@ -2086,7 +2111,7 @@ def _entrypoint_(entrypath, row, n_workers=16):
     """`entrypoint_text`, with the newest entry as its `Entry`: what it is embedded from, too."""
 
     dbx = _dbx_()
-    lake = str(row.get("datalake", ""))
+    lake = recorded_lake(row)
     if not lake or not entrypath.startswith(lake):
         raise ValueError(f"{entrypath} is not under the datalake {lake!r}")
     # The datablock's directory as an anchor of its own: its journal, and nothing
@@ -2856,7 +2881,7 @@ class HypDbxJournal(Hyp):
             return self._anchor_datablocks_(row)
         if self.constructed is None:
             return None
-        lake = str(row.get("datalake", ""))
+        lake = recorded_lake(row)
         paths = self.constructed.get(str(row.get("anchorkeypath")), [])
         return [(p[len(lake) :].lstrip("/") if lake and p.startswith(lake) else p, p) for p in paths]
 
@@ -3129,13 +3154,13 @@ class HypDbxJournal(Hyp):
     def _session_execs_(self, window):
         """The `dbx.exec` commands run under the session of the entry *window* shows, as dropdown items; None while the exec journal is read, the first time asked."""
         shown = window.row
-        lake = str(shown.get("datalake", ""))
+        lake = recorded_lake(shown)
         return self._exec_items_(lake, self._execs_(lake, shown.get("journal_entry_path", "")), [str(shown.get("session"))])
 
     def _pipeline_execs_(self, viewer):
         """The `dbx.exec` commands of every session that touched the pipeline *viewer* shows, as dropdown items; None while any of it is read."""
         row = viewer.row
-        lake, key = str(row.get("datalake", "")), str(row.get("anchorkeypath", ""))
+        lake, key = recorded_lake(row), str(row.get("anchorkeypath", ""))
         execs = self._execs_(lake, row.get("journal_entry_path", ""))
         if key not in self.touched:
             self.touched[key] = None
@@ -3554,7 +3579,7 @@ class HypDbxJournal(Hyp):
             return
         lakes = {}  # {(datalake, host): (a row read from there, the paths in it)}
         for p, row in paths.items():
-            lakes.setdefault((str(row.get("datalake", "")), _where_(row)), (row, []))[1].append(p)
+            lakes.setdefault((recorded_lake(row), _where_(row)), (row, []))[1].append(p)
         self.status = f"reading the newest entries of {len(paths)} entry datablocks …"
         self.run_async(lambda: pd.concat([entrypoint_rows(ps, row, self.n_workers) for row, ps in lakes.values()], ignore_index=True),
                        lambda df: self._open_diff_(rows[0], df, among=f"{len(df)} entry datablocks of {len(rows)} pipelines"))
@@ -3593,7 +3618,7 @@ class HypDbxJournal(Hyp):
 
     def _anchor_journal_(self, row):
         """The build journal of the datablock *row*'s anchor, every entry, newest first; None while read, the first time asked."""
-        lake, home, anchor = str(row.get("datalake", "")), str(row.get("journal_entry_path", "")), str(row.get("anchor", ""))
+        lake, home, anchor = recorded_lake(row), str(row.get("journal_entry_path", "")), str(row.get("anchor", ""))
         key = (lake, home, anchor)
         if key not in self.anchor_journals:
             self.anchor_journals[key] = None
@@ -3729,7 +3754,7 @@ class HypDbxJournal(Hyp):
         """The anchor's datablocks -- the points -- as dropdown items, newest first."""
         if self.snap is None:
             return []
-        lake = str(row.get("datalake", ""))
+        lake = recorded_lake(row)
         out = []
         for p in self.snap.points:
             r = p.get("row", {})
@@ -3761,6 +3786,6 @@ class HypDbxJournal(Hyp):
 
     @staticmethod
     def _relative_(row, path):
-        lake = str(row.get("datalake", ""))
+        lake = recorded_lake(row)
         return path[len(lake) :].lstrip("/") if lake and path.startswith(lake) else path
 

@@ -227,21 +227,21 @@ def test_storage_key_names_a_local_path_by_its_host(tmp_path):
     assert key == f"{socket.gethostname()}:{tmp_path.resolve()}" or not key.startswith(socket.gethostname())
 
 
-def test_storage_key_names_a_network_path_by_the_mount_source(monkeypatch, tmp_path):
+def test_storage_key_names_an_nfs_path_by_its_share(monkeypatch, tmp_path):
     mounts = tmp_path / 'mounts'
     mounts.write_text("overlay / overlay rw 0 0\n"
                       "server:/export/teams/x /mnt/team-x nfs rw,vers=3 0 0\n")
     real_open = open
     monkeypatch.setattr('builtins.open', lambda f, *a, **k: real_open(mounts if f == '/proc/mounts' else f, *a, **k))
     monkeypatch.setattr(db.os.path, 'realpath', lambda p: p)
-    assert db.storage_key('/mnt/team-x/lake/a') == 'server:/export/teams/x/lake/a'
+    assert db.storage_key('/mnt/team-x/lake/a') == 'nfs://server/export/teams/x/lake/a'
     assert db.storage_key('/home/me/lake/a') == f"{socket.gethostname()}:/home/me/lake/a"
 
 
 def test_storage_key_with_mounts_keys_a_path_as_that_machine_does(monkeypatch, tmp_path):
     mounts = {'/mnt/team-x': 'server:/export/teams/x/', '/mnt/team-x/sub': 'other:/sub'}
-    assert db.storage_key('/mnt/team-x/lake//a/', mounts=mounts) == 'server:/export/teams/x/lake/a'
-    assert db.storage_key('/mnt/team-x/sub/a', mounts=mounts) == 'other:/sub/a'
+    assert db.storage_key('/mnt/team-x/lake//a/', mounts=mounts) == 'nfs://server/export/teams/x/lake/a'
+    assert db.storage_key('/mnt/team-x/sub/a', mounts=mounts) == 'nfs://other/sub/a'
     assert db.storage_key('gs://b/a', mounts=mounts) == 'gs://b/a'
     with pytest.raises(ValueError, match='under none'):
         db.storage_key('/home/me/a', mounts=mounts)
@@ -270,7 +270,8 @@ def test_a_cluster_keys_a_path_as_its_pods_do(monkeypatch, tmp_path):
     lam = KubeCluster('lambda', storage={team: 'sftp://sftp-lambda/data'}, mount_sources={team: _LAMBDA_TEAM_})
     path = f"{team}/dmitry/lake/sctx.SCClips/version=1/0123abcd"
     here = lam.lock_key(lam.url(path))
-    assert here == lam.lock_key(path) == f"{_LAMBDA_TEAM_}/dmitry/lake/sctx.SCClips/version=1/0123abcd"
+    server, export = _LAMBDA_TEAM_.split(':', 1)
+    assert here == lam.lock_key(path) == f"nfs://{server}{export}/dmitry/lake/sctx.SCClips/version=1/0123abcd"
     # A pod on Lambda computes it from its own /proc/mounts.
     _fake_mounts_(monkeypatch, tmp_path, f"overlay / overlay rw 0 0\n{_LAMBDA_TEAM_} {team} nfs4 rw,vers=4.1 0 0\n")
     assert db.storage_key(path) == here

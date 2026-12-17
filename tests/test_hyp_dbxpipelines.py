@@ -603,6 +603,16 @@ def test_a_vars_docs_are_beside_their_values_in_the_spec_or_the_manifests():
     row["spec"] = "n: 1\n"
     assert "    'n': 1  # how many" in dbxpipelines.entry(row).text.split("\n")
 
+
+def test_without_docs_an_entry_shows_no_doc_row_topic_doc_or_var_doc():
+    row = {"anchor": "pkg.T", "doc": "what T is\nin two lines", "datetime": "2026-10-12T20-54-57.071615",
+           "topics": "{'done': DATAFILE('done', doc='the marker')}", "vardocs": "n: how many\n", "spec": "n: 1\nm: 'a  # b'\n"}
+    text = dbxpipelines.entry(row).text
+    assert "what T is" in text and "the marker" in text and "  # how many" in text
+    bare = dbxpipelines.without_docs(text)
+    assert "what T is" not in bare and "in two lines" not in bare and "the marker" not in bare and "how many" not in bare
+    assert "    'n': 1," in bare.split("\n") and "'a  # b'" in bare and "datetime" in bare
+
 def test_reload_picks_up_new_pipelines_and_lays_out_afresh(tmp_path, monkeypatch):
     from hyp import layout
 
@@ -1949,10 +1959,10 @@ def test_the_topic_docs_setting_renders_the_open_windows_again(pipelines_app):
     text = dbxpipelines.entry({"anchor": "pkg.A", "topics": _documented_topics_()}).text
     viewer = TextViewer("t", text)
     app.viewers = [viewer]
-    assert app.settings[dbxpipelines.TOPIC_DOCS] is False, "off, at first: the files alone"
+    assert app.settings[dbxpipelines.DOCS] is False, "off, at first: the files alone"
     viewer.render(*app.__text_rendering__())
     assert "doc=" not in viewer.text and viewer.given == text
-    app._toggle_setting_(dbxpipelines.TOPIC_DOCS)
+    app._toggle_setting_(dbxpipelines.DOCS)
     viewer.render(*app.__text_rendering__())
     assert viewer.text == text
     viewer.set_text("other")
@@ -2777,12 +2787,12 @@ def test_nested_topics_are_documented_from_their_own_entries_their_docs_on_lines
 def test_the_topic_docs_render_a_window_documented_and_as_recorded(journal_app):
     app = journal_app
     app.documented_texts["text"] = "text, documented"
-    app.settings[dbxpipelines.TOPIC_DOCS] = True
+    app.settings[dbxpipelines.DOCS] = True
     key, fn = app.__text_rendering__()
     assert fn("text") == "text, documented" and fn("other") == "other"
     app.documented_version += 1
     assert app.__text_rendering__()[0] != key, "rendered again as docs arrive"
-    app.settings[dbxpipelines.TOPIC_DOCS] = False
+    app.settings[dbxpipelines.DOCS] = False
     assert app.__text_rendering__()[1]("text") == "text"
 
 
@@ -2798,13 +2808,13 @@ def test_a_datablock_window_toggles_the_topic_docs(journal_app, monkeypatch):
     app.__click_point__(1, 0.0)
     window = app.viewers[-1]
     window.row = {"hash": "h"}
-    button = next(m for m in window.menus if getattr(m, "label", "").endswith("topic docs"))
-    assert button.label == "[ ] topic docs" and button.visible()
+    button = next(m for m in window.menus if getattr(m, "label", "").endswith("] docs"))
+    assert button.label == "[ ] docs" and button.visible()
     button.on_click()
-    assert app.settings[dbxpipelines.TOPIC_DOCS] and button.label == "[x] topic docs" and read == [window]
+    assert app.settings[dbxpipelines.DOCS] and button.label == "[x] docs" and read == [window]
     assert app.__text_rendering__()[1]("t") == "t", "every window rendered with them"
     button.on_click()
-    assert button.label == "[ ] topic docs" and app.__text_rendering__()[1] is dbxpipelines.without_topic_docs
+    assert button.label == "[ ] docs" and app.__text_rendering__()[1] is dbxpipelines.without_docs
 
 
 def test_a_nested_datablocks_topics_are_documented_with_its_hash_after_them_as_a_spec_sorts_it():
@@ -2828,6 +2838,8 @@ def test_a_datablocks_doc_is_in_its_tooltip_above_its_datetime_and_not_in_its_la
     app = journal_app
     row = app.snap.points[0]["row"]
     row["doc"] = "a model, trained"
+    assert app.__point_doc__(0) is None, "with the docs off, at first"
+    app.settings[dbxpipelines.DOCS] = True
     lines = app.__point_tooltip__(0).split("\n")
     assert "a model, trained" in lines and lines[lines.index("a model, trained") + 1].endswith(app.__point_datetime__(0))
     assert "a model, trained" not in (app.sublabel(0) or "")

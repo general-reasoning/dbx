@@ -309,8 +309,8 @@ def dict_lines(text, indent="    "):
 # The setting showing a point's tag in full, `module.qualname:name`, rather than `qualname:name`.
 QUALIFIED = "qualified names"
 # The setting showing the topics' documentation -- each marker's `doc=` -- in a window's `topics`.
-TOPIC_DOCS = "topic docs"
-# A topic marker's keywords that are commentary, and hidden with the topic docs: `doc=` alone. `over=`, the range of a
+DOCS = "docs"
+# A topic marker's keywords that are commentary, and hidden with the docs: `doc=` alone. `over=`, the range of a
 # `{placeholder}`, says how the topic is laid out, and is always shown.
 TOPIC_DOC_KWARGS = ("doc",)
 
@@ -493,6 +493,33 @@ def datablock_topics(h, anchor, row, n_workers=16):
         return None
     newest = (found.sort_values("datetime", key=_as_times_) if "datetime" in found else found).iloc[-1]
     return None if _is_blank_(newest["topics"]) else str(newest["topics"])
+
+
+def without_docs(text):
+    """An entry's text, as `entry` lays it out, without its docs: its `doc` row, its topics' (`without_topic_docs`), and the
+    `# doc` after a VAR field's value (`with_var_docs`)."""
+    lines = without_topic_docs(text).split("\n")
+    out, skipping = [], False
+    for line in lines:
+        if re.match(r"doc +\S", line):
+            skipping = True  # the row, and its lines after the first
+            continue
+        if skipping and line.startswith(" "):
+            continue
+        skipping = False
+        out.append(_without_var_doc_(line))
+    return "\n".join(out)
+
+
+def _without_var_doc_(line):
+    """*line* of a dict laid out by `dict_lines` without the `  # doc` `with_var_docs` put after a key's value: the last
+    `  # ` outside the value's quotes."""
+    if not re.match(r"\s+'[^']*': ", line):
+        return line
+    at = line.rfind("  # ")
+    while at > 0 and line[:at].replace("\\'", "").count("'") % 2:
+        at = line.rfind("  # ", 0, at)
+    return line[:at] if at > 0 else line
 
 
 def without_topic_docs(text):
@@ -2486,9 +2513,10 @@ class HypDbxJournal(Hyp):
         # A tag in full, `module.qualname:name`, or as `tail` cuts it, `qualname:name`: the button, and the settings menu.
         self.settings.setdefault(QUALIFIED, False)
         self.qualified_button = Button(self._qualified_label_(), lambda: self._toggle_setting_(QUALIFIED))
-        # The topics' docs in a window, in the settings menu: off, the topics without their `doc=` commentary.
-        self.settings.setdefault(TOPIC_DOCS, False)
-        self.topic_docs_buttons = weakref.WeakSet()  # every datablock window's toggle of them, relabeled as it is toggled
+        # Every doc in a window -- the class's `doc`, its topics' `doc=`, its VAR fields' docs -- and the class's in a
+        # tooltip, in the settings menu and each datablock window: off, none of them.
+        self.settings.setdefault(DOCS, False)
+        self.docs_buttons = weakref.WeakSet()  # every datablock window's toggle of them, relabeled as it is toggled
         self.topic_docs = {}  # {hash: the topics its entry records, documented; None for none read}: nested datablocks'
         self.documented_texts = {}  # {a window's text: it with its nested datablocks' TOPICS documented}
         self.documented_version = 0  # how many of those have been made: every window rendered again as one is
@@ -2685,6 +2713,8 @@ class HypDbxJournal(Hyp):
         """A datablock's class's `DOC`, as its entry records it; None for none, or the default `Datablock`, which says nothing of the class."""
         if self.anchor == EXEC:
             return None
+        if not self.settings.get(DOCS):
+            return None
         doc = self.snap.points[i].get("row", {}).get("doc")
         return None if _is_blank_(doc) or str(doc).strip() in ("", "Datablock") else str(doc).strip()
 
@@ -2712,20 +2742,20 @@ class HypDbxJournal(Hyp):
         return f"[{'x' if self.settings.get(QUALIFIED) else ' '}] {QUALIFIED}"
 
     def __text_rendering__(self):
-        """A window's `topics` without their `doc=`, unless the topic docs setting shows them."""
-        docs = bool(self.settings.get(TOPIC_DOCS))
+        """A window's text without its docs (`without_docs`), unless the docs setting shows them."""
+        docs = bool(self.settings.get(DOCS))
         if docs:
-            return (TOPIC_DOCS, docs, self.documented_version), lambda text: self.documented_texts.get(text, text)
-        return (TOPIC_DOCS, docs), without_topic_docs
+            return (DOCS, docs, self.documented_version), lambda text: self.documented_texts.get(text, text)
+        return (DOCS, docs), without_docs
 
     def __setting_changed__(self, name):
         if name == QUALIFIED:
             self.qualified_button.label = self._qualified_label_()
-        if name == TOPIC_DOCS:
-            for button in self.topic_docs_buttons:
-                button.label = self._topic_docs_label_()
+        if name == DOCS:
+            for button in self.docs_buttons:
+                button.label = self._docs_label_()
             for window in self.viewers:
-                if getattr(window, "row", None) and getattr(window, "menus", None) and any(m in self.topic_docs_buttons for m in window.menus):
+                if getattr(window, "row", None) and getattr(window, "menus", None) and any(m in self.docs_buttons for m in window.menus):
                     self._document_nested_(window, window.given)
         super().__setting_changed__(name)
 
@@ -3217,25 +3247,25 @@ class HypDbxJournal(Hyp):
             *self._slice_menus_(window),
             self._output_button_(window),
             *self._rerun_buttons_(window),
-            self._topic_docs_button_(window),
+            self._docs_button_(window),
         ]
         self.push_viewer(window)
         self._show_entrypoint_(window, row, entrypath)
 
-    def _topic_docs_button_(self, window):
-        """A datablock window's toggle of the topic docs: every window's, as the settings menu's is."""
-        button = Button(self._topic_docs_label_(), lambda: self._toggle_setting_(TOPIC_DOCS), visible=lambda: bool(window.row))
-        self.topic_docs_buttons.add(button)
+    def _docs_button_(self, window):
+        """A datablock window's toggle of the docs: every window's, as the settings menu's is."""
+        button = Button(self._docs_label_(), lambda: self._toggle_setting_(DOCS), visible=lambda: bool(window.row))
+        self.docs_buttons.add(button)
         return button
 
-    def _topic_docs_label_(self):
-        return f"[{'x' if self.settings.get(TOPIC_DOCS) else ' '}] {TOPIC_DOCS}"
+    def _docs_label_(self):
+        return f"[{'x' if self.settings.get(DOCS) else ' '}] {DOCS}"
 
     def _document_nested_(self, window, text):
         """Read, off the UI thread, the documented TOPICS of each datablock nested in the entry *window* shows -- from its
-        own entry, as a parent's records none -- and show them in its text: only while the topic docs are shown."""
+        own entry, as a parent's records none -- and show them in its text: only while the docs are shown."""
         shown = window.row
-        if not shown or not self.settings.get(TOPIC_DOCS) or "'TOPICS': {" not in text:
+        if not shown or not self.settings.get(DOCS) or "'TOPICS': {" not in text:
             return
         nested = {h: anchor for h, (anchor, _) in datablock_hashes(text, shown).items() if anchor is not None}
         own = str(shown.get("hash", ""))
@@ -3266,7 +3296,7 @@ class HypDbxJournal(Hyp):
                         pass
             documented = documented_topics(window.given, docs)
             if documented != window.given:
-                # Kept beside the text as recorded, and shown in its place while the topic docs are: see __text_rendering__.
+                # Kept beside the text as recorded, and shown in its place while the docs are: see __text_rendering__.
                 self.documented_texts[window.given] = documented
                 self.documented_version += 1
                 self.status = "ready"

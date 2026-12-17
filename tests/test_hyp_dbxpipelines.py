@@ -6,6 +6,7 @@ import sys
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
 pytest.importorskip("pygame", reason="hyp is the [hyp] extra")
 
@@ -2609,3 +2610,96 @@ def test_journaled_entrypaths_are_those_with_any_entry(tmp_path, monkeypatch):
     monkeypatch.setattr(dbxpipelines, "datalake", lambda: str(tmp_path))
     write_build(tmp_path, f"{tmp_path}/pkg.Model/v1", 1, event="build:start")
     assert dbxpipelines.journaled_entrypaths([f"{tmp_path}/pkg.Model/v2", f"{tmp_path}/pkg.Model/v1"]) == [f"{tmp_path}/pkg.Model/v1"]
+
+
+# -- hashes in a datablock's window ----------------------------------------------
+
+
+_OWN_, _UP_, _UPUP_ = ("a1" * 32, "b2" * 32, "c3" * 32)
+_HASHED_ = f"""── events ──
+2026-12-16 11:24:30  build:end
+
+anchor         pkg.Top
+key            version=4/{_OWN_[:8]}
+hash           {_OWN_}
+code           {"d4" * 32}
+revision       {"e5" * 20}
+anchorkeypath  pkg.Top/version=4/{_OWN_[:8]}
+paths          {{
+                   'out': '/lake/pkg.Other/some:tag/version=3/f6f6f6f6/out/out.json',
+                   'far': '/elsewhere/pkg.Other/version=3/a7a7a7a7/out.json'
+               }}
+
+── manifest ──
+'anchor': 'pkg.Top',
+'hash': '{_OWN_}',
+'spec': {{
+    'up': {{
+        'anchor': 'pkg.Up',
+        'hash': '{_UP_}',
+        'spec': {{
+            'up': {{
+                'VERSION': '1',
+                'anchor': 'pkg.UpUp',
+                'hash': '{_UPUP_}'
+            }}
+        }}
+    }}
+}}"""
+_HASHED_ROW_ = {"datalake": "/lake", "anchorkeypath": f"/lake/pkg.Top/version=4/{_OWN_[:8]}"}
+
+
+def test_the_hashes_of_an_entry_that_are_datablocks():
+    own = _HASHED_ROW_["anchorkeypath"]
+    assert dbxpipelines.datablock_hashes(_HASHED_, _HASHED_ROW_) == {
+        _OWN_[:8]: (None, own), "f6f6f6f6": (None, "/lake/pkg.Other/some:tag/version=3/f6f6f6f6"),
+        _OWN_: ("pkg.Top", own), _UP_: ("pkg.Up", None), _UPUP_: ("pkg.UpUp", None)}, \
+        "neither the code, nor the revision, nor another datalake's"
+
+
+def test_a_hash_clicked_opens_its_datablock_over_the_window(pipelines_app, monkeypatch):
+    from hyp.app import TextViewer
+
+    app = pipelines_app
+    window = TextViewer(None, _HASHED_)
+    window.row = _HASHED_ROW_
+    app.viewers = [window]
+    spans = app._hash_links_(window, {"datalake": "/lake"}, _HASHED_)
+
+    def click(h):
+        line = next(ln for ln in window.paras if h in ln)
+        next(fn for a, b, fn in spans(line) if line[a:b] == h)()
+
+    asked = []
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: then(fn()))
+    monkeypatch.setattr(dbxpipelines, "hash_datablock", lambda h, anchor, row, n: asked.append((anchor, h)) or (
+        "/lake/pkg.Up/version=1/b2b2b2b2" if anchor == "pkg.Up" else None))
+    click("f6f6f6f6")
+    click(_UP_)
+    assert app.opened == [("entrypoint", "/lake/pkg.Other/some:tag/version=3/f6f6f6f6"), ("entrypoint", "/lake/pkg.Up/version=1/b2b2b2b2")]
+    click(_UPUP_)
+    assert asked == [("pkg.Up", _UP_), ("pkg.UpUp", _UPUP_)] and len(app.opened) == 2 and "not in its journal" in app.status
+    app.viewers = []
+    click(_UP_)
+    assert len(app.opened) == 2, "the window closed meanwhile: nothing opens"
+    assert spans(f"revision       {'e5' * 20}") == ()
+
+
+def test_a_nested_datablocks_tag_is_shown_from_the_quote_however_deep():
+    upup = {"anchor": "pkg.UpUp", "hash": "c3", "spec": {"x": 1}}
+    up = {"anchor": "pkg.Up", "hash": "b2", "spec": {"ups": [upup], "plain": "pkg.Up"}}
+    spec = {"line": {**upup}, "n": 2, "up": up}
+    row = {"anchor": "pkg.Top", "tag": "top", "spec": yaml.safe_dump(spec),
+           "manifest": "anchor: pkg.Top\nhash: a1\n" + yaml.safe_dump({"spec": spec}),
+           "quote": "$pkg.Top(tag='top', spec={'line': '$pkg.UpUp(spec={}, tag=\\'lined\\')', 'n': 2, "
+                    "'up': pkg.Up(tag='mid', spec={'plain': 'pkg.Up', 'ups': [pkg.UpUp(tag='deep', spec={'x': 1})]}, n_gpus=1)}, n_gpus=2)"}
+    for column in ("manifest", "spec", "quote", "cite"):
+        value = row.get(column) or "$pkg.Top(spec={})"
+        shown, compact = dbxpipelines._side_file_(column, value, "", row=row)
+        got = [line.strip() for line in shown.split("\n")]
+        for anchor, tag in (("pkg.UpUp", "lined"), ("pkg.Up", "mid"), ("pkg.UpUp", "deep")):
+            assert any(a == f"'anchor': '{anchor}'," and b == f"'tag': '{tag}'," for a, b in zip(got, got[1:])) or \
+                f"'anchor': '{anchor}', 'tag': '{tag}'" in shown, (column, tag, shown)
+        assert "lined" not in compact or column == "quote", "what it is embedded from is as recorded"
+    untagged = dbxpipelines._side_file_("manifest", row["manifest"], "", row={**row, "quote": "not a call"})[0]
+    assert "'tag'" not in untagged and "pkg.UpUp" in untagged

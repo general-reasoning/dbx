@@ -1100,6 +1100,7 @@ class TextViewer:
         self.top = 0  # first visible row
         self.left = 0  # unwrapped: the first column shown past the frozen ones
         self._wrapped = (None, None, [], [])
+        self._pieces = []  # each row's pieces of its line: [(first column in the line, past the last, its column in the row)]
         self.clear_selection()
 
     # -- folding --------------------------------------------------------------
@@ -1150,10 +1151,11 @@ class TextViewer:
         if self._wrapped[:2] != key:
             if self._wrapped[0] is not None:
                 self.clear_selection()  # its rows and columns are of the old layout
-            out, meta = [], []
+            out, meta, pieces = [], [], []
             for i, hidden in self.shown():
                 if not self.wrap:
                     out.append(self.paras[i])
+                    pieces.append([(0, len(self.paras[i]), 0)])
                     meta.append((i, True, hidden))
                     continue
                 para = self.paras[i]
@@ -1166,11 +1168,14 @@ class TextViewer:
                 head = m[0][: cols // 2]
                 body = para[len(m[0]) :]
                 wrapped = textwrap.wrap(body, cols - len(head), replace_whitespace=False, drop_whitespace=False, break_on_hyphens=False) or [""]
+                at = len(m[0])  # where in the line the row's part of the body begins
                 for k, w in enumerate(wrapped):
+                    pieces.append(([(0, len(head), 0)] if k == 0 else []) + [(at, at + len(w), len(head))])
+                    at += len(w)
                     out.append((head if k == 0 else " " * len(head)) + w)
                     # (line, first row of it, lines its fold hides -- on its last row)
                     meta.append((i, k == 0, hidden if k == len(wrapped) - 1 else 0))
-            self._wrapped = (key[0], frozenset(self.collapsed), out, meta)
+            self._wrapped, self._pieces = (key[0], frozenset(self.collapsed), out, meta), pieces
         return self._wrapped[2]
 
     def scroll(self, n):
@@ -1498,18 +1503,17 @@ class TextViewer:
     def _spans_(self, row):
         """The link spans of the row shown *row*, in its own columns: `link_spans` of the line it is of.
 
-        Only on a line's first row, where its columns are the line's: a
-        continuation row is wrapped under a head of its own, and a span cut
-        across by the wrap is left out.
+        A span the wrap cuts across is a link on each of its rows, for the part there.
         """
         meta = self._wrapped[3]
         if not 0 <= row < len(meta):
             return ()
-        i, first, _ = meta[row]
-        if not first:
-            return ()
-        width = len(self._wrapped[2][row])
-        return tuple(span for span in self.link_spans(self.paras[i]) if span[1] <= width)
+        out = []
+        for first, past, fn in self.link_spans(self.paras[meta[row][0]]):
+            cut = [(max(first, a) - a + at, min(past, b) - a + at) for a, b, at in self._pieces[row] if max(first, a) < min(past, b)]
+            if cut:
+                out.append((cut[0][0], cut[-1][1], fn))
+        return tuple(out)
 
     def _fold_at_(self, pos):
         """The line whose fold triangle is in the gutter at *pos*, or None."""

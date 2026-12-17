@@ -20,6 +20,7 @@ without a protocol, and are read through the protocol and host of the row's
 """
 
 import ast
+import functools
 import json
 import os
 import posixpath
@@ -561,6 +562,52 @@ def specline_parts(text):
                                                               for kw in node.keywords if kw.arg not in (None, "spec")]
 
 
+@functools.lru_cache(maxsize=64)  # an entry's cite, manifest and quote each ask
+def _quoted_spec_(quote):
+    """The `spec` of the recorded specline *quote*, as its syntax tree; None where it is not a call with one."""
+    stripped = quote.strip()
+    try:
+        node = ast.parse(stripped.removeprefix("$"), mode="eval").body
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    return next((kw.value for kw in node.keywords if kw.arg == "spec"), None) if isinstance(node, ast.Call) else None
+
+
+def tagged_spec(spec, node):
+    """*spec*, as `unpacked_spec` has one, each nested datablock's `tag` after its `anchor`, however deep, from *node*, the same spec in the entry's quote.
+
+    A manifest names a nested datablock by its anchor and hash and leaves its
+    tag out; the quote the entry records is the call that makes it, tag and
+    all. One the quote gives no tag, or has as something else, is left as it is.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("$"):
+        return _tagged_datablock_(spec, node.value)
+    if isinstance(spec, dict) and "anchor" in spec and "spec" in spec:
+        if not (isinstance(node, ast.Call) and ast.unparse(node.func).rsplit(".", 1)[-1] == str(spec["anchor"]).rsplit(".", 1)[-1]):
+            return spec
+        given = {kw.arg: kw.value for kw in node.keywords}
+        tag, out = given.get("tag"), {}
+        for k, v in spec.items():
+            out[k] = tagged_spec(v, given.get("spec")) if k == "spec" else v
+            if k == "anchor" and "tag" not in spec and isinstance(tag, ast.Constant) and tag.value is not None:
+                out["tag"] = tag.value
+        return out
+    if isinstance(spec, dict) and isinstance(node, ast.Dict):
+        nodes = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
+        return {k: tagged_spec(v, nodes.get(k)) for k, v in spec.items()}
+    if isinstance(spec, (list, tuple)) and isinstance(node, (ast.List, ast.Tuple)) and len(spec) == len(node.elts):
+        return type(spec)(tagged_spec(v, n) for v, n in zip(spec, node.elts))
+    return spec
+
+
+def _tagged_datablock_(spec, line):
+    """`tagged_spec` of a nested datablock the quote has as a specline of its own, *line*."""
+    try:
+        return tagged_spec(spec, ast.parse(line[1:], mode="eval").body)
+    except (SyntaxError, ValueError, RecursionError):
+        return spec
+
+
 def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
     """What the column *column* records, *value* -- in the entry, or in the side file it names -- as `(shown, compact)` text; None where it cannot be read.
 
@@ -568,7 +615,8 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
     spaces -- so that a viewer folds it by level -- and *compact* the dict
     pretty-printed, as points have always been embedded from: a change to
     how it is shown must not move every point. A spec's nested datablocks
-    are shown unpacked (`unpacked_spec`). A cite and a quote are laid out
+    are shown unpacked (`unpacked_spec`), each with its tag, from the quote
+    *row* records (`tagged_spec`), as in the manifest. A cite and a quote are laid out
     from the spec *row* records, as the spec section is (`cite_text`,
     `specline_text`) -- a quote keeping its operational keywords, which are
     what it is for; one whose entry records no spec is laid out from its own
@@ -585,12 +633,15 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
     if text is None:
         return None
     shown = compact = text
+    quote = text if column == "quote" else row.get("quote") if isinstance(row, dict) else None
+    # One in a side file of its own, as before 2026-11-03, is not read for its tags: another read for each entry.
+    quoted = _quoted_spec_(quote) if isinstance(quote, str) and side_file(quote) is None else None
     if column in ("cite", "quote") and text.lstrip().startswith("$") and isinstance(row, dict) and isinstance(row.get("spec"), str):
         recorded_spec = recorded(row["spec"], url)
         try:
             if recorded_spec is None:
                 raise TypeError(f"{column}: the spec it is laid out from cannot be read")
-            spec = load_dump(recorded_spec)
+            spec = tagged_spec(unpacked_spec(load_dump(recorded_spec)), quoted)
             if column == "cite":
                 shown = cite_text(row.get("anchor"), row.get("tag"), spec)
             else:
@@ -606,7 +657,10 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
             # loader does not make, and datablocks, which must not be made.
             data = load_dump(text)
             # Shown with each nested datablock unpacked; embedded as recorded, which moves no point.
-            shown = "\n".join(dict_lines(repr(unpacked_spec(data) if column == "spec" else data)))
+            spec = tagged_spec(unpacked_spec(data), quoted) if column == "spec" else data
+            if column == "manifest" and isinstance(data, dict):
+                spec = {k: tagged_spec(v, quoted) if k == "spec" else v for k, v in data.items()}
+            shown = "\n".join(dict_lines(repr(spec)))
             compact = pprint.pformat(data, width=100, sort_dicts=False)
         except yaml.YAMLError:
             pass  # shown as the yaml it is
@@ -2109,6 +2163,60 @@ def _entrypoint_(entrypath, row, n_workers=16):
     return "\n".join(["── events ──", *events, "", newest.text]), newest
 
 
+# In an entry's text: a `hash` or `anchor` field, of its table or of a dict; a datablock's directory, in a path; a hash, whole or short.
+_FIELD_ = re.compile(r"""^( *)'?(hash|anchor)'?:? +'?([\w.]+)'?,?\s*$""")
+_DATABLOCK_PATH_ = re.compile(r"""[^\s'",()]*version=[^\s'",()/]+/([0-9a-f]{8,64})(?![0-9a-zA-Z])""")
+_HASH_ = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{8,64}(?![0-9a-zA-Z])")
+
+
+def datablock_hashes(text, row):
+    """The datablocks the hashes in *text*, an entry of *row*'s datalake as its window shows it, are of: `{hash: (anchor, path)}`.
+
+    A datablock is named by a `hash` field -- of the entry, or of a nested
+    datablock in its manifest -- with its `anchor` beside it, or by its
+    directory in a path, whose hash is the short one. What is not known is
+    None. A git revision, a `code`, an id of a session or a tree name none.
+    """
+    lake = re.sub(r"^[a-z0-9+]+://[^/]+", "", str(row.get("datalake") or "")).rstrip("/")
+    out = {}
+    for m in _DATABLOCK_PATH_.finditer(text):
+        path = re.sub(r"^[a-z0-9+]+://[^/]+", "", m[0])
+        if path.startswith("version="):  # the entry's own `key`
+            path = str(row.get("anchorkeypath") or "")
+        elif not path.startswith("/"):
+            path = f"{lake}/{path}"
+        if lake and path.startswith(f"{lake}/"):
+            out.setdefault(m[1], (None, path))
+    fields = {}  # {indent: {"hash" or "anchor": value}}: those of the dicts open at this line
+    for line in text.split("\n"):
+        if not line.strip():
+            fields = {}
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        fields = {k: v for k, v in fields.items() if k <= indent}
+        if m := _FIELD_.match(line):
+            here = fields.setdefault(indent, {})
+            here[m[2]] = m[3]
+            h = here.get("hash", "")
+            if "anchor" in here and re.fullmatch(r"[0-9a-f]{8,64}", h):
+                path = out.get(h[:8], (None, None))[1]
+                out[h] = (here["anchor"], path if path and f"/{here['anchor']}/" in path else None)
+    return out
+
+
+def hash_datablock(h, anchor, row, n_workers=16):
+    """The directory of *anchor*'s datablock of hash *h* in *row*'s datalake, from its newest entry; None where its journal has none."""
+    dbx = _dbx_()
+    lake = str(row.get("datalake", ""))
+    here = rebase(lake, row.get("journal_entry_path", ""))
+    found = dbx.BuildJournal._read_datablock_({"hash": h, "datalake": here}, anchor, storage_options=dbx.default_storage_options(),
+                                              log=dbx.Datalog(), n_workers=n_workers)
+    if found is None:
+        return None
+    newest = (found.sort_values("datetime") if "datetime" in found else found).iloc[-1].to_dict()
+    return str(relocated(newest, here)["anchorkeypath"])
+
+
 def compacted_entries(entrypath, anchor, lake):
     """The entries of the datablock at *entrypath* in *anchor*'s compacted journal on *lake* -- a url readable from here --
     newest first; none where the anchor was never compacted (`dbx.BuildJournal.UNSAFE_compact`).
@@ -2921,6 +3029,7 @@ class HypDbxJournal(Hyp):
         menu = window.menus[0]
         menu.label = self._relative_(row, entrypath)
         window.row = None
+        window.link_spans = lambda line: ()  # until its entry is shown
         window.set_text(f"reading the journal of {menu.label} …")
         self._reset_slice_menus_(window)
 
@@ -2928,10 +3037,40 @@ class HypDbxJournal(Hyp):
             if menu.value == entrypath:  # not stepped on past it meanwhile
                 text, window.row = result
                 window.set_text(text)
+                window.link_spans = self._hash_links_(window, row, text)
                 if declared_columns(window.row):
                     self._slice_info_(window)  # start planning a sample: tablets and workers wait on it
 
         self.run_async(lambda: entrypoint_text(entrypath, row, self.n_workers), shown)
+
+    def _hash_links_(self, window, row, text):
+        """The `link_spans` of *window*, showing the entry *text*: each hash in it that is a datablock's (`datablock_hashes`) opens that datablock over it."""
+        datablocks = datablock_hashes(text, window.row) if window.row else {}
+
+        @functools.lru_cache(maxsize=None)  # asked of every row at every drawing, and a quote's line is long
+        def spans(line):
+            return tuple((m.start(), m.end(), functools.partial(self._open_hash_, window, row, m[0], *datablocks[m[0]]))
+                         for m in _HASH_.finditer(line) if m[0] in datablocks)
+
+        return spans
+
+    def _open_hash_(self, window, row, h, anchor, path):
+        """Open the datablock of hash *h* over *window*: at *path*, else where *anchor*'s journal has it."""
+        if path is not None:
+            return self._open_entrypoint_(row, path, window.title_color)
+
+        def found(path):
+            if path is None:
+                self.status = f"{anchor}:{h[:8]}: not in its journal -- never built under this hash, or in another datalake"
+                window.note = (self.status, time.monotonic())
+                return
+            self.status = "ready"
+            if self.viewers and self.viewers[-1] is window:  # not closed, nor another opened over it, meanwhile
+                self._open_entrypoint_(row, path, window.title_color)
+
+        self.status = f"reading {anchor}'s journal for {h[:8]} …"
+        window.note = (self.status, time.monotonic())
+        self.run_async(lambda: hash_datablock(h, anchor, window.row, self.n_workers), found)
 
     def _session_datablocks_(self, window, row):
         """The datablocks of the session of the entry *window* shows, as dropdown items; None while read, the first time asked."""

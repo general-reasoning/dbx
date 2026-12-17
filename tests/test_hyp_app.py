@@ -1070,6 +1070,19 @@ def test_a_click_on_a_span_of_a_line_calls_that_spans_link(app):
     assert called == ["a", "b"]
 
 
+def test_a_span_the_wrap_moves_or_cuts_is_a_link_on_every_row_it_is_on(app):
+    from hyp.app import TextViewer
+
+    h = "ab12" * 16
+    v = TextViewer("t", f"{' ' * 12}'hash': '{h}'")
+    first = v.paras[0].index(h)
+    v.link_spans = lambda line: [(first, first + len(h), "link")]
+    for cols in (120, 80, 40):  # whole; moved to the next row; cut
+        rows = v.lines(cols)
+        linked = "".join(row[a:b] for r, row in enumerate(rows) for a, b, _ in v._spans_(r))
+        assert linked == h and (len(rows) > 1) == (cols < 120)
+
+
 def test_a_pinned_list_stays_open_through_a_click_off_it_until_its_x(app):
     import pygame
 

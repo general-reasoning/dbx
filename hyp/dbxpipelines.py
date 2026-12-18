@@ -3023,7 +3023,8 @@ class HypDbxJournal(Hyp):
             return self._follow_pipeline_(link, options, failed)
         if link[0] == "datablock":
             _, anchor, h, lake = link
-            self._say_(f"reading {anchor or 'the pipeline journal'}'s journal for {h[:8]} …")
+            self._say_(f"reading {anchor}'s journal for {h[:8]} …" if anchor else
+                       f"reading the pipeline journal for the anchor of {h[:8]}, then its journal …")
 
             def read():
                 nonlocal anchor

@@ -2555,6 +2555,11 @@ class Datablock:
         # key renamed within its dict, `{'collator.columns.stratifyby':
         # 'collator.columns.groupby'}`.
         redirect_vars: dict | None = field(default=None, kw_only=True)
+        # VAR fields the narrower datablock had and this class has since removed, each at the value it held:
+        # `{field: value}`. The past rendering puts each back, in its sorted place, so the hash is the one built
+        # before the removal. The claim -- that this class now computes what those builds did at that value -- is
+        # the declarer's: nothing here can check a field this datablock does not have.
+        removed_vars: dict | None = field(default=None, kw_only=True)
         # How this datablock's nested VAR datablocks rendered then: `{field: their
         # Specialization}`, each one of THAT datablock's own -- never written by
         # hand, but composed when a datablock looks for its past (see
@@ -2643,6 +2648,10 @@ class Datablock:
                 if not isinstance(rv, dict):
                     raise TypeError(f"Specialization redirect_vars= must be a dict or None, got {rv!r}")
                 object.__setattr__(self, 'redirect_vars', dict(rv))
+            if self.removed_vars is not None:
+                if not isinstance(self.removed_vars, dict):
+                    raise TypeError(f"Specialization removed_vars= must be a dict or None, got {self.removed_vars!r}")
+                object.__setattr__(self, 'removed_vars', dict(self.removed_vars) or None)
             nested = self.nested
             if nested is not None:
                 if not isinstance(nested, dict):
@@ -2693,6 +2702,7 @@ class Datablock:
                     + (f", legacy={list(self.legacy)!r}" if self.legacy is not None else "")
                     + (f", UNSAFE_redirect_all_topics={self.UNSAFE_redirect_all_topics!r}" if self.UNSAFE_redirect_all_topics else "")
                     + (f", redirect_vars={self.redirect_vars!r}" if self.redirect_vars else "")
+                    + (f", removed_vars={self.removed_vars!r}" if self.removed_vars else "")
                     + (f", nested={self.nested!r}" if self.nested else "")
                     + (f", determined={self.determined!r}" if self.determined else "")
                     + (f", tag={self.tag!r}" if self.tag is not None else "")
@@ -2719,6 +2729,8 @@ class Datablock:
                                         else list(self.redirect_topics))
             if self.redirect_vars is not None:
                 d['redirect_vars'] = dict(self.redirect_vars)
+            if self.removed_vars:
+                d['removed_vars'] = dict(self.removed_vars)
             if self.nested:
                 d['nested'] = {k: v.to_dict() for k, v in self.nested.items()}
             if self.determined:
@@ -2790,7 +2802,7 @@ class Datablock:
         # Datastack's DATABLOCK, a Datatable's TABLET -- are recorded and keyed too.
         _base_fields = frozenset({'spec', 'topics', 'version', 'note', 'anchor',
                                   'legacy', 'UNSAFE_redirect_all_topics', 'redirect_topics',
-                                  'redirect_vars', 'nested', 'determined', 'tag'})
+                                  'redirect_vars', 'removed_vars', 'nested', 'determined', 'tag'})
 
         def _extra_fields_(self):
             """`(name, value)` of the fields a subclass adds, in declaration order."""
@@ -2825,7 +2837,8 @@ class Datablock:
                     tuple((n, v) for n, v in self._extra_fields_() if v is not SAME)) + (
                     # Only when set: every specialization from before keys as it did.
                     (('determined', tuple(sorted(self.determined.items()))),) if self.determined else ()) + (
-                    (('tag', self.tag),) if self.tag is not None else ())
+                    (('tag', self.tag),) if self.tag is not None else ()) + (
+                    (('removed_vars', repr(sorted(self.removed_vars.items()))),) if self.removed_vars else ())
 
     @dataclass
     class Redirection:
@@ -2876,7 +2889,7 @@ class Datablock:
             sp = self.get('specialization')
             if sp is not None:
                 for f in ('spec', 'topics', 'version', 'anchor', 'legacy', 'UNSAFE_redirect_all_topics',
-                          'redirect_topics', 'redirect_vars', 'nested', 'note'):
+                          'redirect_topics', 'redirect_vars', 'removed_vars', 'nested', 'note'):
                     object.__setattr__(self, f, getattr(sp, f, None))
 
         def __getattr__(self, name):
@@ -5880,6 +5893,7 @@ class Datablock:
                      omit=(),
                      redirect_vars=None,
                      nested=None,
+                     removed_vars=None,
                      legacy_containers: bool = False,
                      legacy_children: bool = False):
         """The base identity string that `identitystr` -- and hence `hash` and `code` -- is built from.
@@ -5911,6 +5925,7 @@ class Datablock:
             return pformat(
                 self.signature(legacy_typing=legacy_typing, legacy_signature=norm,
                                    deslash=deslash, omit=omit, redirect_vars=redirect_vars, nested=nested,
+                                   removed_vars=removed_vars,
                                    legacy_containers=legacy_containers, legacy_children=legacy_children),
                 indent=2, width=120)
         if legacy_typing:
@@ -5918,9 +5933,9 @@ class Datablock:
             # is the pre-change code verbatim. The NORM flag alone decides root
             # kwargs and quoting, exactly as before -- so a relocatable datablock
             # pinned for typing stays relocatable.
-            if nested:
-                raise ValueError(f"{type(self).__name__}: nested specializations compose only in the typed "
-                                 f"rendering, not the legacy one")
+            if nested or removed_vars:
+                raise ValueError(f"{type(self).__name__}: nested specializations and removed_vars compose only in "
+                                 f"the typed rendering, not the legacy one")
             sig_spec = self.__expand_spec__('signature', legacy=norm, legacy_typing=True)
             if omit:
                 sig_spec = {k: v for k, v in sig_spec.items() if k not in set(omit)}
@@ -5933,6 +5948,7 @@ class Datablock:
             # disagree, and a leaf is quoted exactly when it is a string.
             sig = self._render_signature_(self.signature(legacy_typing=False, legacy_signature=norm, omit=omit,
                                                          redirect_vars=redirect_vars, nested=nested,
+                                                         removed_vars=removed_vars,
                                                          legacy_containers=legacy_containers,
                                                          legacy_children=legacy_children))
         if deslash:
@@ -6042,6 +6058,7 @@ class Datablock:
                   omit=(),
                   redirect_vars=None,
                   nested=None,
+                  removed_vars=None,
                   legacy_containers: bool = False,
                   legacy_children: bool = False) -> dict:
         """The signature as a nested dict of correctly-typed values.
@@ -6061,13 +6078,14 @@ class Datablock:
         if self._legacy_typing_(legacy_typing):
             parsed = Datablock._parse_signature_(self.signaturestr(
                 legacy_typing=True, legacy_signature=legacy_signature, deslash=deslash,
-                omit=omit, redirect_vars=redirect_vars))
+                omit=omit, redirect_vars=redirect_vars, removed_vars=removed_vars))
             return {k: self._structure_from_signature_text_(v) for k, v in parsed.items()}
         # Root kwargs only on explicit opt-in (LEGACY_NORM): signature and hash are
         # relocatable, and nothing about typing changes that.
         norm = self._legacy_norm_() if legacy_signature is None else bool(legacy_signature)
         return {**(self._identity_rootkwargs_ if norm else {}),
                 'spec': self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested,
+                                              removed_vars=removed_vars,
                                               legacy_containers=legacy_containers, legacy_children=legacy_children)}
 
     def sig(self, *, legacy: 'bool | None' = None, deslash: bool = False) -> dict:
@@ -6137,6 +6155,7 @@ class Datablock:
                          omit=() if sp is None else sp.omitted,
                          redirect_vars=None if sp is None else getattr(sp, 'redirect_vars', None),
                          nested=None if sp is None else getattr(sp, 'nested', None),
+                         removed_vars=None if sp is None else getattr(sp, 'removed_vars', None),
                          legacy_containers=sp is not None and sp.legacy_containers,
                          legacy_children=sp is not None and sp.legacy_children)
         # Pre-typing, the signature is its text: no dict renders back to it.
@@ -6372,8 +6391,8 @@ class Datablock:
         if specialization is None:
             return self.signaturestr(**kwargs)
         redirect_vars = getattr(specialization, 'redirect_vars', None)
-        return self.signaturestr(omit=specialization.omitted,
-                                redirect_vars=redirect_vars, **kwargs)
+        return self.signaturestr(omit=specialization.omitted, redirect_vars=redirect_vars,
+                                removed_vars=getattr(specialization, 'removed_vars', None), **kwargs)
 
     def get_identitystr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
         """`identitystr(specialization=...)`: the identity `get_hash` is the sha256 of."""
@@ -7206,6 +7225,7 @@ class Datablock:
                          omit=(),
                          redirect_vars=None,
                          nested=None,
+                         removed_vars=None,
                          legacy_containers: bool = False,
                          legacy_children: bool = False) -> dict:
         """The spec as real Python values -- ints as ints, nested datablocks as their identities.
@@ -7234,6 +7254,9 @@ class Datablock:
         *omit* may hold DOTTED names too: that entry is dropped after the moves,
         as a dotted pin says a nested datablock's field did not exist then.
 
+        *removed_vars*, `{field: value}`, are fields the class no longer declares, each rendered at the value the
+        narrower datablock held, in its sorted place: `Specialization(removed_vars=...)`.
+
         *nested*, when given, is `{field: Specialization}`: that field's
         datablock renders as that specialization -- one of the nested datablock's OWN --
         says it rendered, recursively. See `_specialization_variants_`. A datablock in
@@ -7259,6 +7282,7 @@ class Datablock:
             if legacy or legacy_children:
                 return (dblk._typed_specdict_(legacy=legacy, legacy_children=legacy_children) if past is None else
                         dblk._typed_specdict_(legacy=legacy, omit=past.omitted, redirect_vars=past.redirect_vars,
+                                               removed_vars=past.removed_vars,
                                                nested=past.nested, legacy_children=legacy_children))
             return dblk._typed_identity_(past, legacy=legacy)
 
@@ -7306,6 +7330,10 @@ class Datablock:
                 out[out_key] = self._coerce_to_annotation_(value, var_types(self.VAR)[k])
         if moves or deep_omit:
             out = self._restructured_specdict_(out, renames, moves, deep_omit, legacy)
+        if removed_vars:
+            if legacy:
+                raise ValueError(f"{type(self).__name__}: removed_vars has no place in a legacy (declaration-order) spec")
+            out = dict(sorted({**out, **removed_vars}.items()))
         return out
 
     def _typed_identity_(self, specialization=None, *, legacy: 'bool | None' = None) -> _DatablockIdentity_:
@@ -7320,6 +7348,7 @@ class Datablock:
             version, topics = self.version, self._topics_signature_()
         else:
             spec = self._typed_specdict_(legacy=legacy, omit=sp.omitted, redirect_vars=sp.redirect_vars,
+                                         removed_vars=sp.removed_vars,
                                          nested=sp.nested, legacy_containers=sp.legacy_containers)
             version = self.version if sp.version is ABSENT else sp.version
             topics = self._topics_signature_(list(self._specialization_topics_(sp)),
@@ -9381,6 +9410,13 @@ class Datablock:
                 f"{unknown}, which {self.VAR.__name__} does not declare. A pin names a "
                 f"VAR field this class has and the narrower datablock did not."
             )
+        kept = [k for k in (getattr(specialization, 'removed_vars', None) or {}) if k in fields]
+        if kept:
+            raise ValueError(
+                f"{self.__class__.__name__}.SPECIALIZATIONS: {specialization!r} says {kept} were removed, which "
+                f"{self.VAR.__name__} still declares. removed_vars names fields the narrower datablock had and this "
+                f"class no longer does; a field it still has is pinned in spec=."
+            )
         named = [f for k, by in (getattr(specialization, 'determined', None) or {}).items() for f in (k, *by)]
         unknown = [f for f in named if f.split('.')[0] not in fields]
         if unknown:
@@ -9895,7 +9931,7 @@ class Datablock:
         reached = {p.split('.')[0] for p in [*(specialization.spec if specialization else ()),
                                              *((specialization.redirect_vars or {}) if specialization else ())]
                    if '.' in p}
-        only_nesting = lambda p: not p.spec and not p.redirect_vars and not p.determined
+        only_nesting = lambda p: not p.spec and not p.redirect_vars and not p.removed_vars and not p.determined
         choices = [(k, [None, *(p for p in b._nested_pasts_(memo) if _var_field_(k) not in reached or only_nesting(p))])
                    for k, b in self._nested_var_datablocks_()]
         choices = [(k, c) for k, c in choices if len(c) > 1]

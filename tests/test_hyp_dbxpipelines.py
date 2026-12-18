@@ -353,6 +353,7 @@ def test_the_line_a_read_is_cut_short_at_opens_all_of_it(pipelines_app, monkeypa
     calls = []
     monkeypatch.setattr(dbxpipelines, "read_text", lambda row, topic, python, limit: calls.append(limit) or f"h\nk\n\nx\n… cut short at 1 of 2 characters{dbxpipelines.ALL_OF_IT}")
     pipelines_app.run_async = lambda fn, then, failed=None: then(fn())
+    pipelines_app.run_loading = lambda fn, then, failed=None, title=None: then(fn(lambda *a, **k: None))
     pipelines_app.viewers = []
     pipelines_app._open_topic_({"anchorkeypath": "/lake/a/k"}, ("t",), "read")
     window = pipelines_app.viewers[-1]

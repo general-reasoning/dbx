@@ -3722,13 +3722,13 @@ class HypDbxJournal(Hyp):
             return self._open_datadicts_(row, picked)
         name = picked[1]
         pos = mouse_pos()
-        self.status = f"listing the pictures, videos and data files of {name} …"
-        self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
+        self.run_loading(lambda progress: mediaview.files(_entry_(row), [name]).get(name, []),
                        lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,
                                                      empty=f"{name} holds no picture, video or data file", pinned=True),
                        # said at the mouse, where the list was asked for: the status line is under the windows
                        failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}",
-                                                           pinned=True))
+                                                           pinned=True),
+                       title=f"listing the pictures, videos and data files of {name} …")
 
     def _open_media_(self, row, path):
         """Open the picture, video or data file at *path* -- a file of *row*'s datablock -- in a window over the one it
@@ -3776,16 +3776,15 @@ class HypDbxJournal(Hyp):
             self.open_popup([(n, (n, p, m)) for n, p, m in files], lambda f: self._open_table_(row, *f), pos,
                             empty=f"no file of {name} is there", pinned=True)
 
-        self.status = f"listing the files of {name} …"
-        self.run_async(found, then, failed=lambda line: self.open_popup([], lambda f: None, pos, empty=f"{name}: {line}",
-                                                                          pinned=True))
+        self.run_loading(lambda progress: found(), then, title=f"listing the files of {name} …",
+                         failed=lambda line: self.open_popup([], lambda f: None, pos, empty=f"{name}: {line}", pinned=True))
 
     def _open_table_(self, row, name, path, marker):
         """The DATAFRAME file *path* -- *name*, its marker *marker* -- as a table, a page at a time (`topicview.table_document`)."""
         entry = _entry_(row)
         window = _PagedViewer_(f"{name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
                                "a column per declared column, a struct's keys dotted")
-        window.render = lambda page: (lambda got: (MarkdownDoc(got[0], wrap_tables=False), got[1]))(
+        window.render = lambda page, progress: (lambda got: (MarkdownDoc(got[0], wrap_tables=False), got[1]))(
             topicview.table_document(entry, name, path, marker, page))
         self._show_page_(window, 0, row)
 
@@ -3797,10 +3796,11 @@ class HypDbxJournal(Hyp):
                                "a page of thumbnails; a picture's link opens it whole")
         found = []
 
-        def render(page):
+        def render(page, progress):
             if not found:
+                progress(f"listing {topic}'s pictures …")
                 found.extend(mediaview.pictures(mediaview.files(entry, [topic]).get(topic, [])))
-            md, images, pages = mediaview.gallery_document(entry, topic, found, page)
+            md, images, pages = mediaview.gallery_document(entry, topic, found, page, progress)
             return MarkdownDoc(md, images=images), pages
 
         window.render = render
@@ -3824,7 +3824,8 @@ class HypDbxJournal(Hyp):
             window.set_doc(got[0])
             window.window.sub = f"page {page + 1} of {got[1]}"
 
-        self.run_async(lambda: window.render(page), shown, failed=lambda line: window.set_doc(Message(line)))
+        self.run_loading(lambda progress: window.render(page, progress), shown, title=f"reading page {page + 1} …",
+                         failed=lambda line: window.set_doc(Message(line)))
 
     def _open_datadicts_(self, row, names):
         """Open the DATADICTs *names* of *row*'s datablock, laid out -- keys as tables, arrays as plots -- in a window over the one it was asked from."""
@@ -3874,16 +3875,18 @@ class HypDbxJournal(Hyp):
         """
         name = "/".join(topic)
         if how == "ls":
-            window = TextViewer(f"ls {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", f"listing {name} …")
+            said = f"listing {name} …"
+            window = TextViewer(f"ls {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", said)
             fn = lambda: ls_text(row, topic)  # noqa: E731
         else:
-            window = TextViewer(f"read {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
-                                f"reading {name} through trueinst(): the first read of a datablock starts a Ray worker pinned to its revision, which takes a while …")
+            said = f"reading {name} through trueinst(): the first read of a datablock starts a Ray worker pinned to its revision, which takes a while …"
+            window = TextViewer(f"read {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", said)
             fn = lambda: read_text(row, topic, self.remote_python, limit=READ_LIMIT if cut else None)  # noqa: E731
             if cut:
                 window.link = lambda line: (lambda: self._open_topic_(row, topic, how, cut=False)) if all_of_it(line) else None
         self.push_viewer(window)
-        self.run_async(fn, window.set_text)
+        self.run_loading(lambda progress: fn(), window.set_text, title=said,
+                         failed=lambda line: window.set_text(f"{name}: {line}"))
 
     # -- a datablock's slices, on a disk of their own -------------------------------
 

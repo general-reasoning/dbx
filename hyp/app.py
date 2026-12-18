@@ -2173,6 +2173,8 @@ class Hyp:
         self.error_at = 0.0
         self.job_error = None  # the last engine job's to fail: with nothing on the disk, it is why, and does not fade
         self.reading = 0  # run_async reads under way: with the worker's jobs, what the spinner shows
+        self.foreground = 0  # run_loading reads under way: the window waits on them, as on an engine job
+        self.foreground_cancels = 0  # how many times Esc interrupted them: a read begun before the last is interrupted
         self.box = None
         self._held_ = set()  # the keys down, as KEYDOWN and KEYUP say: what tells a held key's repeat
         self.viewers = []  # open text windows, the last on top
@@ -2338,9 +2340,46 @@ class Hyp:
 
         self.worker.submit(job)
 
+    def run_loading(self, fn, then, failed=None, title="loading …"):
+        """Call *fn*(progress) on a thread of its own, the window waiting on it as on an engine job -- the veil, *title* and
+        a bar in the middle (`draw_loading`), Esc to interrupt -- then *then* with its result on the UI's thread.
+
+        For a read the user asked for and waits on before anything can be shown: a listing over ssh, a datablock
+        instantiated, a page of a table or a gallery. *progress*(msg, done=None, total=None) is the worker's: it says what
+        is done, with counts for a bar, and raises `Interrupted` once Esc is pressed, so *fn* stops where it reports.
+        *failed* gets the line of an error, as `run_async`'s does; an interrupted read calls neither.
+        """
+        cancels = self.foreground_cancels
+
+        def progress(msg, done=None, total=None):
+            if self.foreground_cancels != cancels:
+                raise Interrupted(msg)
+            self.worker.status(msg, done, total)
+
+        def run():
+            try:
+                progress(title)
+                result = fn(progress)
+            except Interrupted:
+                self.worker.events.put(("interrupted", None))
+            except Exception as e:  # shown in the status line
+                line = _failed_(e)
+                self.worker.events.put(("error", line))
+                if failed is not None:
+                    self.worker.events.put(("call", lambda: failed(line)))
+            else:
+                self.worker.events.put(("call", lambda: then(result)))
+            finally:
+                self.worker.events.put(("foreground", None))
+
+        self.foreground += 1
+        self.error = None
+        threading.Thread(target=run, daemon=True).start()
+
     def interrupt(self):
-        """Stop the engine's job at its next report, and drop those queued: Esc, while one loads."""
+        """Stop the engine's job at its next report, and drop those queued -- and a read the window waits on: Esc, while one loads."""
         self.worker.cancel()
+        self.foreground_cancels += 1
         self.interrupting = True
 
     def handle(self, ev, now):
@@ -2542,10 +2581,14 @@ class Hyp:
                 payload()
             elif kind == "finished":
                 self.worker.pending -= 1
-                if not self.worker.pending:
+                if not self.worker.pending and not self.foreground:
                     self.progress, self.interrupting = None, False
             elif kind == "read":
                 self.reading -= 1
+            elif kind == "foreground":
+                self.foreground -= 1
+                if not self.foreground and not self.worker.pending:
+                    self.progress, self.interrupting = None, False
 
     # -- drawing --------------------------------------------------------------
 
@@ -2942,11 +2985,11 @@ class Hyp:
 
     def loading(self):
         """Whether an engine job -- reading a corpus's source, embedding it, laying it out -- is under way: the window waits on it."""
-        return bool(self.worker.pending)
+        return bool(self.worker.pending or self.foreground)
 
     def busy(self):
         """Whether data are being loaded or prepared: an engine job, or a read a viewer waits on."""
-        return bool(self.worker.pending or self.reading)
+        return bool(self.worker.pending or self.reading or self.foreground)
 
     def spinner(self, center, now, radius=7, dots=10):
         """A wheel of *dots* at *center*, the brightest one going round once a second."""

@@ -189,10 +189,11 @@ def _named_re_(name):
     return re.compile("".join(re.escape(text) + (f"(?P<{field}>[^/]+?)" if field else "") for text, field, _, _ in parts))
 
 
-def gallery_document(entry, topic, found, page=0):
+def gallery_document(entry, topic, found, page=0, progress=None):
     """`(markdown, images, pages)`: page *page* of the pictures *found* -- `pictures` of the DATADIR *topic* -- as a
     contact sheet: `GALLERY_PAGE` thumbnails, numbered, in one picture, and under it each picture's number, name and
-    placeholder values as a link, `open:<its index in found>`, that opens it whole. Only this page's pictures are read."""
+    placeholder values as a link, `open:<its index in found>`, that opens it whole. Only this page's pictures are read,
+    each told *progress*, `(msg, done, total)`, where given."""
     from PIL import Image, ImageDraw
 
     fs = entry.pretty._fs_(entry)
@@ -202,6 +203,8 @@ def gallery_document(entry, topic, found, page=0):
     sheet = Image.new("RGB", (GALLERY_COLUMNS * (THUMB + 8) + 8, rows * (THUMB + 8) + 8), (24, 28, 36))
     draw = ImageDraw.Draw(sheet)
     for i, (_, path) in enumerate(shown):
+        if progress is not None:
+            progress(f"reading page {page + 1} of {topic}'s pictures", i, len(shown))
         x, y = 8 + (i % GALLERY_COLUMNS) * (THUMB + 8), 8 + (i // GALLERY_COLUMNS) * (THUMB + 8)
         try:
             with fs.open(path, "rb") as f:

@@ -295,6 +295,13 @@ the anchor's build journal the first time it is opened; and its data:
   All of it is inferred from names and shapes: a hint in the schema would be
   in the datablock's hash. Nothing is instantiated.
 
+  What **view** and **read** wait on before anything can be shown -- a
+  DATADIR listed over ssh, a datablock instantiated, a table's or a
+  gallery's page -- veils the window with a card in its middle, as loading
+  the journal does: what it is doing, a bar with counts where there are
+  any (a gallery's page, picture by picture), the time taken and left.
+  **Esc** interrupts it.
+
   **view** also lists, read the same way from the recorded paths:
   - **`<topic>   table`** -- a `DATAFRAME` (a topic, or a file in a
     `DATADIR`; a pattern's file picked from those there): its `.jsonl`,

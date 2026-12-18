@@ -360,6 +360,12 @@ TOPICS = {
   identity, is journaled with the TOPICS and shown by hyp under its docs
   toggle. The marker's `doc=` then says what the file is as a whole, and
   leaves out what the keys' docs say. A key whose name says it all needs none.
+- **Nested types spell the shape**, in a DATADICT key or a DATAFRAME column
+  (a JSON-lines table of structs): a struct `dict(...)`, a list of them
+  `[dict(...)]`, one that may be absent or null `dbx.Nullable[...]`, a dict
+  whose keys are data `dbx.Map['float']` or `dbx.Map[dict(...)]`; an array or
+  a list of scalars stays a dtype string, `'float[50,3]'`, `'list[str]'`. The
+  shape is identity: declaring or changing it re-keys (bump VERSION).
 - **Spell VAR out too, every field, in every class**: a pipeline's VAR
   subclasses `Pipeline.VAR`, a datablock's `Datablock.VAR`, and lists every
   field it has -- never `class VAR(OtherPipeline.VAR): pass`, nor another

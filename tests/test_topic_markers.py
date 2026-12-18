@@ -672,11 +672,11 @@ class TestDatadictArgumentsAreChecked:
             DATADICT('m.json', idx='ndarray/int8')
 
     def test_a_dtype_must_be_a_string_or_a_nested_dict(self):
-        with pytest.raises(TypeError, match="must be a string or a nested"):
+        with pytest.raises(TypeError, match="must be a dtype string"):
             DATADICT('m.json', idx=int)
 
     def test_a_nested_dtype_is_checked_too(self):
-        with pytest.raises(TypeError, match="must be a string or a nested"):
+        with pytest.raises(TypeError, match="must be a dtype string"):
             DATADICT('m.json', n=dict(x=int))
 
     def test_a_mapping_and_keywords_together_are_refused(self):

@@ -252,7 +252,7 @@ def test_a_dataframe_is_a_file_with_columns_in_order(tmp_path):
     assert dbx.is_topicmarker(m, DATAFILE) and not dbx.is_topicmarker(m, DATADICT)
     assert _hash({'t': m}, tmp_path) != _hash({'t': DATAFRAME('s.parquet', n='int', split='str')}, tmp_path)
     with pytest.raises(TypeError):
-        DATAFRAME('s.parquet', a=dict(b='int'))
+        DATAFRAME('s.parquet', a=3)  # a struct, dict(...), is a column type since 2026-12-17
 
 
 def test_a_key_named_doc_takes_the_mapping_form():
@@ -308,3 +308,46 @@ def test_a_keys_doc_is_recorded_beside_it_and_read_back_from_recorded_topics():
 def test_a_nested_dict_takes_one_doc_alone():
     with pytest.raises(TypeError, match='one Doc'):
         dbx.Annotated[dict(a='int'), 'not a doc']
+
+
+def _clips_(documented: bool):
+    def doc(value, text):
+        return dbx.Annotated[value, dbx.Doc(text)] if documented else value
+
+    scores = dict(mean_logprob='float', n_tokens=doc('int', 'tokens scored'))
+    return DATAFRAME('{recording}.jsonl',
+                     clip='str',
+                     plans=dict(vplan='float[50,3]', base='float[50,3]'),
+                     shifted=doc([dict(reason='str', scores=scores, plan='float[50,3]')], 'one per step'),
+                     inversion=doc(dbx.Nullable[dict(how='str', components='list[str]')], 'absent on most rows'),
+                     image_shares=dbx.Map['float'],
+                     answers=dbx.Map[dict(at_vplan='str', parsed='list[str]')])
+
+
+def test_a_dataframes_columns_nest_structs_lists_nullables_and_maps_in_the_identity():
+    clips = _clips_(False)
+    assert repr(clips) == ("DATAFRAME('{recording}.jsonl', clip='str', plans=dict(vplan='float[50,3]', base='float[50,3]'), "
+                           "shifted=[dict(reason='str', scores=dict(mean_logprob='float', n_tokens='int'), plan='float[50,3]')], "
+                           "inversion=Nullable[dict(how='str', components='list[str]')], image_shares=Map['float'], "
+                           "answers=Map[dict(at_vplan='str', parsed='list[str]')])")
+    assert repr(clips) != repr(DATAFRAME('{recording}.jsonl', clip='str')), "the shape re-keys"
+    assert str(literal_topics(str({'clips': clips}))) == str({'clips': clips})
+    keyed = DATADICT('a.json', {'GO STRAIGHT': [dict(n='int')], 'm': dbx.Map[dbx.Nullable['float']]})
+    assert str(literal_topics(str({'a': keyed}))) == str({'a': keyed})
+
+
+def test_a_nested_columns_docs_are_out_of_the_identity_and_read_back():
+    documented = _clips_(True)
+    assert repr(documented) == repr(_clips_(False))
+    assert documented.keydocs == {('shifted',): 'one per step', ('shifted', 'scores', 'n_tokens'): 'tokens scored',
+                                  ('inversion',): 'absent on most rows'}
+    recorded = render_topics({'clips': documented}, doc=True)
+    back = literal_topics(recorded)
+    assert render_topics(back, doc=True) == recorded and back['clips'].keydocs == documented.keydocs
+
+
+def test_a_nested_column_type_is_one_type():
+    with pytest.raises(TypeError, match='one type'):
+        DATAFRAME('x.jsonl', a=['int', 'str'])
+    with pytest.raises(TypeError, match='dtype string'):
+        DATAFRAME('x.jsonl', a=dbx.Nullable[3])

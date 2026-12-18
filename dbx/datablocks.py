@@ -495,7 +495,8 @@ class _DocumentedKey_:
 
 
 class _Annotated_:
-    """`dbx.Annotated`: `typing.Annotated`, which also takes a nested dict -- a `DATADICT` key's schema -- as what it annotates.
+    """`dbx.Annotated`: `typing.Annotated`, which also takes a nested type -- a dict, a list of one, `Nullable[...]`,
+    `Map[...]`: a `DATADICT` key's or `DATAFRAME` column's -- as what it annotates.
 
     `x: Annotated[int, Doc("...")]` documents a VAR field (`var_docs`); in a TOPICS declaration,
     `n=Annotated['int', Doc("...")]` documents a `DATADICT` key or a `DATAFRAME` column, and
@@ -504,10 +505,10 @@ class _Annotated_:
 
     def __getitem__(self, params):
         value, *extras = params if isinstance(params, tuple) else (params,)
-        if isinstance(value, dict):
+        if isinstance(value, (dict, list, _Wrapped_)):
             docs = [e.documentation for e in extras if isinstance(e, Doc)]
             if len(docs) != 1 or len(extras) != 1:
-                raise TypeError(f"Annotated[{{...}}, ...] takes one Doc(...) after a nested dict, got {extras!r}")
+                raise TypeError(f"Annotated[{value!r}, ...] takes one Doc(...) after a nested type, got {extras!r}")
             return _DocumentedKey_(value, docs[0])
         return typing.Annotated[params]
 
@@ -516,6 +517,53 @@ class _Annotated_:
 
 
 Annotated = _Annotated_()
+
+
+class _Wrapped_:
+    """A nested column type that wraps one other -- `Nullable[...]`, `Map[...]` -- rendered, in the identity, as it is spelled."""
+
+    __slots__ = ('value',)
+    NAME = None
+
+    def __init__(self, value):
+        self.value = value
+
+    def __eq__(self, other):
+        return type(self) is type(other) and self.value == other.value
+
+    def __hash__(self):
+        return hash((self.NAME, repr(self)))
+
+    def __repr__(self):
+        return f"{self.NAME}[{_render_dtype_(self.value, {}, ())}]"
+
+
+class _Nullable_(_Wrapped_):
+    """A key or column that may be absent or null: `Nullable[dict(how='str', ...)]`."""
+    NAME = 'Nullable'
+
+
+class _Map_(_Wrapped_):
+    """A dict whose keys are data, each holding the same: `Map['float']`, `Map[dict(at_vplan='str')]`."""
+    NAME = 'Map'
+
+
+class _Subscripted_:
+    """`Nullable[...]`, `Map[...]`: a `DATADICT` key's or `DATAFRAME` column's type wrapping another."""
+
+    def __init__(self, kind):
+        self.kind = kind
+
+    def __getitem__(self, value):
+        return self.kind(value)
+
+    def __repr__(self):
+        return f"dbx.{self.kind.NAME}"
+
+
+# A key or column that may be absent or null, `Nullable[value]`; a dict of data keys each holding *value*, `Map[value]`.
+Nullable = _Subscripted_(_Nullable_)
+Map = _Subscripted_(_Map_)
 
 
 def _key_doc_(value):
@@ -540,24 +588,33 @@ def _split_key_docs_(schema, kind, _path=()):
         if doc is not None:
             check_topic_doc(f"{kind} key {'.'.join((*_path, str(key)))!r}", doc)
             docs[(*_path, key)] = doc
-        if isinstance(value, dict):
-            value, inner = _split_key_docs_(value, kind, (*_path, key))
-            docs.update(inner)
+        value, inner = _split_dtype_docs_(value, kind, (*_path, key))
+        docs.update(inner)
         plain[key] = value
     return plain, docs
 
 
+def _split_dtype_docs_(value, kind, path):
+    """*value*, a key's type, without the docs of the keys nested in it -- through a list, `Nullable`, `Map` -- and those docs."""
+    if isinstance(value, dict):
+        return _split_key_docs_(value, kind, path)
+    if isinstance(value, list) and len(value) == 1:
+        inner, docs = _split_dtype_docs_(_key_doc_(value[0])[0], kind, path)
+        return [inner], docs
+    if isinstance(value, _Wrapped_):
+        inner, docs = _split_dtype_docs_(_key_doc_(value.value)[0], kind, path)
+        return type(value)(inner), docs
+    return value, {}
+
+
 def _render_documented_schema_(schema, docs, _path=(), *, literal=False):
-    """A `DATADICT` schema or `DATAFRAME` columns as `_render_schema_` renders them, each key documented in *docs* as
-    `Annotated[value, Doc('...')]`: what the journal records, and `_topic_literal_` reads back. *literal* renders the
-    mapping form, as a nested dict under it is."""
+    """A `DATADICT` schema or `DATAFRAME` columns as call arguments, each key documented in *docs* as
+    `Annotated[value, Doc('...')]`: with no docs, the identity (`_render_schema_`); with them, what the journal records,
+    and `_topic_literal_` reads back. Keyword form when every key is an identifier, else -- or *literal*, as a nested
+    dict under the mapping form is -- a dict literal."""
     def value(key, dtype, keyword):
         path = (*_path, key)
-        if isinstance(dtype, dict):
-            text = (f"dict({_render_documented_schema_(dtype, docs, path)})" if keyword
-                    else _render_documented_schema_(dtype, docs, path, literal=True))
-        else:
-            text = repr(dtype)
+        text = _render_dtype_(dtype, docs, path, keyword=keyword)
         return f"Annotated[{text}, Doc({docs[path]!r})]" if path in docs else text
 
     if not schema:
@@ -565,6 +622,19 @@ def _render_documented_schema_(schema, docs, _path=(), *, literal=False):
     if literal or not all(isinstance(key, str) and key.isidentifier() and key != 'doc' for key in schema):
         return '{' + ', '.join(f"{key!r}: {value(key, dtype, False)}" for key, dtype in schema.items()) + '}'
     return ', '.join(f"{key}={value(key, dtype, True)}" for key, dtype in schema.items())
+
+
+def _render_dtype_(dtype, docs, path, *, keyword=True):
+    """One key's type as it is spelled: a dtype string, `dict(...)` -- a dict literal under the mapping form -- a list
+    of one, `Nullable[...]`, `Map[...]`, its nested keys documented in *docs*."""
+    if isinstance(dtype, dict):
+        return (f"dict({_render_documented_schema_(dtype, docs, path)})" if keyword
+                else _render_documented_schema_(dtype, docs, path, literal=True))
+    if isinstance(dtype, list):
+        return f"[{', '.join(_render_dtype_(d, docs, path, keyword=keyword) for d in dtype)}]"
+    if isinstance(dtype, _Wrapped_):
+        return f"{dtype.NAME}[{_render_dtype_(dtype.value, docs, path, keyword=keyword)}]"
+    return repr(dtype)
 
 
 def check_topic_doc(kind, doc):
@@ -1253,6 +1323,24 @@ class _DataDictMeta_(_DataFileMeta_):
         return f"{cls.__name__}({', '.join([repr(cls.__dict__['filename']), *([rendered] if rendered else []), *extra])})"
 
 
+def _check_dtype_(kind, where, dtype, check_struct):
+    """Refuse a type for key *where* that would render ambiguously: a non-empty dtype string without '/', a struct
+    (*check_struct*), a list of one type, `Nullable[...]` or `Map[...]` of one."""
+    if isinstance(dtype, dict):
+        check_struct(dtype)
+    elif isinstance(dtype, list):
+        if len(dtype) != 1:
+            raise TypeError(f"{kind} type for {where!r}: a list holds one type, its items', got {dtype!r}")
+        _check_dtype_(kind, where, dtype[0], check_struct)
+    elif isinstance(dtype, _Wrapped_):
+        _check_dtype_(kind, where, dtype.value, check_struct)
+    elif not isinstance(dtype, str) or not dtype:
+        raise TypeError(f"{kind} type for {where!r} must be a dtype string, dict(...), [type], Nullable[...] or "
+                        f"Map[...], got {dtype!r}")
+    elif '/' in dtype:
+        raise ValueError(f"{kind} dtype {dtype!r} for {where!r} may not contain '/': see the filename rule")
+
+
 class DATADICT(DATAFILE, metaclass=_DataDictMeta_):
     """A topic stored as ONE FILE holding a dict, declared with its schema:
 
@@ -1298,19 +1386,7 @@ class DATADICT(DATAFILE, metaclass=_DataDictMeta_):
                 raise ValueError(
                     f"DATADICT key {where!r} may not contain '/': see the filename rule"
                 )
-            if isinstance(dtype, dict):
-                cls._check_schema_(dtype, (*_path, key))
-                continue
-            if not isinstance(dtype, str):
-                raise TypeError(
-                    f"DATADICT dtype for {where!r} must be a string or a nested "
-                    f"dict(...), got {dtype!r}"
-                )
-            if '/' in dtype:
-                raise ValueError(
-                    f"DATADICT dtype {dtype!r} for {where!r} may not contain '/': "
-                    f"see the filename rule"
-                )
+            _check_dtype_(cls.__name__, where, dtype, lambda inner: cls._check_schema_(inner, (*_path, key)))
 
 
 class DATAFRAME(DATAFILE, metaclass=_DataDictMeta_):
@@ -1320,7 +1396,8 @@ class DATAFRAME(DATAFILE, metaclass=_DataDictMeta_):
                                       n_keyframes='int', doc='one row per scene')}
 
     What `DATADICT` is for a dict, for a table: the filename locates it, and
-    the columns -- each a dtype name, in order -- say what a reader will find,
+    the columns -- each a dtype name, in order, or a nested type: a struct
+    `dict(...)`, a list `[dict(...)]`, `Nullable[...]`, `Map[...]` -- say what a reader will find,
     and render into the type string, so adding, dropping, retyping or
     reordering one re-keys the datablock. Documentation, not enforcement, as
     `DATADICT`'s schema is.
@@ -1333,15 +1410,16 @@ class DATAFRAME(DATAFILE, metaclass=_DataDictMeta_):
     schema = {}
 
     @classmethod
-    def _check_schema_(cls, schema):
-        """Refuse a column or dtype that would render into an ambiguous type string."""
+    def _check_schema_(cls, schema, _path=()):
+        """Refuse a column or dtype that would render into an ambiguous type string. A column's type nests as a
+        `DATADICT` key's does: a struct `dict(...)`, a list of one `[...]`, `Nullable[...]`, `Map[...]`."""
         for column, dtype in schema.items():
             if not isinstance(column, str) or not column:
                 raise TypeError(f"DATAFRAME column must be a non-empty string, got {column!r}")
-            if not isinstance(dtype, str) or not dtype:
-                raise TypeError(f"DATAFRAME dtype for {column!r} must be a non-empty string, got {dtype!r}")
-            if '/' in column or '/' in dtype:
-                raise ValueError(f"DATAFRAME column {column!r}: {dtype!r}: no '/' -- see DATAFILE's filename rule")
+            if '/' in column:
+                raise ValueError(f"DATAFRAME column {column!r}: no '/' -- see DATAFILE's filename rule")
+            where = '.'.join((*_path, column))
+            _check_dtype_(cls.__name__, where, dtype, lambda inner: cls._check_schema_(inner, (*_path, column)))
 
 
 # One node of a TOPICS declaration: a marker -- `DATAFILE('x')`, `DATADICT(...)`,
@@ -1524,23 +1602,16 @@ def _render_columns_(columns):
 
 
 def _render_schema_(schema):
-    """A `DATADICT` schema as the call arguments that reconstruct it.
+    """A `DATADICT` schema or `DATAFRAME` columns as the call arguments that reconstruct it: the identity.
 
     Keyword form when every key is an identifier, and the mapping form when one
     is not -- the same rule `_render_columns_` follows, and for the same
     reason: either rendering reads back as the same marker.  A nested key
     renders as `dict(...)` under the keyword form and as a plain dict literal
-    under the mapping form, and `_topic_literal_` reads both.
+    under the mapping form, and `_topic_literal_` reads both; a list of structs
+    as `[dict(...)]`, a nullable or a map as `Nullable[...]`, `Map[...]`.
     """
-    if not schema:
-        return ''
-    if not all(isinstance(key, str) and key.isidentifier() and key != 'doc' for key in schema):
-        return repr(dict(schema))
-    return ', '.join(
-        f"{key}=dict({_render_schema_(dtype)})" if isinstance(dtype, dict)
-        else f"{key}={dtype!r}"
-        for key, dtype in schema.items()
-    )
+    return _render_documented_schema_(schema, {})
 
 
 def _topic_filename_(node):
@@ -1746,6 +1817,8 @@ def _topic_literal_(node):
         return _var_ref_literal_(node)
     if isinstance(node, ast.Name):
         return _marker_named_(node.id)
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in ('Nullable', 'Map'):
+        return (_Nullable_ if node.value.id == 'Nullable' else _Map_)(_topic_literal_(node.slice))
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == 'Annotated':
         # A documented key, as `_render_documented_schema_` records it: `Annotated[value, Doc('...')]`.
         value, doc = node.slice.elts if isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2 else (None, None)

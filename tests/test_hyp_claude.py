@@ -299,7 +299,7 @@ def app(saved, monkeypatch):
 
     tree, url = saved
     a = think.HypThink(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir="sessions"))
-    a.run_async = lambda fn, then: then(fn())
+    a.run_async = lambda fn, then, *failed: then(fn())
     a.refreshed = 0
     a.settings["sessions on remote"] = False  # on, by default: the tests of handing off turn it on
     a.settings["hand off to the cloud"] = False  # on, by default: Remote Control's tests are of the phone; the cloud's turn it on
@@ -1652,7 +1652,7 @@ def turns(cli, tree, tmp_path, monkeypatch):
     engine = Engine(Store(str(data)), embedder, EchoSummarizer(), source=think.HypThink.__source__(args))
     engine.start(quiet)
     a = think.HypThink(engine=engine, worker=Worker(), args=args)
-    a.run_async = lambda fn, then: then(fn())
+    a.run_async = lambda fn, then, *failed: then(fn())
     a.settings["sessions on remote"] = False
     a.on_snapshot(engine.snapshot(), None, 0.0)
     session = next(n for n, p in enumerate(a.snap.points) if p.get("kind") == think.TURN and p["turn"] == 0)
@@ -1785,7 +1785,7 @@ def test_a_turn_counts_as_claude_code_records_prompts(cli):
 
 def test_every_turn_is_a_point_joined_to_the_one_before_and_a_click_goes_on_from_it(three, cli, tree, monkeypatch):
     a = think.HypThink(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir=""))
-    a.run_async = lambda fn, then: then(fn())
+    a.run_async = lambda fn, then, *failed: then(fn())
     a.settings["sessions on remote"] = False
     a.snap = _snap_of_(tree)
     url = three.md_url
@@ -1858,7 +1858,7 @@ def test_turns_claude_cannot_name_keep_their_first_words_and_are_not_asked_again
 
     monkeypatch.setattr(claude, "ask", down)
     a = think.HypThink(engine=None, worker=Worker(), args=NS(dir=str(tree), claude_dir=""))
-    a.run_async = lambda fn, then: then(fn())
+    a.run_async = lambda fn, then, *failed: then(fn())
     a.settings["sessions on remote"] = False
     a.snap = _snap_of_(tree)
     a.__snapshot_arrived__()
@@ -1890,7 +1890,8 @@ def github(tree, tmp_path):
     _sh_(tree, "git", "add", "-A")
     _sh_(tree, "git", "commit", "-q", "-m", "notes")
     _sh_(tree, "git", "push", "-q", "-u", "origin", "main")
-    return NS(bare=bare, log=lambda: _sh_(tree, "git", "--git-dir", str(bare), "log", "--format=%s", "main"))
+    return NS(bare=bare, log=lambda: _sh_(tree, "git", "--git-dir", str(bare), "log", "--format=%s", "main"),
+              here=lambda: _sh_(tree, "git", "log", "--format=%s"))
 
 
 def test_a_cloud_handoff_pushes_the_conversation_and_begins_a_cloud_session_given_it_whole(cli, tree, github, monkeypatch):
@@ -1923,9 +1924,9 @@ def test_a_file_named_with_its_extension_is_made_of_that_kind_and_checked_in_as_
     assert window.title == "File · solver.py" and not window.preview_button.width, "no markdown: nothing to preview"
     window.edit.text = "print('hi')\n"
     app._close_(window)
-    _until_(lambda: "checked in" in (app.status or ""))
+    _until_(lambda: "committed" in (app.status or ""))
     assert (tree / "solver.py").read_text() == "print('hi')\n"
-    assert github.log().splitlines()[0] == "hyp: solver.py", "committed and pushed: for a cloud session to see"
+    assert github.here().splitlines()[0] == "hyp: solver.py", "committed and pushed: for a cloud session to see"
 
 
 def test_an_uploaded_file_is_copied_in_and_checked_in_and_one_of_a_name_taken_refused(app, saved, github, tmp_path):
@@ -1936,7 +1937,7 @@ def test_an_uploaded_file_is_copied_in_and_checked_in_and_one_of_a_name_taken_re
     app.upload(f"'{local}'")
     _until_(lambda: "uploaded" in (app.status or ""))
     assert (tree / "kernel.cpp").read_text() == "int main() {}\n"
-    assert "checked in" in app.status and github.log().splitlines()[0] == "hyp: kernel.cpp, uploaded"
+    assert "committed" in app.status and github.here().splitlines()[0] == "hyp: kernel.cpp, uploaded"
     local.write_text("changed\n")
     app.handle(pygame.event.Event(pygame.DROPFILE, file=str(local)), 0)
     assert "already" in app.status and (tree / "kernel.cpp").read_text() == "int main() {}\n", "a name taken: refused"
@@ -2003,7 +2004,7 @@ def test_a_new_directory_is_made_empty_opened_and_checked_in_with_a_gitkeep(app,
     app.handle(pygame.event.Event(pygame.TEXTINPUT, text="ml/vae"), 0)
     app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"), 0)
     assert (tree / "ml" / "vae").is_dir() and app.cwd == "ml/vae", "made, its parents too, and opened"
-    assert "checked in" in app.status and github.log().splitlines()[0] == "hyp: ml/vae/, a new directory"
+    assert "committed" in app.status and github.here().splitlines()[0] == "hyp: ml/vae/, a new directory"
     assert os.listdir(tree / "ml" / "vae") == [".gitkeep"], "git keeps no empty directory: a hidden file, no point"
     app.make_dir("/ml/vae")
     assert "there already" in app.status
@@ -2040,7 +2041,7 @@ def test_a_committed_file_deleted_after_a_warning_its_deletion_pushed_and_how_to
     assert (tree / "solver.py").exists(), "cancelled: kept"
     _delete_menu_(app, 0)
     app.popup.select("delete")
-    assert not (tree / "solver.py").exists() and github.log().splitlines()[0] == "hyp: deleted solver.py"
+    assert not (tree / "solver.py").exists() and github.here().splitlines()[0] == "hyp: deleted solver.py"
     assert "to bring it back: git -C" in app.status and "~1 -- solver.py" in app.status
     restore = app.status.split("to bring it back: ")[1].split()
     subprocess.run(restore, check=True, capture_output=True)
@@ -2092,12 +2093,12 @@ def test_a_file_is_edited_from_its_right_click_saved_and_checked_in_as_it_closes
     window = app.center
     assert isinstance(window, notes.NoteWindow) and window.edit.text == "module proof where\n"
     app._close_(window)
-    assert github.log().splitlines()[0] == "proof", "closed unchanged: nothing to check in"
+    assert github.here().splitlines()[0] == "proof", "closed unchanged: nothing to check in"
     app.edit(0)
     app.center.edit.text += "open import Data.Nat\n"
     app._close_(app.center)
     assert (tree / "proof.agda").read_text().endswith("open import Data.Nat\n")
-    assert github.log().splitlines()[0] == "hyp: proof.agda", "changed: committed and pushed as it closes"
+    assert github.here().splitlines()[0] == "hyp: proof.agda", "changed: committed and pushed as it closes"
 
 
 def test_a_file_changed_on_disk_is_not_saved_over_without_asking_twice_and_reload_takes_it(app, saved):
@@ -2160,13 +2161,34 @@ def test_commit_commits_all_of_dir_with_a_message_said_of_what_changed_or_ones_o
     assert app.box is not None and app.box.text.startswith("hyp: ") and "1 added (new.py)" in app.box.text
     app.box.text = "my own words"
     app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"), 0)
-    assert github.log().splitlines()[0] == "my own words" and "committed and pushed" in app.status
+    assert github.here().splitlines()[0] == "my own words" and "committed" in app.status
+    assert github.log().splitlines()[0] != "my own words", "committed, not pushed"
+    app.push()
+    assert github.log().splitlines()[0] == "my own words" and "pushed 1 commit" in app.status
+    app.push()
+    assert "nothing to push" in app.status
     assert claude.changes(str(tree)) == []
     app.ask_commit()
     assert app.box is None and "nothing changed" in app.status
     (tree / "new.py").unlink()
     app.commit("")
-    assert github.log().splitlines()[0] == "hyp: 1 deleted (new.py)", "a blank message: what changed, said"
+    assert github.here().splitlines()[0] == "hyp: 1 deleted (new.py)", "a blank message: what changed, said"
+
+
+def test_a_hand_off_with_more_to_push_than_the_conversation_warns_then_commits_and_pushes_it_all(app, saved, github):
+    tree, _ = saved
+    went = []
+    app._to_cloud_(lambda: went.append(1), "it", (10, 10))
+    assert went == [1] and app.popup is None, "nothing else to push: handed off at once"
+    (tree / "draft.py").write_text("z = 3\n")
+    app._to_cloud_(lambda: went.append(2), "it", (10, 10))
+    lines = [t for t, _ in app.popup.current()]
+    assert went == [1] and "1 added (draft.py)" in " ".join(lines) and "committed and pushed" in lines[1]
+    app.popup.select(None)
+    assert went == [1] and "draft.py" in " ".join(f for _, f in claude.changes(str(tree))), "cancelled: nothing done"
+    app._to_cloud_(lambda: went.append(2), "it", (10, 10))
+    app.popup.select("go")
+    assert went == [1, 2] and claude.changes(str(tree)) == [] and github.log().splitlines()[0].startswith("hyp: 1 added")
 
 
 def _key_(window, key, mod=0, text=None):
@@ -2286,7 +2308,7 @@ def test_docs_hands_off_to_the_cloud_by_default_and_takes_it_back_when_reopened_
     assert _until_(lambda: window.session.cloud is not None)
 
     restarted = think.HypThink(engine=None, worker=Worker(), args=app.args)  # hyp started again: what it held, gone
-    restarted.run_async = lambda fn, then: then(fn())
+    restarted.run_async = lambda fn, then, *failed: then(fn())
     restarted.engine, restarted.snap = app.engine, app.snap
     restarted.settings.update({"sessions on remote": False, "hand off to the cloud": True})
     monkeypatch.setenv("FAKE_CLOUD", json.dumps([["And from the phone?", "Answered in the cloud."]]))

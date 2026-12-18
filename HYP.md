@@ -363,10 +363,12 @@ diamond.
 - **hide Claude** / **show Claude**: the Claude conversations' turns, shown
   wherever you are, hidden or shown again.
 - **commit** (where `--dir` is the cloud's repository): everything under
-  `--dir` committed as it is -- added, changed and deleted -- and pushed.
+  `--dir` committed as it is -- added, changed and deleted -- not pushed.
   A box opens with a message saying what changed, `hyp: 2 changed
   (a.md, b.py), 1 added (c.agda)`: Enter commits with it, or edit it, or
   write your own; Esc cancels.
+- **push**: the commits GitHub has not got, pushed -- what a cloud session
+  sees.
 
 - **left click** opens a document, filling the window;
 - **right click** places it on a 3×3 grid (quarters, halves, center), or
@@ -380,7 +382,7 @@ diamond.
   deletes it -- a conversation's turn, the whole conversation and every
   branch going on from it. A menu asks again first, saying what goes and
   whether git can bring it back: where `--dir` is the cloud's repository
-  and the file is committed, its deletion is committed and pushed, and the
+  and the file is committed, its deletion is committed (not pushed), and the
   status line gives the `git checkout` that restores it; otherwise it warns
   that it **cannot** be brought back. A conversation in the cloud, or open
   in a window, is not deleted: take it back, or close it, first;
@@ -401,10 +403,11 @@ diamond.
   over: the upload is refused.
 
   Where `--dir` is the repository conversations are handed off to the cloud
-  from (its `.hyp-github`, below), a file made here is committed and pushed
-  as its window closes, and an uploaded one at once -- so a cloud
-  conversation can read it, change it and commit the change, which **take
-  back** brings here.
+  from (its `.hyp-github`, below), a file made here is committed as its
+  window closes, and an uploaded one at once -- committed, not pushed:
+  **push** sends them to GitHub, as a hand-off to the cloud does, so a
+  cloud conversation can read them, change them and commit the change,
+  which **take back** brings here.
 
 Any file of text other than a markdown is shown as code.
 
@@ -467,8 +470,10 @@ shown, but Claude there does not remember it.
 in the Claude app or at claude.ai/code; opening it in hyp again brings what
 was said there back.
 
-- **To the cloud** (the default): the conversation's files are committed and
-  pushed, and a cloud session starts on the repository with the whole
+- **To the cloud** (the default): everything under `--dir` is committed and
+  pushed -- a menu asking first, saying what, where that is more than the
+  conversation itself: other changes, or commits not pushed yet -- and a
+  cloud session starts on the repository with the whole
   conversation as its first message. Scan the QR code to open it. `--dir`
   must be a git repository whose remote is the GitHub repository named in
   its `.hyp-github`, with the Claude GitHub app installed and `.claude/`

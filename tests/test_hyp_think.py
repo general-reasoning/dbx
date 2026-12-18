@@ -243,7 +243,7 @@ def app(tree):
     from hyp.app import Worker
 
     a = think.HypThink(engine=None, worker=Worker())
-    a.run_async = lambda fn, then: then(fn())
+    a.run_async = lambda fn, then, *failed: then(fn())
     found = think.documents(str(tree), progress=lambda m: None)
     a.snap = NS(positions=np.array([0.1 + 0.1j, -0.4 + 0.2j, 0.3 - 0.5j]), summaries=[d.summary for d in found],
                 texts=[d.text for d in found], neighbors=np.array([[1], [0], [0]]), points=[dict(d.extra) for d in found])

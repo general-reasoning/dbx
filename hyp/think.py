@@ -604,7 +604,7 @@ class HypThink(Hyp):
            "file": ("File: a new one, of any kind -- solver.py, notes.md, or a markdown's first line",
                     "Enter: a file so named -- solver.py, kernel.cpp -- or a new markdown, begun with what is typed"
                     "   Shift+Enter: newline   Esc: cancel"),
-           "commit": ("", "Enter: commit everything under --dir with this message, and push -- edit it, or write your own"
+           "commit": ("", "Enter: commit everything under --dir with this message -- edit it, or write your own; push sends it"
                           "   Esc: cancel"),
            "dir": ("Directory: a new one, empty, in the directory open -- then opened",
                    "Enter: a directory so named -- results, or ml/vae, its parents made   Esc: cancel")}
@@ -678,7 +678,9 @@ class HypThink(Hyp):
         # Drawn right to left, from the points menu: the directory's buttons nearest the disk's own.
         committing = claude.github_repo(self.root(args)) is not None if args is not None else False
         self.commit_button = Button("commit", self.ask_commit, visible=lambda: committing)
-        self.controls = [Button("all to the cloud", self.all_to_cloud), self.commit_button, self.sessions_button]
+        self.push_button = Button("push", self.push, visible=lambda: committing)
+        self.controls = [Button("all to the cloud", self.all_to_cloud), self.push_button, self.commit_button,
+                         self.sessions_button]
         self.claude_account = None  # who Claude Code runs as, as last read: when a session's window opens, and after each turn
         self.handoffs = {}  # session id -> its Handoff, while a session closed here goes on on the phone
         # Every session not open here is on remote -- handed off as hyp starts, and as its window closes -- and one
@@ -916,7 +918,7 @@ class HypThink(Hyp):
         self.box.text = claude.change_message(found)
 
     def commit(self, message):
-        """Everything under --dir committed, as it is, with *message* -- what changed, said, where it is blank -- and pushed."""
+        """Everything under --dir committed, as it is, with *message* -- what changed, said, where it is blank: not pushed."""
         root = self.root(self.args)
 
         def job():
@@ -927,9 +929,62 @@ class HypThink(Hyp):
                 commit = claude.commit_all(root, message or claude.change_message(found))
             except claude.Failed as e:
                 return f"commit: {e}"
-            return f"committed and pushed {commit}: {len(found)} file{'s' * (len(found) != 1)}"
+            return f"committed {commit}: {len(found)} file{'s' * (len(found) != 1)} -- push sends it to GitHub"
 
         self.run_async(job, lambda said: setattr(self, "status", said))
+
+    def push(self):
+        """--dir's commits pushed to GitHub: what the cloud sessions see."""
+        root = self.root(self.args)
+
+        def job():
+            try:
+                return claude.push(root)
+            except claude.Failed as e:
+                return f"push: {e}"
+
+        self.run_async(job, lambda said: setattr(self, "status", said))
+
+    def _to_cloud_(self, go, what, pos=None):
+        """*go*, a hand-off of *what* to the cloud -- once everything under --dir is committed and pushed, as a cloud session
+        sees only what GitHub has. Where that pushes more than the conversations -- other changes, or commits not pushed --
+        a menu asks first, saying what; otherwise it goes on at once."""
+        root = self.root(self.args)
+        try:
+            found = claude.changes(root) or []
+            behind = claude.unpushed(root) or 0
+        except claude.Failed as e:
+            self.status = f"to the cloud: {e}"
+            return
+        ours = {p.get("path") for p in (self.snap.points if self.snap is not None else ()) if p.get("kind") == TURN}
+        others = [(how, path) for how, path in found if posixpath.join(root, path) not in ours]
+        if not others and not behind:
+            go()
+            return
+        items = [(f"Hand off {what} to the cloud?", None),
+                 (f"  !! first, everything under --dir is committed and pushed to {claude.github_repo(root)}:", None)]
+        if others:
+            items.append((f"  {claude.change_message(others)[len('hyp: '):]}", None))
+        if behind:
+            items.append((f"  and {behind} commit{'s' * (behind != 1)} not pushed yet", None))
+        items += [("Commit, push and hand off", "go"), ("Cancel: nothing committed or pushed", None)]
+
+        def picked(pick):
+            if pick != "go":
+                return
+
+            def job():
+                if found:
+                    claude.commit_all(root, claude.change_message(found))
+                return claude.push(root)
+
+            def then(said):
+                self.status = said
+                go()
+
+            self.run_async(job, then, lambda e: setattr(self, "status", f"to the cloud: not handed off -- {e}"))
+
+        self.open_popup(items, picked, pos or pygame.mouse.get_pos())
 
     def ask_delete(self, i, pos):
         """Point *i*'s file -- or, a turn, its whole conversation and every branch going on from it -- to delete, asked
@@ -957,7 +1012,7 @@ class HypThink(Hyp):
         elif set(urls) - kept:
             items.append(("  !! not committed to git: it CANNOT be brought back", None))
         else:
-            items.append(("  its deletion is committed and pushed; git can bring it back", None))
+            items.append(("  its deletion is committed; git can bring it back", None))
         items += [("Delete it", "delete"), ("Cancel: keep it", None)]
         self.open_popup(items, lambda pick: self.delete(urls, names) if pick == "delete" else None, pos)
 
@@ -1150,6 +1205,10 @@ class HypThink(Hyp):
         if not todo:
             self.status = "every branch is in the cloud already"
             return
+        self._to_cloud_(lambda: self._all_to_cloud_(todo, open_here), f"{len(todo)} branch{'es' * (len(todo) != 1)}")
+
+    def _all_to_cloud_(self, todo, open_here):
+        """`all_to_cloud`, once asked: *todo*, the branches' files, handed off."""
         args, put = self.args, self.worker.events.put
         root, subdir = self.root(args), self.claude_dir(args)
         names = {url: self._branch_name_(url) for url in todo}  # each cloud session's, on the phone
@@ -1240,8 +1299,11 @@ class HypThink(Hyp):
         window.note = None
         window.session.web = self.settings.get("web access", False)
         if self.settings.get("hand off to the cloud"):
-            window.handoff = claude.CloudHandoff(window.session, self._branch_name_(window.session.md_url))
-            window.handoff.start()  # pushed, and begun, on a thread of its own
+            def go():
+                window.handoff = claude.CloudHandoff(window.session, self._branch_name_(window.session.md_url))
+                window.handoff.start()  # pushed, and begun, on a thread of its own
+
+            self._to_cloud_(go, f"“{window.session.title()}”")
             return
         window.handoff = claude.Handoff(window.session, self._branch_name_(window.session.md_url))
         before = window.session.id

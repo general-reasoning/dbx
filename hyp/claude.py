@@ -1007,6 +1007,33 @@ def _git_(cwd, *args):
     return done.stdout.strip()
 
 
+def commit_files(root, paths, message):
+    """Commit *paths* -- of --dir *root*'s repository, relative to its top -- with *message*, if any changed: not pushed."""
+    top = repository(root)[0]
+    _git_(top, "add", "--", *paths)
+    if _git_(top, "diff", "--cached", "--name-only", "--", *paths):
+        _git_(top, "commit", "-m", message, "--", *paths)
+
+
+def unpushed(root):
+    """How many commits of --dir *root*'s branch its remote does not have, as git last heard from it; None for no telling."""
+    top, remote, branch = repository(root)
+    try:
+        return int(_git_(top, "rev-list", "--count", f"{remote}/{branch}..HEAD"))
+    except (Failed, ValueError):
+        return None
+
+
+def push(root):
+    """--dir *root*'s branch pushed to its remote: what was sent, as the window says it."""
+    top, remote, branch = repository(root)
+    n = unpushed(root)
+    if n == 0:
+        return "nothing to push: GitHub has every commit"
+    _git_(top, "push", remote, branch)
+    return f"pushed {n} commit{'s' * (n != 1)} to {github_repo(root)}" if n else f"pushed to {github_repo(root)}"
+
+
 def push_files(root, paths, message):
     """Commit *paths* -- of --dir *root*'s repository, relative to its top -- with *message*, if any changed, and push the branch."""
     top, remote, branch = repository(root)
@@ -1017,7 +1044,7 @@ def push_files(root, paths, message):
 
 
 def check_in(root, url, message):
-    """The file at *url*, under --dir *root*, committed with *message* and pushed: what the window says of it.
+    """The file at *url*, under --dir *root*, committed with *message* -- not pushed: what the window says of it.
 
     A --dir that is no repository hyp hands off from -- no GITHUB_FILE, or a
     url -- keeps the file, unchecked in, and says nothing; one that is, but
@@ -1029,8 +1056,8 @@ def check_in(root, url, message):
     rel = os.path.relpath(url, top)
     if rel.startswith(".."):
         raise Failed(f"{url} is not in {top}: not checked in")
-    push_files(root, [rel], message)
-    return f"checked in and pushed: {rel}"
+    commit_files(root, [rel], message)
+    return f"committed {rel} -- push sends it to GitHub"
 
 
 def changes(root):
@@ -1071,12 +1098,11 @@ def change_message(found, most=3):
 
 
 def commit_all(root, message):
-    """Everything under --dir *root* committed with *message*, as it is -- added, changed and deleted -- and pushed: the
+    """Everything under --dir *root* committed with *message*, as it is -- added, changed and deleted -- not pushed: the
     commit's short hash."""
-    top, remote, branch = repository(root)
+    top = repository(root)[0]
     _git_(root, "add", "-A", "--", ".")
     _git_(top, "commit", "-m", message)
-    _git_(top, "push", remote, branch)
     return _git_(top, "rev-parse", "--short", "HEAD")
 
 
@@ -1095,14 +1121,14 @@ def tracked(root, urls):
 
 
 def remove_files(root, urls, message):
-    """The files at *urls*, deleted here already, their deletion committed with *message* and pushed -- those git kept:
+    """The files at *urls*, deleted here already, their deletion committed with *message* -- not pushed -- those git kept:
     `(the commit's short hash, [their paths from the repository's top])`; `(None, [])` where none was kept."""
     keep = tracked(root, urls) or set()
     if not keep:
         return None, []
     top = repository(root)[0]
     rels = [os.path.relpath(u, top) for u in urls if u in keep]
-    push_files(root, rels, message)
+    commit_files(root, rels, message)
     return _git_(top, "rev-parse", "--short", "HEAD"), rels
 
 

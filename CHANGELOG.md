@@ -47,6 +47,14 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: push, apart from commit; a hand-off commits and pushes
+  everything, asking first.** **commit**, and every check-in of hyp's own
+  -- a file's window closed, a file dropped, a directory made, a deletion
+  -- commits without pushing; **push** sends the commits to GitHub. A
+  hand-off to the cloud, and **all to the cloud**, commit and push
+  everything under `--dir` first, as a cloud session sees only what GitHub
+  has: where that is more than the conversations, a menu says what, and
+  asks.
 - **hyp --think: a commit button.** Everything under `--dir` committed as
   it is and pushed, with a message saying what changed -- each kind counted,
   the first few named -- to keep, edit, or replace with one's own.

@@ -7,7 +7,7 @@ from hyp import dashboard
 
 HOME = "/lake"
 LAMBDA = "sftp://host/lake"
-TEXT = f"""<!-- dbx-dashboard: 3
+TEXT = f"""<!-- dbx-dashboard: 4
 datalake: {HOME}
 datalakes:
   lambda: {LAMBDA}
@@ -47,7 +47,7 @@ def by_text():
 
 def test_header():
     head, _, _ = by_text()
-    assert head == {"version": 3, "datalake": HOME, "datalakes": {"lambda": LAMBDA}, "anchor_prefix": "pkg."}
+    assert head == {"version": 4, "datalake": HOME, "datalakes": {"lambda": LAMBDA}, "anchor_prefix": "pkg."}
 
 
 def test_comments_hidden_and_full_values_used():
@@ -76,8 +76,8 @@ def test_no_links_without_values_or_header():
     assert not any(k[1] in ("pkg.--", "--") for k in got.values())
     head, shown, links = dashboard.links(TEXT.split("-->", 1)[1])
     assert head is None and links == {}
-    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 3", "dbx-dashboard: 2"))
-    assert head["version"] == 2 and links == {}
+    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 4", "dbx-dashboard: 3"))
+    assert head["version"] == 3 and links == {}
 
 
 def test_without_comment_a_cluster_names_its_lake():
@@ -166,7 +166,7 @@ def test_cli_datalake_from_dashboard(tmp_path, monkeypatch):
 
 def test_markdown_links_what_links_finds():
     head, shown, targets = dashboard.markdown(TEXT)
-    assert head["version"] == 3 and "<!--" not in shown and "dbx-dashboard" not in shown
+    assert head["version"] == 4 and "<!--" not in shown and "dbx-dashboard" not in shown
     got = {m[1]: targets[int(m[2])] for m in re.finditer(r"\[`([^`]*)`\]\(hyp:(\d+)\)", shown)}
     assert got == by_text()[2]
     _, with_comments, same = dashboard.markdown(TEXT, comments=True)
@@ -301,7 +301,7 @@ def test_a_datablocks_window_reads_a_lake_served_at_another_path(tmp_path):
 
 def test_a_column_title_links_its_tables_datablocks():
     _, shown, targets = dashboard.markdown(TEXT)
-    columns = [targets[int(m[2])] for m in re.finditer(r"\[(pipeline hash|datablock hash|datablocks)\]\(hyp:(\d+)\)", shown)]
+    columns = [targets[int(m[2])] for m in re.finditer(r"\[(pipeline hash|entrypoint hash|datablock hash|datablocks)\]\(hyp:(\d+)\)", shown)]
     assert [c[1] for c in columns] == ["pipeline hash", "datablocks", "datablock hash"]
     assert [k[1] for k in columns[0][2]] == ["2eb65a0e" + "1" * 56, "c1b41cf3"]
     assert [k[1] for k in columns[1][2]] == ["pkg.Train", "pkg.Clips"] and columns[1][2] == columns[2][2]
@@ -498,12 +498,12 @@ def test_a_lost_connection_is_let_go_of_and_its_error_stays_on_an_empty_disk(jou
     assert app.error is None
 
 
-def test_a_job_tables_datablock_hash_is_its_entry_datablocks_its_anchor_found_by_the_pipeline_journal():
+def test_a_job_tables_entrypoint_hash_is_its_entry_datablocks_its_anchor_found_by_the_pipeline_journal():
     text = TEXT.replace("| entrypoint | pipeline hash | dbx session | when | comment |",
-                        "| entrypoint | pipeline hash | datablock hash | dbx session | when | comment |", 1)
+                        "| entrypoint | pipeline hash | entrypoint hash | dbx session | when | comment |", 1)
     text = text.replace("|---|---|---|---|---|---|---|---|\n| Lambda", "|---|---|---|---|---|---|---|---|---|\n| Lambda", 1)
     text = text.replace("| `run('p')` | `2eb65a0e` | `67388d86` |", "| `run('p')` | `2eb65a0e` | `9d1c0ffe` | `67388d86` |", 1)
-    text = text.replace("hash=2eb65a0e", "datablock=9d1c0ffe" + "2" * 56 + " hash=2eb65a0e", 1)
+    text = text.replace("hash=2eb65a0e", "entrypoint=9d1c0ffe" + "2" * 56 + " hash=2eb65a0e", 1)
     _, _, links = dashboard.links(text)
     got = {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
     assert got["9d1c0ffe"] == ("datablock", None, "9d1c0ffe" + "2" * 56, LAMBDA)

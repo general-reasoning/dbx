@@ -1,6 +1,6 @@
 ---
 name: writing-dashboards
-description: How a project writes its job dashboard - a markdown file of its cluster jobs (`dbx/DASHBOARD.md` in the project) that `hyp --journal --dashboard` opens over the journals, turning its hashes and dbx sessions into links - in format 3 - the header comment (`<!-- dbx-dashboard: 3`, `datalake`, `datalakes`, `anchor_prefix`), job tables found by their `pipeline hash` or `datablock hash` and `entrypoint` columns, each job's pipeline hash, entry datablock hash and dbx session in backticks, twins as `a` / `b`, the hidden per-row comment `<!-- dbx: lake= hash= datablock= session= -->` with the full values, the Shipments table's `datablocks` classes with their `datablock hash` hashes in the same order; what hyp ignores, how a location carries `|storage options`, `DBX_DASHBOARD`, and the words (agent vs dbx session). Load before creating, converting or editing a dashboard, adding a column or table to one, or when hyp shows a dashboard's hashes unlinked.
+description: How a project writes its job dashboard - a markdown file of its cluster jobs (`dbx/DASHBOARD.md` in the project) that `hyp --journal --dashboard` opens over the journals, turning its hashes and dbx sessions into links - in format 4 - the header comment (`<!-- dbx-dashboard: 4`, `datalake`, `datalakes`, `anchor_prefix`), job tables found by their `pipeline hash` or `entrypoint hash` and `entrypoint` columns, each job's pipeline hash, entrypoint hash and dbx session in backticks, twins as `a` / `b`, the hidden per-row comment `<!-- dbx: lake= hash= entrypoint= session= -->` with the full values, the Shipments table's `datablocks` classes with their `datablock hash` hashes in the same order; what hyp ignores, how a location carries `|storage options`, `DBX_DASHBOARD`, and the words (agent vs dbx session). Load before creating, converting or editing a dashboard, adding a column or table to one, or when hyp shows a dashboard's hashes unlinked.
 ---
 
 # Writing a dashboard hyp can read
@@ -33,7 +33,7 @@ skill is how to write to it.
 The file **starts** with an HTML comment holding YAML; nothing may come before it:
 
 ```markdown
-<!-- dbx-dashboard: 3
+<!-- dbx-dashboard: 4
 datalake: /data/me/datalake
 datalakes:
   west: sftp://sftp-west/data/me/datalake
@@ -42,7 +42,7 @@ anchor_prefix: acme.dbx.datablocks.
 # DASHBOARD
 ```
 
-- `3` is the format's version (since 2026-12-18; format 2 had one `dbx hash` column -- convert it: `pipeline hash` in a job table, `datablock hash` in Shipments). hyp reads only the version it knows: a dashboard of another version shows as plain
+- `4` is the format's version (since 2026-12-18). Converting: format 2's one `dbx hash` column is `pipeline hash` in a job table and `datablock hash` in Shipments; format 3's job-table `datablock hash` and its comment's `datablock=` are `entrypoint hash` and `entrypoint=`. hyp reads only the version it knows: a dashboard of another version shows as plain
   markdown, with no links, and the status line says which version it found. Bump it only together with `hyp/dashboard.py`.
 - `datalake`: the home datalake, where every hash lives unless a row says otherwise.
 - `datalakes`: the other clusters' own datalakes, by a short name. A job's row names its cluster; a cluster whose name
@@ -53,15 +53,15 @@ anchor_prefix: acme.dbx.datablocks.
 
 ## Job tables
 
-Any table whose header row has an **`entrypoint`** and a **`pipeline hash`** or **`datablock hash`** column is a job table -- Running, Queued,
+Any table whose header row has an **`entrypoint`** and a **`pipeline hash`** or **`entrypoint hash`** column is a job table -- Running, Queued,
 Proposed, Finished, Failed, as many as the project likes. Columns are found **by name**, so order and extra columns are
 free; the names must be exactly these:
 
 ```markdown
-| cluster | job | agent | entrypoint | pipeline hash | datablock hash | dbx session | when | comment |
+| cluster | job | agent | entrypoint | pipeline hash | entrypoint hash | dbx session | when | comment |
 |---|---|---|---|---|---|---|---|---|
-| East | `3f9a1` | train | `acme_eval('fleet_val_tiny_tuned', n_gpus=2)` | `4d4259cc` | `9d1c0ffe` | `7a65493b` | since 12-16 ~13:00 | ... <!-- dbx: lake=home hash=4d4259cce8a0...d018 datablock=9d1c0ffe...77ab session=7a65493b-... --> |
-| East + West | `109bd` / `4b887` | train | `acme_eval('fleet_val_tiny_det', n_gpus=4)` | `b4393e6c` | `e0f1a2b3` | `5c1e2f00` / `9d8a7b11` | queued | twins <!-- dbx: lake=home hash=... datablock=... session=... --><!-- dbx: lake=west hash=... datablock=... session=... --> |
+| East | `3f9a1` | train | `acme_eval('fleet_val_tiny_tuned', n_gpus=2)` | `4d4259cc` | `9d1c0ffe` | `7a65493b` | since 12-16 ~13:00 | ... <!-- dbx: lake=home hash=4d4259cce8a0...d018 entrypoint=9d1c0ffe...77ab session=7a65493b-... --> |
+| East + West | `109bd` / `4b887` | train | `acme_eval('fleet_val_tiny_det', n_gpus=4)` | `b4393e6c` | `e0f1a2b3` | `5c1e2f00` / `9d8a7b11` | queued | twins <!-- dbx: lake=home hash=... entrypoint=... session=... --><!-- dbx: lake=west hash=... entrypoint=... session=... --> |
 ```
 
 - **`entrypoint`**: the call as it would be typed, preset and all. It names the pipeline, so no class column is
@@ -69,7 +69,7 @@ free; the names must be exactly these:
 - **`pipeline hash`**: the **pipeline's own hash** -- `p.hash` of the pipeline the entrypoint creates -- its first
   eight hex characters, **in backticks**. hyp looks it up in the pipeline journal, which holds every pipeline. `--`
   when there is none (a Proposed row whose preset does not exist yet).
-- **`datablock hash`**: the pipeline's **entry datablock's** hash -- `p.entry.hash` -- the same way. hyp finds its
+- **`entrypoint hash`**: the pipeline's **entry datablock's** hash -- `p.entry.hash`, what the job built -- the same way. hyp finds its
   anchor by the pipeline journal's entrypaths, then the datablock in its anchor's build journal. Each in its own
   column: a datablock's hash under `pipeline hash` finds no pipeline. Either column may be left out.
 - **`dbx session`**: the dbx session the job was submitted in (`DBX_SESSION`, readable from the job's pod env), first
@@ -85,7 +85,7 @@ Get the pipeline hash from the entrypoint, without journaling a `create` entry (
 import acme.dbx.pipelines as P
 p = P.acme_eval('fleet_val_tiny_tuned', journal=False)
 p.hash          # the pipeline hash column (first 8)
-p.entry.hash    # the datablock hash column (first 8)
+p.entry.hash    # the entrypoint hash column (first 8)
 ```
 
 ### The hidden row comment
@@ -94,11 +94,11 @@ The visible cells keep 8-character prefixes; the full values go in a comment at 
 one per job, twins two, in the `cluster` cell's order:
 
 ```
-<!-- dbx: lake=<home|a datalakes key> hash=<full pipeline hash> datablock=<full entry datablock hash> session=<full DBX_SESSION> -->
+<!-- dbx: lake=<home|a datalakes key> hash=<full pipeline hash> entrypoint=<full entry datablock hash> session=<full DBX_SESSION> -->
 ```
 
-hyp hides it when it shows the text, and uses it to complete a prefix (`hash=`, `datablock=` and `session=` whose value starts with
-the cell's prefix). `lake=` overrides the `cluster` cell; a value `--` is ignored. Without the comment a row still
+hyp hides it when it shows the text, and uses it to complete a prefix (`hash=`, `entrypoint=` and `session=` -- in Shipments, `datablock=` -- whose value
+starts with the cell's prefix). `lake=` overrides the `cluster` cell; a value `--` is ignored. Without the comment a row still
 links, by prefix and by cluster.
 
 ## The Shipments table
@@ -123,13 +123,13 @@ column, and no `entrypoint`:
 ## What hyp ignores
 
 Every other table and all prose: notes, conventions, "data staged" lists, legends. A table hyp should not read must
-simply have neither `pipeline hash` or `datablock hash` with `entrypoint` (a job table) nor `datablock hash` with `datablocks` (Shipments). Hashes in prose stay plain text.
+simply have neither `pipeline hash` or `entrypoint hash` with `entrypoint` (a job table) nor `datablock hash` with `datablocks` (Shipments). Hashes in prose stay plain text.
 
 ## Words
 
 - **agent**: the Claude Code session that submitted or owns a row. Never "session" alone.
 - **dbx session**: a dbx run's journal id (`DBX_SESSION`).
-- **pipeline hash**: a pipeline's hash. **datablock hash**: a datablock's -- a job's entry datablock, or in Shipments the one beside its class in `datablocks`.
+- **pipeline hash**: a pipeline's hash. **entrypoint hash**: a job's entry datablock's. **datablock hash**: in Shipments, a moved datablock's, beside its class in `datablocks`.
 - Say "datablock", never "block".
 
 ## Checking it

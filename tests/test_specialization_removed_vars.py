@@ -78,3 +78,14 @@ def test_removed_vars_key_the_specialization():
     two = Datablock.Specialization(spec={}, topics=SAME, removed_vars={'b': 2})
     assert one.key != two.key != Datablock.Specialization(spec={}, topics=SAME).key
     assert Datablock.Specialization.from_record(one.to_dict()) == one and 'removed_vars' in repr(one)
+
+
+def test_a_copy_finds_a_datablock_at_the_source_under_the_older_identity_its_specialization_reconstructs(tmp_path):
+    from dbx.pipelines import _copy_source_
+
+    there, here = str(tmp_path / 'there'), str(tmp_path / 'here')
+    Before(datalake=there, spec={'a': 2}).build()
+    after = After(datalake=here, spec={'a': 2})
+    url, granted, own = _copy_source_(after, lambda p: there + p[len(here):])
+    assert url == Before(datalake=there, spec={'a': 2}).anchorkeypath and granted is None and not own
+    assert _copy_source_(After(datalake=here, spec={'a': 3}), lambda p: there + p[len(here):]) == (None, None, False)

@@ -5427,8 +5427,9 @@ class Datablock:
                 if not self.valid():
                     raise ValueError(f"UNSAFE_copy_from(journal_only=True): {self} is not valid here: copy its data first")
                 n = self._UNSAFE_copy_journal_from_(anchorkeypath)
-                self.write_journal_entry(event="UNSAFE_copy_from:JOURNAL", note=f"{anchorkeypath}: {n} entries",
-                                         inline_note=True)
+                if n:  # nothing new, nothing to say: a tree copied again writes no entry for each datablock
+                    self.write_journal_entry(event="UNSAFE_copy_from:JOURNAL", note=f"{anchorkeypath}: {n} entries",
+                                             inline_note=True)
                 return self
             if not overwrite:
                 assert not self.valid(), f"Attempting to overwrite a valid Datablock {self}. Missing 'overwrite' argument?"
@@ -5477,7 +5478,7 @@ class Datablock:
                 raise e
         return self
 
-    def _UNSAFE_copy_journal_from_(self, anchorkeypath) -> int:
+    def _UNSAFE_copy_journal_from_(self, anchorkeypath, journal_cls=None) -> int:
         """Copy the journal entries of the datablock at *anchorkeypath* -- its own directory's, and its rows of its anchor's
         compacted journal -- into this datablock's; how many were brought.
 
@@ -5486,30 +5487,37 @@ class Datablock:
         copied from (kept, from an entry copied before: where it was first written). A copied entry constructs nothing
         here (`_specialization_paths_`): it records the source's paths, and this datablock's own copy entries say where
         its data is. A side file it names under the source's `.journal` -- a note -- is copied beside, and named there.
+
+        *journal_cls* is the journal copied, `BuildJournal` by default; a pipeline's is `PipeJournal`, keyed under
+        `{datalake}/.pipelines` as *anchorkeypath* is then.
         """
+        journal_cls = journal_cls or BuildJournal
+        _, _, keydir = journal_cls._lake_(self)
+
+        def files(fs, base):
+            """`(origin, path, hash its rows are taken for or None for all)` of the journal under the key dir *base*."""
+            out = [(fs_full_path(fs, p), p, None) for p in sorted(fs.glob(f"{base}/.journal/*/journal/*/*.parquet"))]
+            compacted = os.path.join(journal_cls._anchor_dir_of_(base, self.key),
+                                     journal_cls.COMPACTED.format(anchor=self.anchor))
+            return out + ([(fs_full_path(fs, compacted), compacted, self.hash)] if fs.exists(compacted) else [])
+
+        def rows_of(fs, path, only_hash):
+            with fs.open(path, 'rb') as f:
+                rows = pd.read_parquet(f)
+            return rows[rows['hash'] == only_hash] if only_hash is not None and 'hash' in rows.columns else rows
+
         fs, _ = self._url_to_fs_(anchorkeypath)
         base = fs._strip_protocol(anchorkeypath).rstrip('/')
-        sources = [(fs_full_path(fs, p), p, None) for p in sorted(fs.glob(f"{base}/.journal/*/journal/*/*.parquet"))]
-        anchor_dir = BuildJournal._anchor_dir_of_(base, self.key)
-        compacted = os.path.join(anchor_dir, BuildJournal.COMPACTED.format(anchor=self.anchor))
-        if fs.exists(compacted):
-            sources.append((fs_full_path(fs, compacted), compacted, self.hash))
-        try:
-            here = self.buildjournal()
-            have = set(here['id'].dropna()) if 'id' in here.columns else set()
-        except (FileNotFoundError, KeyError):
-            have = set()
-        journal_dir = BuildJournal.dirpath(self, 'journal')
+        sources = files(fs, base)
+        here = self.fs._strip_protocol(keydir).rstrip('/')
+        have = {i for _, p, h in files(self.fs, here) for i in rows_of(self.fs, p, h).get('id', pd.Series(dtype=object))
+                if isinstance(i, str)}
+        journal_dir = journal_cls.dirpath(self, 'journal')
         self.fs.makedirs(journal_dir, exist_ok=True)
         n = 0
-        with BuildJournal._journal_lock_(BuildJournal._anchor_dir_of_(self.anchorkeypath, self.key), 'shared',
-                                         log=self.log):
+        with journal_cls._journal_lock_(journal_cls._anchor_dir_of_(keydir, self.key), 'shared', log=self.log):
             for origin, path, only_hash in sources:
-                with fs.open(path, 'rb') as f:
-                    rows = pd.read_parquet(f)
-                if only_hash is not None and 'hash' in rows.columns:
-                    rows = rows[rows['hash'] == only_hash]
-                for _, row in rows.iterrows():
+                for _, row in rows_of(fs, path, only_hash).iterrows():
                     entry_id = row.get('id')
                     if not isinstance(entry_id, str) or entry_id in have:
                         continue
@@ -5518,7 +5526,7 @@ class Datablock:
                         # A side file -- a note, an old entry's spec -- under the source's .journal: copied beside.
                         at = value.find('/.journal/') if isinstance(value, str) and column != 'journal_entry_path' else -1
                         if at >= 0 and fs.isfile(f"{base}{value[at:]}"):
-                            target = f"{self.anchorkeypath.rstrip('/')}{value[at:]}"
+                            target = f"{keydir.rstrip('/')}{value[at:]}"
                             self.fs.makedirs(os.path.dirname(target), exist_ok=True)
                             with fs.open(f"{base}{value[at:]}", 'rb') as src, self.fs.open(target, 'wb') as dst:
                                 dst.write(src.read())

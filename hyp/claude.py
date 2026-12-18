@@ -24,6 +24,7 @@ on with: the transcript is shown, and the next turn resumes it by its id.
 """
 
 import glob
+import hashlib
 import json
 import os
 import posixpath
@@ -32,6 +33,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -698,6 +700,8 @@ class CloudHandoff:
             files = _conversation_files_(s, top)
             if push:
                 push_files(s.root, [f for f, _ in files], f"hyp: {s.title()}, to the cloud")
+            if os.path.exists(s.md_url) and (who := claim(s.root, s.md_url, CLOUD, frm=machine())) is not None:
+                raise Failed(f"{who} has it: hand it off there, or take it back there first")
             if s.cloud is not None and self._resume_(files):
                 return
         except Failed as e:
@@ -754,7 +758,16 @@ class CloudHandoff:
         return [list(row) for row in segno.make(self.url, error="m").matrix_iter(border=2)]
 
     def take_back(self):
-        """Bring the conversation back from the cloud: `(how many turns came, branch)`, as `sync`."""
+        """Bring the conversation back from the cloud: `(how many turns came, branch)`, as `sync` -- claimed on GitHub for this
+        computer first (`claim`), so that no other takes it back too. Raises `Failed`, saying who, where one did."""
+        s = self.session
+        if s.away and os.path.exists(s.md_url) and github_repo(s.root) is not None:
+            try:
+                who = claim(s.root, s.md_url, frm=CLOUD)
+            except Failed:
+                who = None  # GitHub not to be asked: taken back unclaimed, as before there were claims
+            if who is not None:
+                raise Failed(f"taken back on {who} already: it goes on there")
         return self.sync()
 
     def sync(self):
@@ -1024,23 +1037,157 @@ def unpushed(root):
         return None
 
 
-def push(root):
-    """--dir *root*'s branch pushed to its remote: what was sent, as the window says it."""
+def behind(root):
+    """How many commits GitHub's branch has that --dir *root*'s has not, as git last fetched it; None for no telling."""
     top, remote, branch = repository(root)
+    try:
+        return int(_git_(top, "rev-list", "--count", f"HEAD..{remote}/{branch}"))
+    except (Failed, ValueError):
+        return None
+
+
+def fetch(root):
+    """What another computer pushed to --dir *root*'s branch, fetched -- nothing here changed by it: see `behind`."""
+    top, remote, branch = repository(root)
+    try:
+        _git_(top, "fetch", remote, branch)
+    except Failed as e:
+        if "couldn't find remote ref" not in str(e):  # else GitHub has no such branch yet: the first push makes it
+            raise
+
+
+def pull(root):
+    """What another computer pushed to --dir *root*'s branch, fetched and the branch rebased onto it -- what is not committed
+    set aside and put back (`--autostash`): how many commits came.
+
+    Where the rebase meets a conflict -- this computer and the other changed
+    the same lines -- it is undone, the branch left as it was, and `Failed`
+    raised naming the files, to merge by hand.
+    """
+    top, remote, branch = repository(root)
+    fetch(root)
+    n = behind(root) or 0
+    if n:
+        try:
+            _git_(top, "rebase", "--autostash", f"{remote}/{branch}")
+        except Failed:
+            clashed = _git_(top, "diff", "--name-only", "--diff-filter=U").split()
+            _git_(top, "rebase", "--abort")
+            raise Failed(f"another computer changed {', '.join(clashed) or 'the same files'} too: merge "
+                         f"{remote}/{branch} by hand, then push") from None
+    return n
+
+
+def push(root):
+    """--dir *root*'s branch pushed to its remote, what another computer pushed brought in first (`pull`): what was sent and
+    what came, as the window says it."""
+    top, remote, branch = repository(root)
+    came = pull(root)
+    brought = f"; {came} commit{'s' * (came != 1)} from GitHub brought in first" if came else ""
     n = unpushed(root)
     if n == 0:
-        return "nothing to push: GitHub has every commit"
+        return f"nothing to push: GitHub has every commit{brought}"
     _git_(top, "push", remote, branch)
-    return f"pushed {n} commit{'s' * (n != 1)} to {github_repo(root)}" if n else f"pushed to {github_repo(root)}"
+    sent = f"pushed {n} commit{'s' * (n != 1)}" if n else "pushed"
+    return f"{sent} to {github_repo(root)}{brought}"
 
 
 def push_files(root, paths, message):
-    """Commit *paths* -- of --dir *root*'s repository, relative to its top -- with *message*, if any changed, and push the branch."""
+    """Commit *paths* -- of --dir *root*'s repository, relative to its top -- with *message*, if any changed, and push the
+    branch, what another computer pushed brought in first (`pull`)."""
     top, remote, branch = repository(root)
-    _git_(top, "add", "--", *paths)
-    if _git_(top, "diff", "--cached", "--name-only", "--", *paths):
-        _git_(top, "commit", "-m", message, "--", *paths)
+    commit_files(root, paths, message)
+    pull(root)
     _git_(top, "push", remote, branch)
+
+
+# Who has a conversation -- a computer, by MACHINE, or CLOUD -- is kept on GitHub, in a ref of its own for each
+# conversation's file (`_owner_ref_`), pointing at an empty commit whose message names it. A claim is a push that GitHub
+# takes only if the ref is still what this computer last saw (`--force-with-lease`): of two computers claiming at once,
+# one wins, and the other is told who.
+CLOUD = "cloud"  # the owner of a conversation handed off to the cloud
+OWNER_REFS = "refs/hyp/owner"  # on GitHub
+SEEN_REFS = "refs/hyp/seen-owner"  # here: the owners as last fetched
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's own, in every repository: what an owner's commit holds
+
+
+def machine():
+    """This computer's name, as an owner: HYP_MACHINE, else its host name."""
+    return os.environ.get("HYP_MACHINE") or socket.gethostname().split(".")[0] or "this computer"
+
+
+def owners(root):
+    """Who has each conversation of --dir *root*, as GitHub says now: `{path from --dir: owner}`; {} where --dir is no
+    repository hyp hands off from."""
+    if "://" in str(root) or github_repo(root) is None:
+        return {}
+    top, remote, _ = repository(root)
+    _git_(top, "fetch", "--prune", remote, f"+{OWNER_REFS}/*:{SEEN_REFS}/*")
+    found = {}
+    said = _git_(top, "for-each-ref", "--format=%(contents:subject)", f"{SEEN_REFS}/")
+    for line in said.splitlines():
+        who, _, rel = line.partition(" has ")
+        if rel:
+            found[os.path.relpath(os.path.join(top, rel), root)] = who
+    return found
+
+
+def claim(root, url, who=None, frm=None):
+    """The conversation at *url* claimed on GitHub for *who* -- this computer, by default, or CLOUD: None where it is *who*'s
+    now, else who has it.
+
+    It is taken from no one, from *who* itself, or from *frm* -- a take-back
+    from the cloud takes it from CLOUD -- and from no one else. Where
+    another computer claims it at the same moment, GitHub takes only one
+    push: the other is told who won.
+    """
+    who = who or machine()
+    top, remote, _ = repository(root)
+    rel = os.path.relpath(url, top)
+    ref = _owner_ref_(rel)
+    for _ in range(2):  # once more, if the ref moved between reading and pushing it
+        now, was = _owner_(top, remote, ref)
+        if now == who:
+            return None
+        if now is not None and now != frm:
+            return now
+        mark = _git_(top, "commit-tree", EMPTY_TREE, "-m", f"{who} has {rel}")
+        try:
+            _git_(top, "push", f"--force-with-lease={ref}:{was or ''}", remote, f"{mark}:{ref}")
+            return None
+        except Failed:
+            continue
+    return _owner_(top, remote, ref)[0] or "another computer"
+
+
+def release(root, url, who=None):
+    """The conversation at *url* given up on GitHub, if *who* -- this computer, by default -- has it: no one's now."""
+    who = who or machine()
+    top, remote, _ = repository(root)
+    ref = _owner_ref_(os.path.relpath(url, top))
+    now, was = _owner_(top, remote, ref)
+    if now == who:
+        try:
+            _git_(top, "push", f"--force-with-lease={ref}:{was}", remote, f":{ref}")
+        except Failed:
+            pass  # claimed by another meanwhile: theirs
+
+
+def _owner_ref_(rel):
+    """The ref on GitHub saying who has the conversation whose file is at *rel*, from the repository's top: by its digest,
+    as a path may hold what no ref name may."""
+    return f"{OWNER_REFS}/{hashlib.sha1(rel.encode()).hexdigest()[:20]}"
+
+
+def _owner_(top, remote, ref):
+    """`(who, commit)` of *ref* on GitHub now, fetched; `(None, None)` where no one has it."""
+    said = _git_(top, "ls-remote", remote, ref).split()
+    if not said:
+        return None, None
+    seen = ref.replace(OWNER_REFS, SEEN_REFS, 1)
+    _git_(top, "fetch", remote, f"+{ref}:{seen}")
+    who = _git_(top, "log", "-1", "--format=%s", seen).partition(" has ")[0]
+    return who, said[0]
 
 
 def check_in(root, url, message):

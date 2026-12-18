@@ -368,7 +368,9 @@ diamond.
   (a.md, b.py), 1 added (c.agda)`: Enter commits with it, or edit it, or
   write your own; Esc cancels.
 - **push**: the commits GitHub has not got, pushed -- what a cloud session
-  sees.
+  sees. What another computer pushed is brought in first (fetched, and
+  yours rebased onto it); where both changed the same lines, nothing is
+  changed and the status names the files, to merge by hand.
 
 - **left click** opens a document, filling the window;
 - **right click** places it on a 3×3 grid (quarters, halves, center), or
@@ -472,7 +474,8 @@ was said there back.
 
 - **To the cloud** (the default): everything under `--dir` is committed and
   pushed -- a menu asking first, saying what, where that is more than the
-  conversation itself: other changes, or commits not pushed yet -- and a
+  conversation itself: other changes, or commits not pushed yet; a window
+  closing hands off its conversation alone, asking nothing -- and a
   cloud session starts on the repository with the whole
   conversation as its first message. Scan the QR code to open it. `--dir`
   must be a git repository whose remote is the GitHub repository named in
@@ -492,6 +495,15 @@ was said there back.
   the stash, and adds the cloud's turns to the file. If both sides went on,
   the cloud's turns come back as a branch. **all to the cloud** (top bar)
   hands off every branch at once.
+- **Two computers** on one repository -- each `--dir` a clone of it --
+  keep out of each other's way through GitHub. Who has each conversation
+  -- a computer, by its host name (or `HYP_MACHINE`), or the cloud -- is
+  kept in a ref of its own, `refs/hyp/owner/…`, claimed by a push GitHub
+  takes only if no other computer claimed it first: a window opened says
+  where the conversation is open elsewhere too, and a conversation in the
+  cloud is taken back by one computer only, the other told which. Closing
+  a window gives it up. Every minute hyp asks GitHub what changed: the
+  status says when another computer pushed, and **push** brings it in.
 - **By Remote Control** (setting **hand off to the cloud** off): hyp keeps
   the session running in a hidden terminal and connects it to the phone.
   It lives only while hyp runs, at about 250 MB a session. If Claude Code

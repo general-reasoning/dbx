@@ -2113,6 +2113,9 @@ class Hyp:
         """What of the specialization's layers asks to be redrawn: anything with an `animating()` that says so."""
         return []
 
+    def __idle__(self, now):
+        """Each pass of the loop, the specialization's own: for what it does now and then -- polling, say -- not drawing."""
+
     def __draw_layer__(self, layer, now):
         """Draw the specialization's layer *layer*: here, there are none."""
 
@@ -3177,6 +3180,7 @@ class Hyp:
                     continue
                 self.handle(ev, now)
             news = self.drain(now)
+            self.__idle__(now)
             pointed = self._point_()
             self._sync_text_input_()  # after the events and what came back: either may open or close what is typed into
             # Redraw only while something can change on screen; an idle frame

@@ -1894,6 +1894,114 @@ def github(tree, tmp_path):
               here=lambda: _sh_(tree, "git", "log", "--format=%s"))
 
 
+@pytest.fixture
+def other(tree, github, tmp_path):
+    """Another computer: a clone of *github*'s repository, as the second computer's --dir."""
+    there = tmp_path / "other"
+    _sh_(tmp_path, "git", "clone", "-q", "-b", "main", str(github.bare), str(there))
+    for k, v in (("user.email", "me@example.com"), ("user.name", "Me"), (f"url.{github.bare}.insteadOf", "git@github.com:me/notes.git")):
+        _sh_(there, "git", "config", k, v)
+    _sh_(there, "git", "remote", "set-url", "origin", "git@github.com:me/notes.git")
+    (there / claude.GITHUB_FILE).write_text("me/notes\n")  # not committed, there as here
+    return there
+
+
+def test_a_push_brings_in_what_another_computer_pushed_first(tree, github, other):
+    (other / "theirs.md").write_text("# theirs\n")
+    claude.commit_files(str(other), ["theirs.md"], "theirs")
+    assert claude.push(str(other)).startswith("pushed 1 commit")
+    (tree / "mine.md").write_text("# mine\n")
+    claude.commit_files(str(tree), ["mine.md"], "mine")
+    said = claude.push(str(tree))
+    assert said == "pushed 1 commit to me/notes; 1 commit from GitHub brought in first"
+    assert github.log().splitlines()[:2] == ["mine", "theirs"] and (tree / "theirs.md").exists()
+    claude.fetch(str(other))
+    assert claude.behind(str(other)) == 1
+
+
+def test_a_push_meeting_the_same_lines_changed_elsewhere_is_undone_and_names_the_file(tree, github, other):
+    (other / "a.md").write_text("theirs\n")
+    claude.commit_files(str(other), ["a.md"], "theirs")
+    claude.push(str(other))
+    (tree / "a.md").write_text("mine\n")
+    claude.commit_files(str(tree), ["a.md"], "mine")
+    head = _sh_(tree, "git", "rev-parse", "HEAD")
+    with pytest.raises(claude.Failed, match=r"another computer changed a\.md too"):
+        claude.push(str(tree))
+    assert _sh_(tree, "git", "rev-parse", "HEAD") == head and (tree / "a.md").read_text() == "mine\n", "left as it was"
+    assert not (tree / ".git" / "rebase-merge").exists() and github.log().splitlines()[0] == "theirs"
+
+
+def test_a_conversation_is_one_computer_s_at_a_time_claimed_on_github(tree, github, other):
+    url = str(tree / "a.md")
+    theirs = str(other / "a.md")
+    assert claude.claim(str(tree), url, "mac") is None
+    assert claude.claim(str(tree), url, "mac") is None, "its own already"
+    assert claude.claim(str(other), theirs, "laptop") == "mac"
+    assert claude.owners(str(other)) == {"a.md": "mac"}
+    claude.release(str(other), theirs, "laptop")
+    assert claude.owners(str(tree)) == {"a.md": "mac"}, "given up only by who has it"
+    claude.release(str(tree), url, "mac")
+    assert claude.owners(str(tree)) == {}
+    assert claude.claim(str(other), theirs, "laptop") is None
+
+
+def test_a_conversation_in_the_cloud_is_taken_back_by_one_computer_only(tree, github, other):
+    url, theirs = str(tree / "a.md"), str(other / "a.md")
+    claude.claim(str(tree), url, "mac")
+    assert claude.claim(str(tree), url, claude.CLOUD, frm="mac") is None, "handed off"
+    assert claude.claim(str(other), theirs, "laptop") == claude.CLOUD, "not taken from the cloud without saying so"
+    assert claude.claim(str(other), theirs, "laptop", frm=claude.CLOUD) is None, "taken back there"
+    assert claude.claim(str(tree), url, "mac", frm=claude.CLOUD) == "laptop", "and so not here"
+
+
+def test_a_claim_racing_another_is_refused_by_github_and_told_who_won(tree, github, other, monkeypatch):
+    url, theirs = str(tree / "a.md"), str(other / "a.md")
+    real = claude._owner_
+    raced = []
+
+    def stale(top, remote, ref):  # as read, before the other computer's claim landed
+        if not raced:
+            raced.append(1)
+            assert claude.claim(str(other), theirs, "laptop") is None
+            return None, None
+        return real(top, remote, ref)
+
+    monkeypatch.setattr(claude, "_owner_", stale)
+    assert claude.claim(str(tree), url, "mac") == "laptop"
+
+
+def test_hyp_polls_github_and_says_what_another_computer_pushed(app, saved, github, other):
+    (other / "theirs.md").write_text("# theirs\n")
+    claude.commit_files(str(other), ["theirs.md"], "theirs")
+    claude.push(str(other))
+    claude.claim(str(other), str(other / "a.md"), "laptop")
+    app.__idle__(1000.0)
+    assert app.behind == 1 and "GitHub has 1 commit from another computer" in app.status
+    assert app.owners == {"a.md": "laptop"}
+    app.status = ""
+    app.__idle__(1001.0)
+    assert app.status == "", "polled again only after POLL_S"
+
+
+def test_a_conversation_open_on_another_computer_says_so_and_is_given_up_as_it_closes(app, saved, github, other):
+    tree, url = saved
+    rel = os.path.relpath(url, str(tree))
+    claude.push_files(str(tree), [rel], "conversation")
+    claude.pull(str(other))
+    claude.claim(str(other), str(other / rel), "laptop")
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    assert window.note is not None and "open on laptop too" in window.note
+    claude.release(str(other), str(other / rel), "laptop")
+    app._close_(window)
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    assert claude.owners(str(tree)) == {rel: claude.machine()}
+    app._close_(window)
+    assert claude.owners(str(tree)) == {}, "closed here, handed off nowhere: no one's"
+
+
 def test_a_cloud_handoff_pushes_the_conversation_and_begins_a_cloud_session_given_it_whole(cli, tree, github, monkeypatch):
     monkeypatch.setenv("FAKE_RECORD", "1")
     s = claude.Session(str(tree))

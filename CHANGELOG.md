@@ -47,6 +47,18 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: two computers on one repository, coordinated through
+  GitHub.** **push**, and every hand-off's push, brings in what another
+  computer pushed first, rebasing onto it, and stops, naming the files,
+  where both changed the same lines. Who has each conversation -- a
+  computer or the cloud -- is a ref on GitHub, `refs/hyp/owner/…`, claimed
+  by a push with `--force-with-lease`: a window opened claims it and says
+  where it is open elsewhere too; a hand-off claims it for the cloud; a
+  take-back claims it from the cloud, so only one computer takes it back;
+  closing a window gives it up. hyp polls GitHub every minute and says
+  when another computer pushed.
+- **hyp --think: a window closed hands off its conversation alone,** asking
+  nothing; only a hand-off by hand asks first, where it would push more.
 - **hyp --think: push, apart from commit; a hand-off commits and pushes
   everything, asking first.** **commit**, and every check-in of hyp's own
   -- a file's window closed, a file dropped, a directory made, a deletion

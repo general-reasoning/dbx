@@ -598,6 +598,7 @@ class HypThink(Hyp):
     """One point per document of a directory; a document opens in the center, or in a quarter or half of the window."""
 
     title = "hyp: think"
+    POLL_S = 60  # how often GitHub is asked what another computer did
     BOX_HINT = "Enter: ask Claude, in a new session   Shift+Enter: newline   Esc: cancel"
     # What a right click on empty disk offers, and what its box then says it does on Enter.
     NEW = {"claude": ("Claude: ask it, in a new session", BOX_HINT),
@@ -694,6 +695,10 @@ class HypThink(Hyp):
         self.names = None  # a question's digest -> the words Claude named it by, as words.json keeps them: read once
         self._naming_ = False  # Claude is naming turns: one naming at a time (`_name_turns_`)
         self._unnamed_ = set()  # questions Claude could not name: not asked again till hyp starts again
+        # What another computer did, as GitHub says: polled every POLL_S, while --dir is a repository hyp hands off from.
+        self.owners = {}  # a conversation's path from --dir -> who has it: a computer, or claude.CLOUD
+        self.behind = 0  # commits GitHub has that --dir has not: push brings them in
+        self._polled_ = None  # when GitHub was last polled; None, never
 
     def __click_point__(self, i, now):
         """Left click on a document: open it in the center; on a turn of a Claude conversation, the conversation up to it, to go on from it.
@@ -852,6 +857,32 @@ class HypThink(Hyp):
 
     def __animating__(self):
         return self.windows()
+
+    def __idle__(self, now):
+        """Now and then -- every POLL_S -- GitHub polled, in the background, for what another computer did (`_poll_`)."""
+        if self.args is None or claude.github_repo(self.root(self.args)) is None:
+            return
+        if self._polled_ is None or now - self._polled_ >= self.POLL_S:
+            self._polled_ = now
+            self._poll_()
+
+    def _poll_(self):
+        """Who has each conversation, and how far GitHub is ahead, fetched: a status saying so, where commits came."""
+        root = self.root(self.args)
+
+        def job():
+            found = claude.owners(root)
+            claude.fetch(root)
+            return found, claude.behind(root) or 0
+
+        def done(said):
+            self.owners, behind = said
+            if behind and behind != self.behind:
+                self.status = (f"GitHub has {behind} commit{'s' * (behind != 1)} from another computer: "
+                               "push brings them in")
+            self.behind = behind
+
+        self.run_async(job, done, lambda e: None)  # offline, say: polled again later
 
     # 2. Placing ----------------------------------------------------------------
 
@@ -1401,6 +1432,19 @@ class HypThink(Hyp):
 
         self.run_async(job, done)
 
+    def _claim_(self, window):
+        """*window*'s conversation, opened here, claimed on GitHub for this computer, in the background: where another has
+        it, the window says who -- it goes on there, and two going on at once fork it."""
+        url, root = window.session.md_url, self.root(self.args)
+        if claude.github_repo(root) is None or not os.path.exists(url):
+            return
+
+        def done(who):
+            if who is not None:
+                window.note = f"open on {who} too: what is said in both forks it -- close it there, or here"
+
+        self.run_async(lambda: claude.claim(root, url), done, lambda e: None)
+
     def _reclaim_(self, window):
         """A session reopened here: taken back from the phone, if it is there; else what was said elsewhere since it was saved, added."""
         handoff = self.handoffs.pop(window.session.id, None)
@@ -1410,6 +1454,7 @@ class HypThink(Hyp):
             window.handoff = handoff
             self._take_back_(window)
             return
+        self._claim_(window)
         since = window.session.saved_at()
         if since is None:
             return
@@ -1586,6 +1631,8 @@ class HypThink(Hyp):
                 self._hand_off_(window, ask=False)  # saved first, there and then: the conversation alone, nothing asked
             elif window.session.dirty():  # a turn not yet filed: one cancelled as it was closed has none
                 self._file_(window.session)
+            if window.handoff is None:
+                self._release_(window)
             if window.handoff is not None and window.handoff.problem is None:
                 self.handoffs[window.session.id] = window.handoff  # goes on there, the window gone
                 where = "in the cloud" if getattr(window.handoff, "cloud", False) else "on the phone"
@@ -1597,6 +1644,12 @@ class HypThink(Hyp):
             self.focus = None
         if self.capture is window:
             self.capture = None
+
+    def _release_(self, window):
+        """*window*'s conversation, closed here and handed off nowhere, given up on GitHub in the background: no one's."""
+        url, root = window.session.md_url, self.root(self.args)
+        if claude.github_repo(root) is not None and os.path.exists(url):
+            self.run_async(lambda: claude.release(root, url), lambda _: None, lambda e: None)
 
     def _window_at_(self, layer, pos):
         if layer == "center":

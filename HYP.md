@@ -294,6 +294,22 @@ the anchor's build journal the first time it is opened; and its data:
   (`val_accuracy_by_question` by `questions`), or a heatmap past 24 columns.
   All of it is inferred from names and shapes: a hint in the schema would be
   in the datablock's hash. Nothing is instantiated.
+
+  **view** also lists, read the same way from the recorded paths:
+  - **`<topic>   table`** -- a `DATAFRAME` (a topic, or a file in a
+    `DATADIR`; a pattern's file picked from those there): its `.jsonl`,
+    `.parquet` or `.csv` rows, 50 a page, **previous** / **next** at the top.
+    A column per declared column, in the schema's order; a struct's keys
+    flattened (`scores.mean`); a list, a map or a nullable non-struct as its
+    compact json, cut at 80 characters; an undeclared column last. Each
+    documented column's doc (`Annotated[..., Doc(...)]`) is listed above the
+    table.
+  - **`<topic>/ …   gallery`** -- a `DATADIR`'s pictures, 24 a page as one
+    contact sheet of numbered thumbnails, and under it each picture's number,
+    name and placeholder values (`camera=front, frame=024`, by the names the
+    `DATADIR` declares) as a link that opens it whole. The listing is read
+    once; a page reads only its own pictures (7,206 PNGs list in a second, a
+    page in about one).
 - **data**, **labels**, **rows**, **tablets**, **workers** -- where the entry
   records `slices` (`DATASLICE(...)` columns): pick a column as data and one
   as labels, and **hyp** samples the table on the datalake's host (64 tablets

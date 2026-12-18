@@ -144,3 +144,48 @@ def test_a_datadict_in_a_subdirectory_of_a_datadir_is_found(tmp_path):
     assert [name for name, _, _ in topicview.datadicts(entry)] == ['grads/shares/{r}.npz']
     text, _ = topicview.document(entry)
     assert 'r1.npz' in text and 'r2.npz' in text and 'Not read' not in text
+
+
+class Tabled(Datablock):
+    """A DATAFRAME of jsonl rows, nested; a DATADIR of pictures named by a pattern."""
+    from dbx.datablocks import DATAFILE, DATAFRAME, Annotated, Doc, Map
+
+    TOPICS = {'rows': DATAFRAME('rows.jsonl', a=Annotated['int', Doc('how many')], s=dict(x='float'), m=Map['float']),
+              'pics': DATADIR(DATAFILE('{camera}_{frame}.png'))}
+
+    def __build__(self):
+        import json
+
+        from PIL import Image
+
+        with open(self.path('rows', ensure_dirpath=True), 'w') as f:
+            for i in range(120):
+                f.write(json.dumps({'a': i, 's': {'x': i / 2}, 'm': {'k': 1.0}, 'extra': 'e'}) + "\n")
+        os.makedirs(self.path('pics'), exist_ok=True)
+        for i in range(30):
+            Image.new("RGB", (40, 30), (i * 8, 0, 0)).save(os.path.join(self.path('pics'), f"front_{i:03d}.png"))
+
+
+def _built_entry_(tmp_path):
+    dblk = Tabled(datalake=str(tmp_path)).build()
+    return dblk.buildjournal(event='build:end').get(0)
+
+
+def test_a_dataframe_is_a_table_a_page_at_a_time_its_structs_dotted_its_docs_above(tmp_path):
+    entry = _built_entry_(tmp_path)
+    (name, path, marker), = topicview.dataframes(entry)
+    md, pages = topicview.table_document(entry, name, path, marker, page=1)
+    assert pages == 3 and "rows 51–100 of 120" in md and "[previous](page:0)" in md and "[next](page:2)" in md
+    head = next(line for line in md.split("\n") if line.startswith("| a "))
+    assert head == "| a | s.x | m | extra |", "declared in order, a struct dotted, a map one column, undeclared after"
+    assert "| 50 | 25 | {\"k\":1.0} | e |" in md and "- `a`: how many" in md
+
+
+def test_a_datadirs_pictures_are_a_gallery_a_page_of_thumbnails_with_their_placeholders(tmp_path):
+    from hyp import mediaview
+
+    entry = _built_entry_(tmp_path)
+    found = mediaview.pictures(mediaview.files(entry, ['pics'])['pics'])
+    md, images, pages = mediaview.gallery_document(entry, 'pics', found, page=1)
+    assert pages == 2 and "pictures 25–30 of 30" in md and images["sheet"][:4] == b"\x89PNG"
+    assert "25. [front_024.png — camera=front, frame=024](open:24)" in md

@@ -93,6 +93,9 @@ CUT = "\0cut"
 MEDIA = "\0media"
 # What stands for a topic that is one file in a `view` menu's items, opened when picked: `(FILE, its path)`.
 FILE = "\0file"
+# A `view` item: a DATAFRAME's rows, as a table a page at a time; a DATADIR's pictures, as a gallery a page at a time.
+TABLE = "\0table"
+GALLERY = "\0gallery"
 # A captured output longer than this is shown by its end: what a run came to.
 OUTPUT_LIMIT = 1_000_000
 # How the line saying what an output or a read left out ends: a click on it opens all of it.
@@ -1277,6 +1280,17 @@ class _DataViewer_(DocViewer):
 
     def close(self):
         """Nothing to let go of: the file was read whole."""
+
+
+class _PagedViewer_(DocViewer):
+    """A document shown a page at a time -- a DATAFRAME's rows, a DATADIR's pictures: its `render(page)` gives
+    `(doc, pages)`, and its links `page:<n>` turn to page *n*, `open:<i>` open its *i*-th file (`open`)."""
+
+    render = None
+    open = None
+
+    def close(self):
+        """Nothing to let go of: a page is read whole."""
 
 
 class _DashboardViewer_(DocViewer):
@@ -3685,7 +3699,12 @@ class HypDbxJournal(Hyp):
             found = []
         files = [(f"{name}   {posixpath.basename(path)}", (FILE, path)) for name, path in found if mediaview.kind(path) is not None]
         dirs = [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, path in found if mediaview.kind(path) is None]
-        return dicts + files + dirs
+        galleries = [(f"{name}/ …   gallery", (GALLERY, name)) for name, path in found if mediaview.kind(path) is None]
+        try:
+            tables = [(f"{name}   table", (TABLE, name)) for name, _, _ in topicview.dataframes(_entry_(window.row))]
+        except Exception:
+            tables = []
+        return dicts + tables + files + dirs + galleries
 
     def _view_(self, row, picked):
         """A `view` item picked: its DATADICTs laid out, its file opened, or a DATADIR's files listed to pick one from, at the mouse.
@@ -3695,6 +3714,10 @@ class HypDbxJournal(Hyp):
         """
         if isinstance(picked, tuple) and picked and picked[0] == FILE:
             return self._open_media_(row, picked[1])
+        if isinstance(picked, tuple) and picked and picked[0] == TABLE:
+            return self._pick_table_(row, picked[1])
+        if isinstance(picked, tuple) and picked and picked[0] == GALLERY:
+            return self._open_gallery_(row, picked[1])
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
@@ -3735,6 +3758,73 @@ class HypDbxJournal(Hyp):
 
         self.run_async(lambda: mediaview.read(_entry_(row), path), shown,
                        failed=lambda line: window.set_message(line))
+
+    def _pick_table_(self, row, name):
+        """The DATAFRAME *name* of *row*'s datablock opened as a table: its one file, or -- a pattern's, `{recording}.jsonl`
+        -- the file picked from those there, at the mouse, a list that stays up to open one after another."""
+        pos = mouse_pos()
+        entry = _entry_(row)
+
+        def found():
+            matcher = topicview.pattern_re(name)
+            return [(n, p, m) for n, p, m in topicview.dataframes(entry, entry.pretty._fs_(entry))
+                    if n == name or (matcher is not None and matcher.fullmatch(n))]
+
+        def then(files):
+            if len(files) == 1:
+                return self._open_table_(row, *files[0])
+            self.open_popup([(n, (n, p, m)) for n, p, m in files], lambda f: self._open_table_(row, *f), pos,
+                            empty=f"no file of {name} is there", pinned=True)
+
+        self.status = f"listing the files of {name} …"
+        self.run_async(found, then, failed=lambda line: self.open_popup([], lambda f: None, pos, empty=f"{name}: {line}",
+                                                                          pinned=True))
+
+    def _open_table_(self, row, name, path, marker):
+        """The DATAFRAME file *path* -- *name*, its marker *marker* -- as a table, a page at a time (`topicview.table_document`)."""
+        entry = _entry_(row)
+        window = _PagedViewer_(f"{name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                               "a column per declared column, a struct's keys dotted")
+        window.render = lambda page: (lambda got: (MarkdownDoc(got[0], wrap_tables=False), got[1]))(
+            topicview.table_document(entry, name, path, marker, page))
+        self._show_page_(window, 0, row)
+
+    def _open_gallery_(self, row, topic):
+        """The pictures of the DATADIR *topic* of *row*'s datablock as a gallery, a page of thumbnails at a time, each one a
+        link that opens it whole (`mediaview.gallery_document`). Listed once; a page reads only its own pictures."""
+        entry = _entry_(row)
+        window = _PagedViewer_(f"{topic}/ gallery · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                               "a page of thumbnails; a picture's link opens it whole")
+        found = []
+
+        def render(page):
+            if not found:
+                found.extend(mediaview.pictures(mediaview.files(entry, [topic]).get(topic, [])))
+            md, images, pages = mediaview.gallery_document(entry, topic, found, page)
+            return MarkdownDoc(md, images=images), pages
+
+        window.render = render
+        window.open = lambda i: self._open_media_(row, found[int(i)][1])
+        self._show_page_(window, 0, row)
+
+    def _show_page_(self, window, page, row):
+        """Show page *page* of the paged *window*, rendered off the UI thread; its links turn its pages and open its files."""
+        if window not in self.viewers:
+            self.push_viewer(window)
+
+        def follow(href):
+            if href.startswith("page:"):
+                self._show_page_(window, int(href[len("page:"):]), row)
+            elif href.startswith("open:") and getattr(window, "open", None):
+                window.open(href[len("open:"):])
+
+        window.window.on_link = follow
+        window.window.sub = f"reading page {page + 1} …"
+        def shown(got):
+            window.set_doc(got[0])
+            window.window.sub = f"page {page + 1} of {got[1]}"
+
+        self.run_async(lambda: window.render(page), shown, failed=lambda line: window.set_doc(Message(line)))
 
     def _open_datadicts_(self, row, names):
         """Open the DATADICTs *names* of *row*'s datablock, laid out -- keys as tables, arrays as plots -- in a window over the one it was asked from."""

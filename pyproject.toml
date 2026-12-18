@@ -102,6 +102,8 @@ hyp = [
     "pypdfium2>=4.30",
     # a datablock's DATADICTs viewed: their arrays plotted.
     "matplotlib>=3.7",
+    # a DATADIR's pictures viewed as a gallery: thumbnails on a contact sheet.
+    "pillow>=10.0",
     # a DATADIR's videos played, frame by frame: ffmpeg, which imageio-ffmpeg
     # brings as a binary of its own and reads frames out of. A picture needs
     # none of it -- pygame loads a jpg or a png itself.

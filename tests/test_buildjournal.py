@@ -1475,3 +1475,34 @@ def test_a_compaction_holds_its_anchors_journal_exclusive_and_every_write_shared
     taken.clear()
     BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), dry_run=True)
     assert taken == [(journal, 'shared', True)], "a dry run removes nothing: it only shares"
+
+
+def test_a_copy_brings_the_sources_journal_once_its_entries_marked_with_their_origin(tmp_path):
+    """`UNSAFE_copy_from` brings the source's entries, each once; `journal_only=True` brings what is new, and no data."""
+    there = block(tmp_path / 'there').build()
+    here = block(tmp_path / 'here')
+    here.UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True)
+    events = list(here.buildjournal()['event'])
+    assert events[0] == 'UNSAFE_copy_from:END', "the copy stays the newest"
+    assert {'build:start', 'build:end'} <= set(events)
+    copied = here.buildjournal(event='build:end').get(0)
+    assert copied.origin.startswith(str(tmp_path / 'there')) and copied.id == there.buildjournal(event='build:end').get(0).id
+    there.update('re-recorded there')
+    n = len(here.buildjournal())
+    here.UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, journal_only=True)
+    assert len(here.buildjournal()) == n + 2, "the update, and the JOURNAL entry: nothing twice"
+    assert here.buildjournal(event='update').get(0).read('note') == 're-recorded there', 'its note copied beside'
+    assert here.find_specialization() is None
+
+
+def test_a_copy_without_its_journal_brings_none(tmp_path):
+    there = block(tmp_path / 'there').build()
+    here = block(tmp_path / 'here')
+    here.UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, with_journal=False)
+    assert 'build:end' not in set(here.buildjournal()['event'])
+
+
+def test_journal_only_needs_the_data_here(tmp_path):
+    there = block(tmp_path / 'there').build()
+    with pytest.raises(ValueError, match='copy its data first'):
+        block(tmp_path / 'here').UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, journal_only=True)

@@ -3033,7 +3033,9 @@ class HypDbxJournal(Hyp):
                     anchor = entry_anchor(h, lake, options, self.n_workers)
                     if anchor is None:
                         return pd.DataFrame()
-                if lake.startswith("sftp://") and (got := hash_entries(anchor, h, lake, options, self.n_workers)) is not None:
+                # Its own directory first, wherever the lake is: the whole anchor's journal -- an eval's, say, thousands
+                # of entries over ssh -- only for one filed by its tag alone, or compacted away.
+                if (got := hash_entries(anchor, h, lake, options, self.n_workers)) is not None:
                     return got
                 df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, storage_options=options, n_workers=self.n_workers,
                                                         index=None))

@@ -20,18 +20,24 @@ without a protocol, and are read through the protocol and host of the row's
 """
 
 import ast
+import functools
+import json
+import os
 import posixpath
 import pprint
 import re
 import shlex
 import threading
+import time
 import traceback
+import weakref
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import fsspec
+from fsspec.registry import known_implementations
 from fsspec.core import split_protocol
 import numpy as np
 import pandas as pd
@@ -39,12 +45,12 @@ import pygame
 import yaml
 
 from . import dashboard, layout, mediaview, store, topicview
-from .app import Button, DiskViewer, Dropdown, Hyp, TextField, TextViewer
-from .thinkview import DocViewer, MarkdownDoc, Message
+from .app import STATUS, Button, DiskViewer, Dropdown, Hyp, SideWindow, TextField, TextViewer, mouse_pos
+from .thinkview import FONTS, DocViewer, MarkdownDoc, Message
 
 # Columns shown first, in this order; the rest follow as the frame has them,
 # then the side files, then TAIL_COLUMNS.
-HEAD_COLUMNS = ("anchor", "tag", "description", "key", "event", "datetime", "entrypaths")
+HEAD_COLUMNS = ("anchor", "doc", "tag", "description", "key", "event", "datetime", "entrypaths")
 TAIL_COLUMNS = ("cluster", "run", "log", "python", "host", "gitrepo", "wrkrepo", "journal_entry_path")
 # Columns holding what the datablock recorded -- in the entry, or, before
 # 2026-11-03, in side files they hold the paths to: shown, in this order,
@@ -66,6 +72,10 @@ DESLASHED = ("dfn",)
 DICT_FILES = ("manifest", "spec", "dfn", "ops", "kwargs", "env")
 # Path columns shown relative to the datalake, which is shown once.
 LAKE_PATHS = ("anchorkeypath", "entrypaths")
+# A datalake on an NFS share, as dbx records it and a dashboard may name it: `nfs://` (`dbx.nfs`), read where the share
+# is mounted -- registered by name, so that hyp opens one without importing dbx.
+if "nfs" not in fsspec.registry and "nfs" not in known_implementations:
+    fsspec.register_implementation("nfs", "dbx.nfs.NFSMountFileSystem")
 # Columns holding a dict's repr: shown one key per line.
 DICT_COLUMNS = ("topics", "paths", "slices", "redirection")
 # Dict columns shown as a section of their own, below the table, rather than in it: each after the side file named.
@@ -81,6 +91,8 @@ CUT_LINE = re.compile(r"^… cut short at [\d,]+ characters -- click here, or pi
 CUT = "\0cut"
 # What a `view` item for a DATADIR of pictures and videos is tagged with, to pick a file of it from: a name no topic has.
 MEDIA = "\0media"
+# What stands for a topic that is one file in a `view` menu's items, opened when picked: `(FILE, its path)`.
+FILE = "\0file"
 # A captured output longer than this is shown by its end: what a run came to.
 OUTPUT_LIMIT = 1_000_000
 # How the line saying what an output or a read left out ends: a click on it opens all of it.
@@ -175,6 +187,71 @@ def rebase(path, url):
     return path
 
 
+def recorded_lake(row):
+    """The datalake *row* recorded, as its writer saw it: what its paths are under; "" for none.
+
+    Since 2026-12-17 dbx records a datalake on an NFS share by the share, `nfs://server/export/...`
+    (`dbx.nfs`), and its paths as the writer saw them: the writer's path of it is its `anchorkeypath`
+    without its `/{anchor}/{key}`, as `dbx.nfs.recorded_lake` has it, without importing dbx.
+    """
+    lake = row.get("datalake")
+    lake = "" if _is_blank_(lake) else str(lake)
+    if not lake.startswith("nfs://"):
+        return lake
+    akp, anchor, key = (str(row.get(c, "")) for c in ("anchorkeypath", "anchor", "key"))
+    tail = f"/{anchor}/{key}".rstrip("/")
+    if anchor and key and not _is_blank_(row.get("key")) and akp.rstrip("/").endswith(tail):
+        return akp.rstrip("/")[: -len(tail)]
+    return lake
+
+
+def relocated(row, lake):
+    """*row*, an entry read from the datalake at url *lake*, its paths there: those under the datalake it was recorded in, put under *lake*'s path.
+
+    A cluster's job sees its datalake mounted at one path, and the cluster's
+    sftp serves it at another.
+    """
+    recorded, here = recorded_lake(row).rstrip("/"), re.sub(r"^[a-z0-9+]+://[^/]+", "", str(lake)).rstrip("/")
+    if not recorded.startswith("/") or recorded == here:
+        return row
+    return {k: here + v[len(recorded):] if isinstance(v, str) and (v == recorded or v.startswith(recorded + "/")) else v
+            for k, v in row.items()}
+
+
+def hash_entries(anchor, h, lake, options, n_workers):
+    """The entries of *anchor*'s datablocks whose hash begins with *h*, in the datalake at *lake*, from their own directories alone; None for none there.
+
+    For an sftp datalake, where `dbx.BuildJournal.read` has no `find` to run
+    and lists every directory of every datablock, its topics' among them, a
+    round trip each. A datablock filed by its tag alone, and a compacted
+    journal, are not found here: they are `read`'s to find.
+    """
+    dbx = _dbx_()
+    fs, root = fsspec.url_to_fs(f"{lake.rstrip('/')}/{anchor}", **options)
+
+    def directories(d):
+        try:
+            return [i["name"].rstrip("/") for i in fs.ls(d, detail=True) if i["type"] == "directory"]
+        except FileNotFoundError:
+            return []
+
+    found, level = [], [root]
+    for _ in range(3):  # [<tag>/]version=<version>/<hash>
+        children = [c for d in level for c in directories(d)]
+        found += [c for c in children if posixpath.basename(c).startswith(h[:8])]
+        if found:
+            break
+        level = [c for c in children if not posixpath.basename(c).startswith(".")]
+        level = [c for c in level if posixpath.basename(c).startswith("version=")] or level
+    journals = [j for d in found for j in directories(f"{d}/.journal/{anchor}/journal") if posixpath.basename(j).startswith(h)]
+    files = [f for j in journals for f in fs.ls(j, detail=False) if f.endswith(".parquet")]
+    frames = [f for f in dbx.BuildJournal._read_files_(fs, files, n_workers=n_workers, log=dbx.Datalog()) if f is not None] if files else []
+    if not frames:
+        return None
+    df = dbx.BuildJournal._normalize_columns_(pd.concat(frames, ignore_index=True))
+    return pd.DataFrame(dbx.BuildJournalFrame(df, storage_options=options, index=None))
+
+
 def when(dt, seconds=False):
     """A journal datetime -- a Timestamp, or dbx's path-safe 2026-10-12T10-45-20 -- as 2026-10-12 10:45[:20]."""
     m = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2})[-:](\d{2})[-:](\d{2})", str(dt))
@@ -232,8 +309,8 @@ def dict_lines(text, indent="    "):
 # The setting showing a point's tag in full, `module.qualname:name`, rather than `qualname:name`.
 QUALIFIED = "qualified names"
 # The setting showing the topics' documentation -- each marker's `doc=` -- in a window's `topics`.
-TOPIC_DOCS = "topic docs"
-# A topic marker's keywords that are commentary, and hidden with the topic docs: `doc=` alone. `over=`, the range of a
+DOCS = "docs"
+# A topic marker's keywords that are commentary, and hidden with the docs: `doc=` alone. `over=`, the range of a
 # `{placeholder}`, says how the topic is laid out, and is always shown.
 TOPIC_DOC_KWARGS = ("doc",)
 
@@ -254,6 +331,32 @@ def drop_kwargs(text, names):
             quote = ch
         elif ch == "," and (m := kwarg.match(text, i)):
             i = _value_end_(text, m.end())
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def drop_annotations(text):
+    """*text*, in call syntax, with each `Annotated[value, Doc(...)]` -- a documented DATADICT key or DATAFRAME column, as
+    dbx records it -- as its value alone, at every depth; its strings and brackets respected."""
+    out, i, quote = [], 0, None
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            out.append(text[i : i + 2] if ch == "\\" else ch)
+            i += 2 if ch == "\\" else 1
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"":
+            quote = ch
+        elif text.startswith("Annotated[", i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            start = i + len("Annotated[")
+            end = _value_end_(text, start)  # the comma before the Doc(...)
+            close = _value_end_(text, end + 1) if end < len(text) and text[end] == "," else end
+            out.append(drop_annotations(text[start:end]))
+            i = close + 1  # past its ]
             continue
         out.append(ch)
         i += 1
@@ -284,8 +387,170 @@ def _value_end_(text, i):
     return i
 
 
+# A line of a nested datablock's TOPICS: `'name': "MARKER(...)"` as `dict_lines` lays one out, `'name': MARKER(...)` as
+# `documented_topics` shows one -- a call, as the entry's own topics are -- or `'name': {` opening a group.
+_TOPIC_LINE_ = re.compile(r"""^( *)'([^']*)': (?:(\{)|((["']).*\5)|([A-Z]\w*(?:\(.*\))?))(,?)$""")
+_TOPICS_OPEN_ = re.compile(r"""^( *)'TOPICS': \{$""")
+_HASH_FIELD_ = re.compile(r"""^( *)'hash': '([0-9a-f]{8,64})',?$""")
+
+
+def _nested_topics_(text, change, docs=None):
+    """*text* with each marker of every nested `'TOPICS'` -- a manifest's, a spec's nested datablock's -- as
+    `change(path, marker)` has it: *path* the topic's names, *marker* its text; with *docs*, `change` is asked only of
+    the TOPICS of a hash *docs* has, and given `(hash, path, marker)`."""
+    lines = text.split("\n")
+    out, block = [], None  # block: (indent, hash, [names])
+    for i, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip(" "))
+        if block is not None and (indent <= block[0] or not line.strip()):
+            block = None
+        if block is None:
+            if m := _TOPICS_OPEN_.match(line):
+                block = (len(m[1]), _dict_hash_(lines, i, len(m[1])), [])
+            out.append(line)
+            continue
+        m = _TOPIC_LINE_.match(line)
+        if m is None:
+            out.append(line)
+            continue
+        depth = (indent - block[0]) // 4 - 1
+        names = block[2][:depth] + [m[2]]
+        if m[3]:
+            block[2][:] = names  # a group: its topics below it
+            out.append(line)
+            continue
+        h = block[1]
+        if docs is not None and h not in docs:
+            out.append(line)
+            continue
+        try:
+            marker = m[6] or ast.literal_eval(m[4])
+        except (SyntaxError, ValueError):
+            out.append(line)
+            continue
+        changed = change(h, tuple(names), marker) if docs is not None else change(tuple(names), marker)
+        if changed == marker:
+            out.append(line)  # left as it was
+            continue
+        # A marker changed is shown as a call, its quotes unescaped, laid out as the entry's own topics are.
+        try:
+            changed = laid_out(ast.parse(changed, mode="eval").body, m[1])
+        except SyntaxError:
+            pass
+        out.append(f"{m[1]}'{m[2]}': {changed}{m[7]}")
+    return "\n".join(out)
+
+
+def _dict_hash_(lines, i, indent):
+    """The `'hash'` of the dict *lines*[*i*] is an entry of, at *indent*: before it, as a manifest has it, or after it,
+    as a spec, its keys sorted, does; None where it has none."""
+    for step in (-1, 1):
+        j = i + step
+        while 0 <= j < len(lines) and lines[j].strip():
+            at = len(lines[j]) - len(lines[j].lstrip(" "))
+            if at < indent:
+                break  # out of the dict
+            if at == indent and (m := _HASH_FIELD_.match(lines[j])):
+                return m[2]
+            j += step
+    return None
+
+
+def documented_topics(text, docs):
+    """*text* with every nested datablock's TOPICS documented -- each marker's `doc=` and `over=` -- from *docs*,
+    `{hash: {path: the marker as its own entry records it, documented}}`; a marker only where its identity is the
+    one recorded here, so that nothing but its documentation is changed."""
+    def documented(h, path, marker):
+        found = docs[h].get(path)
+        return found if found is not None and drop_kwargs(found, ("doc", "over")) == drop_kwargs(marker, ("doc", "over")) else marker
+
+    return _nested_topics_(text, documented, docs)
+
+
+def with_var_docs(text, docs, *, under=None, indent="    "):
+    """*text*, a dict laid out by `dict_lines`, each of *docs*' fields followed by `  # its doc`: dbx's VAR `Doc`s, `vardocs`.
+
+    The fields are the dict's own keys -- or, *under* a key, that key's dict's -- as a manifest holds the spec.
+    """
+    lines, depth = text.split("\n"), 1
+    if under is not None:
+        at = next((i for i, ln in enumerate(lines) if ln == f"{indent}{under!r}: {{"), None)
+        if at is None:
+            return text
+        depth, end = 2, next((i for i in range(at + 1, len(lines)) if lines[i] == f"{indent}}}" or lines[i] == f"{indent}}},"), len(lines))
+        span = range(at + 1, end)
+    else:
+        span = range(len(lines))
+    pad = indent * depth
+    for i in span:
+        ln = lines[i]
+        if not ln.startswith(pad) or ln[len(pad) : len(pad) + 1] in (" ", ""):
+            continue
+        name = next((f for f in docs if ln[len(pad) :].startswith(f"{f!r}:")), None)
+        if name is not None:
+            lines[i] = f"{ln}  # {' '.join(str(docs[name]).split())}"
+    return "\n".join(lines)
+
+
+def topic_docs(topics_text):
+    """`{path: marker text, documented}` of a `topics` column as an entry records it -- `doc=` and `over=` included."""
+    from dbx.datablocks import is_topicmarker, literal_topics, render_topics  # dbx, as hyp imports it: when a datablock is read
+
+    out = {}
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, (*path, str(k)))
+        elif is_topicmarker(node) or path:
+            out[path] = render_topics(node, doc=True)
+
+    walk(literal_topics(str(topics_text)), ())
+    return out
+
+
+def datablock_topics(h, anchor, row, n_workers=16):
+    """The `topics` the newest entry of *anchor*'s datablock of hash *h* in *row*'s datalake records, documented; None where its journal has none."""
+    dbx = _dbx_()
+    here = rebase(recorded_lake(row), row.get("journal_entry_path", ""))
+    found = dbx.BuildJournal._read_datablock_({"hash": h, "datalake": here}, anchor, storage_options=dbx.default_storage_options(),
+                                              log=dbx.Datalog(), n_workers=n_workers)
+    if found is None or "topics" not in found:
+        return None
+    newest = (found.sort_values("datetime", key=_as_times_) if "datetime" in found else found).iloc[-1]
+    return None if _is_blank_(newest["topics"]) else str(newest["topics"])
+
+
+def without_docs(text):
+    """An entry's text, as `entry` lays it out, without its docs: its `doc` row, its topics' (`without_topic_docs`), and the
+    `# doc` after a VAR field's value (`with_var_docs`)."""
+    lines = without_topic_docs(text).split("\n")
+    out, skipping = [], False
+    for line in lines:
+        if re.match(r"doc +\S", line):
+            skipping = True  # the row, and its lines after the first
+            continue
+        if skipping and line.startswith(" "):
+            continue
+        skipping = False
+        out.append(_without_var_doc_(line))
+    return "\n".join(out)
+
+
+def _without_var_doc_(line):
+    """*line* of a dict laid out by `dict_lines` without the `  # doc` `with_var_docs` put after a key's value: the last
+    `  # ` outside the value's quotes."""
+    if not re.match(r"\s+'[^']*': ", line):
+        return line
+    at = line.rfind("  # ")
+    while at > 0 and line[:at].replace("\\'", "").count("'") % 2:
+        at = line.rfind("  # ", 0, at)
+    return line[:at] if at > 0 else line
+
+
 def without_topic_docs(text):
-    """An entry's text, as `entry` lays it out, with its `topics` less their documentation: `TOPIC_DOC_KWARGS`.
+    """An entry's text, as `entry` lays it out, with its `topics` less their documentation: `TOPIC_DOC_KWARGS`, and each
+    documented key's `Annotated[..., Doc(...)]` (`drop_annotations`).
 
     Only the `topics` column is touched -- its first line to the next column -- so a `doc=` anywhere else stays.
     """
@@ -294,7 +559,7 @@ def without_topic_docs(text):
     if start is None:
         return text
     end = next((i for i in range(start + 1, len(lines)) if not lines[i].startswith(" ")), len(lines))
-    dropped = drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS)
+    dropped = drop_annotations(drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS))
     # Laid out again, as `entry` lays them out: a call a doc= made long may fit on one line without it.
     pad = re.match(r"topics +", lines[start]).end()
     value = "\n".join(line[pad:] for line in dropped.split("\n"))
@@ -339,9 +604,11 @@ def topic_lines(text, indent="    "):
 def laid_out(node, indent="", width=TOPIC_WIDTH):
     """The expression *node* as text, its lines after the first at *indent*: a call or dict longer than *width* on one
     line an argument or entry a line, a level deeper, recursively -- a call's leading positional left on its opening
-    line, as a DATADICT call is written -- and anything shorter on one line."""
+    line, as a DATADICT call is written -- and anything shorter on one line; but a call with a `doc=` always an
+    argument a line, its documentation on a line of its own."""
     flat = ast.unparse(node)
-    if len(flat) <= width or not isinstance(node, (ast.Call, ast.Dict)):
+    documented = isinstance(node, ast.Call) and any(kw.arg in TOPIC_DOC_KWARGS for kw in node.keywords)
+    if (len(flat) <= width and not documented) or not isinstance(node, (ast.Call, ast.Dict)):
         return flat
     inner = indent + "    "
     if isinstance(node, ast.Dict):
@@ -365,6 +632,15 @@ def tail(tag):
     """
     head, colon, name = str(tag).partition(":")
     return head.rsplit(".", 1)[-1] + colon + name
+
+
+def _as_times_(datetimes):
+    """A column of datetimes, to sort by: as it is, unless it holds both text and timestamps -- entries joined from
+    several journals do -- which do not compare; then all as times, NaT where none."""
+    kinds = {isinstance(v, str) for v in datetimes if not _is_blank_(v)}
+    if len(kinds) < 2:
+        return datetimes
+    return pd.to_datetime(datetimes.map(lambda v: None if _is_blank_(v) else str(v)), errors="coerce", utc=True, format="mixed")
 
 
 def _is_blank_(v):
@@ -509,6 +785,52 @@ def specline_parts(text):
                                                               for kw in node.keywords if kw.arg not in (None, "spec")]
 
 
+@functools.lru_cache(maxsize=64)  # an entry's cite, manifest and quote each ask
+def _quoted_spec_(quote):
+    """The `spec` of the recorded specline *quote*, as its syntax tree; None where it is not a call with one."""
+    stripped = quote.strip()
+    try:
+        node = ast.parse(stripped.removeprefix("$"), mode="eval").body
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    return next((kw.value for kw in node.keywords if kw.arg == "spec"), None) if isinstance(node, ast.Call) else None
+
+
+def tagged_spec(spec, node):
+    """*spec*, as `unpacked_spec` has one, each nested datablock's `tag` after its `anchor`, however deep, from *node*, the same spec in the entry's quote.
+
+    A manifest names a nested datablock by its anchor and hash and leaves its
+    tag out; the quote the entry records is the call that makes it, tag and
+    all. One the quote gives no tag, or has as something else, is left as it is.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("$"):
+        return _tagged_datablock_(spec, node.value)
+    if isinstance(spec, dict) and "anchor" in spec and "spec" in spec:
+        if not (isinstance(node, ast.Call) and ast.unparse(node.func).rsplit(".", 1)[-1] == str(spec["anchor"]).rsplit(".", 1)[-1]):
+            return spec
+        given = {kw.arg: kw.value for kw in node.keywords}
+        tag, out = given.get("tag"), {}
+        for k, v in spec.items():
+            out[k] = tagged_spec(v, given.get("spec")) if k == "spec" else v
+            if k == "anchor" and "tag" not in spec and isinstance(tag, ast.Constant) and tag.value is not None:
+                out["tag"] = tag.value
+        return out
+    if isinstance(spec, dict) and isinstance(node, ast.Dict):
+        nodes = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
+        return {k: tagged_spec(v, nodes.get(k)) for k, v in spec.items()}
+    if isinstance(spec, (list, tuple)) and isinstance(node, (ast.List, ast.Tuple)) and len(spec) == len(node.elts):
+        return type(spec)(tagged_spec(v, n) for v, n in zip(spec, node.elts))
+    return spec
+
+
+def _tagged_datablock_(spec, line):
+    """`tagged_spec` of a nested datablock the quote has as a specline of its own, *line*."""
+    try:
+        return tagged_spec(spec, ast.parse(line[1:], mode="eval").body)
+    except (SyntaxError, ValueError, RecursionError):
+        return spec
+
+
 def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
     """What the column *column* records, *value* -- in the entry, or in the side file it names -- as `(shown, compact)` text; None where it cannot be read.
 
@@ -516,7 +838,8 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
     spaces -- so that a viewer folds it by level -- and *compact* the dict
     pretty-printed, as points have always been embedded from: a change to
     how it is shown must not move every point. A spec's nested datablocks
-    are shown unpacked (`unpacked_spec`). A cite and a quote are laid out
+    are shown unpacked (`unpacked_spec`), each with its tag, from the quote
+    *row* records (`tagged_spec`), as in the manifest. A cite and a quote are laid out
     from the spec *row* records, as the spec section is (`cite_text`,
     `specline_text`) -- a quote keeping its operational keywords, which are
     what it is for; one whose entry records no spec is laid out from its own
@@ -533,12 +856,15 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
     if text is None:
         return None
     shown = compact = text
+    quote = text if column == "quote" else row.get("quote") if isinstance(row, dict) else None
+    # One in a side file of its own, as before 2026-11-03, is not read for its tags: another read for each entry.
+    quoted = _quoted_spec_(quote) if isinstance(quote, str) and side_file(quote) is None else None
     if column in ("cite", "quote") and text.lstrip().startswith("$") and isinstance(row, dict) and isinstance(row.get("spec"), str):
         recorded_spec = recorded(row["spec"], url)
         try:
             if recorded_spec is None:
                 raise TypeError(f"{column}: the spec it is laid out from cannot be read")
-            spec = load_dump(recorded_spec)
+            spec = tagged_spec(unpacked_spec(load_dump(recorded_spec)), quoted)
             if column == "cite":
                 shown = cite_text(row.get("anchor"), row.get("tag"), spec)
             else:
@@ -554,7 +880,10 @@ def _side_file_(column, value, url, limit=SIDE_FILE_LIMIT, row=None):
             # loader does not make, and datablocks, which must not be made.
             data = load_dump(text)
             # Shown with each nested datablock unpacked; embedded as recorded, which moves no point.
-            shown = "\n".join(dict_lines(repr(unpacked_spec(data) if column == "spec" else data)))
+            spec = tagged_spec(unpacked_spec(data), quoted) if column == "spec" else data
+            if column == "manifest" and isinstance(data, dict):
+                spec = {k: tagged_spec(v, quoted) if k == "spec" else v for k, v in data.items()}
+            shown = "\n".join(dict_lines(repr(spec)))
             compact = pprint.pformat(data, width=100, sort_dicts=False)
         except yaml.YAMLError:
             pass  # shown as the yaml it is
@@ -673,10 +1002,19 @@ def entry(row):
     if isinstance(note, str) and (t := _side_file_("note", note, url)):
         note = t[0]
     compact = {c: text for c, (_, text) in read.items()}
-    lake = str(row.get("datalake", ""))
+    lake = recorded_lake(row)
+    # The VAR fields' docs, beside their values in the spec -- the manifest's, where it holds the spec.
+    docs = yaml.safe_load(row["vardocs"]) if isinstance(row.get("vardocs"), str) else None
+    if isinstance(docs, dict) and docs and ("manifest" in sides or "spec" in sides):
+        hidden.add("vardocs")  # shown beside the values instead
+        for c, under in (("manifest", "spec"), ("spec", None)):
+            if c in sides:
+                sides[c] = with_var_docs(sides[c], docs, under=under)
 
     def shown(c):
         v = row[c]
+        if c == "datalake" and str(v).startswith("nfs://") and lake != str(v):  # by its share: where its writer had it too
+            return [str(v), f"at {rebase(lake, url)}"]
         if c == "datalake" and (here := rebase(v, url)) != v:  # as its host recorded it: a path only there
             return [here, f"recorded as {v}"]
         if c in LAKE_PATHS:
@@ -861,7 +1199,7 @@ def datablocks(anchor, progress=print, n_workers=16, filters=None):
     if "journal_entry_path" in df.columns:
         df = df[~df["journal_entry_path"].astype(str).str.contains("/.pipelines/", regex=False)]
     if "datetime" in df.columns:
-        df = df.sort_values("datetime", ascending=False, kind="stable")
+        df = df.sort_values("datetime", key=_as_times_, ascending=False, kind="stable")
     if "anchorkeypath" in df.columns:
         df = df.drop_duplicates("anchorkeypath", keep="first")
     df = df.reset_index(drop=True)
@@ -914,6 +1252,7 @@ def exec_entry(row, lake):
 # either, starting with a dot.
 PIPELINES = ".pipelines"
 EXEC = ".exec"
+FILTERS_KEPT = 20  # how many filters applied before are kept, the newest
 
 
 class _DataViewer_(DocViewer):
@@ -922,6 +1261,28 @@ class _DataViewer_(DocViewer):
 
     def close(self):
         """Nothing to let go of: the file was read whole."""
+
+
+class _DashboardViewer_(DocViewer):
+    """The dashboard, rendered: a `DocViewer` filling its window, with a button, *toggle*, at its title's right."""
+
+    def __init__(self, title, toggle):
+        super().__init__(title)
+        self.toggle = toggle
+
+    def handle(self, ev):
+        """Returns "close" or None."""
+        return None if self.toggle.handle(ev) else super().handle(ev)
+
+    def draw(self, surf, font, mono, numbers=False):
+        small = FONTS.get(12)
+        width = self.toggle.width(small)
+        self.window.header_reserve = width + 16
+        self.rect = surf.get_rect()
+        self.window.draw(surf, self.rect, font, small)
+        self.header_bottom = self.window.body.top
+        x = self.window.close.x - small.size(f"{self.window.zoom:.0%}")[0] - 22 - width
+        self.toggle.draw_button(surf, small, x, self.rect.y + 11, STATUS)
 
 
 def anchor_of(journal):
@@ -993,23 +1354,47 @@ def entrypoints_of(args):
 def parse_filters(text):
     """`key=value, key=value, ...` as `{key: value}`: each value a pattern, as the journal's filters take them.
 
+    `key~=value` keeps what does NOT match: `{"key~": value}`, as `dbx.journals.filter_journal_frame` takes it.
+
     A comma splits only before another `key=`, so a value may hold one --
     `tag=a{1,3}` -- and `|` alternates, as in any pattern: `event=build:end|note`.
     """
     out = {}
-    for part in re.split(r",\s*(?=[\w.:-]+\s*=)", (text or "").strip()):
+    for part in re.split(r",\s*(?=[\w.:-]+\s*~?=)", (text or "").strip()):
         part = part.strip().rstrip(",").strip()
         if not part:
             continue
         key, eq, value = part.partition("=")
         if not eq or not key.strip():
             raise ValueError(f"{part!r} is not key=value")
-        out[key.strip()] = value.strip()
+        key = key.strip()
+        out[key[:-1].strip() + "~" if key.endswith("~") else key] = value.strip()
     return out
 
 
 def format_filters(filters):
     return ", ".join(f"{k}={v}" for k, v in (filters or {}).items())
+
+
+def filter_history(path):
+    """The filters applied before, as `format_filters` writes them, newest first, from *path*; none where there is no such file, or it is no list."""
+    try:
+        with open(path) as f:
+            said = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [t for t in said if isinstance(t, str)][:FILTERS_KEPT] if isinstance(said, list) else []
+
+
+def keep_filter(path, text):
+    """Put the filter *text* first in the history at *path*, once, its oldest past FILTERS_KEPT let go."""
+    if not text:
+        return
+    kept = [text, *(t for t in filter_history(path) if t != text)][:FILTERS_KEPT]  # read anew: another hyp may have added to it
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(f"{path}.{os.getpid()}", "w") as f:
+        json.dump(kept, f, indent=1)
+    os.replace(f.name, path)
 
 
 def journal_entries(n_workers=16):
@@ -1027,12 +1412,28 @@ def journal_entries(n_workers=16):
     return df
 
 
+def _hash_rows_(df, h):
+    """The rows of *df*, a journal's entries, whose hash begins with *h*, newest first."""
+    if not len(df):
+        return df
+    df = df[df["hash"].astype(str).str.startswith(h)]
+    return df.sort_values("datetime", key=_as_times_, ascending=False) if "datetime" in df else df
+
+
 def constructed_entrypaths(n_workers=16, extra_events=()):
     """`{anchorkeypath: [entrypath]}`: each pipeline's entry datablocks that were built, redirected or noted -- or have an event of *extra_events*."""
     df = _dbx_().pipejournal(constructed_entrypoints_only=True, extra_construction_events=extra_events, n_workers=n_workers)
     if not len(df):
         return {}
     return {str(r["anchorkeypath"]): [str(p) for p in r["entrypaths"]] for _, r in df.iterrows()}
+
+
+def journaled_entrypaths(paths, n_workers=16):
+    """Those of the entry datablocks *paths* with an entry in their own journals, of any event, in the order given."""
+    dbx = _dbx_()
+    kept = dbx.PipeJournal._constructed_entrypaths_(set(paths), datalake=datalake(), storage_options=dbx.default_storage_options(),
+                                                    n_workers=n_workers, log=dbx.journals.Datalog(), created=True)
+    return [p for p in paths if p in kept]
 
 
 def has_output(row):
@@ -1214,7 +1615,7 @@ def session_datablocks(row, n_workers=16):
     """
 
     dbx = _dbx_()
-    session, lake, url = row.get("session"), str(row.get("datalake", "")), row.get("journal_entry_path", "")
+    session, lake, url = row.get("session"), recorded_lake(row), row.get("journal_entry_path", "")
     if _is_blank_(session) or not lake:
         return []
     options = dbx.default_storage_options()
@@ -1226,7 +1627,8 @@ def session_datablocks(row, n_workers=16):
     # were: read_refs reads both, wherever each entry is filed now, a compacted anchor's included.
     df = pd.DataFrame(dbx.BuildJournal.read_refs(refs, storage_options=options, n_workers=n_workers, read_from=here))
     dblks = {}
-    for _, r in df.iterrows():
+    for r in df.to_dict("records"):
+        r = relocated(r, here)
         if not _is_blank_(r.get("anchorkeypath")) and "/.pipelines/" not in str(r.get("journal_entry_path", "")):
             event, trees, pipes = dblks.get(str(r["anchorkeypath"]), (None, set(), set()))
             trees |= {str(r["tree"])} if not _is_blank_(r.get("tree")) else set()
@@ -1268,7 +1670,7 @@ def pipeline_sessions(row, journal, n_workers=16):
     """
 
     dbx = _dbx_()
-    key, lake, url = str(row.get("anchorkeypath", "")), str(row.get("datalake", "")), row.get("journal_entry_path", "")
+    key, lake, url = str(row.get("anchorkeypath", "")), recorded_lake(row), row.get("journal_entry_path", "")
     mine = pd.DataFrame(journal) if journal is not None else pd.DataFrame()
     if len(mine) and "anchorkeypath" in mine.columns:
         mine = mine[mine["anchorkeypath"].astype(str) == key]
@@ -1345,7 +1747,7 @@ def diff_hashes(journal, row, tag_only=True):
     if row is not None and tag_only and "tag" in rows.columns:
         rows = rows[rows["tag"].astype(str) == str(row.get("tag"))]
     if "datetime" in rows.columns:
-        rows = rows.sort_values("datetime", ascending=False, kind="stable")
+        rows = rows.sort_values("datetime", key=_as_times_, ascending=False, kind="stable")
     out = {}
     for _, r in rows.iterrows():
         h = r.get("hash")
@@ -1557,7 +1959,7 @@ def _entry_(row):
     """*row* -- a datablock's journal row, as a window keeps one -- as a `BuildJournalEntry` whose filesystem is the datalake's, over ssh if it is remote."""
 
     dbx = _dbx_()
-    lake = rebase(str(row.get("datalake", "")), row.get("journal_entry_path", ""))
+    lake = rebase(recorded_lake(row), row.get("journal_entry_path", ""))
     return dbx.BuildJournalEntry(pd.Series({**row, "datalake": lake}), storage_options=dbx.default_storage_options())
 
 
@@ -1951,7 +2353,7 @@ def entrypoint_rows(entrypaths, row, n_workers=16):
     Its rows as read, with their datetimes and the rest as the journal holds them, for `diff_frame` to read again.
     """
     df = pd.DataFrame([e.extra["read"] for e in entrypoint_entries(entrypaths, row, n_workers)])
-    return df.sort_values("datetime", ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
+    return df.sort_values("datetime", key=_as_times_, ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
 
 
 def entrypoint_text(entrypath, row, n_workers=16):
@@ -1970,7 +2372,7 @@ def _entrypoint_(entrypath, row, n_workers=16):
     """`entrypoint_text`, with the newest entry as its `Entry`: what it is embedded from, too."""
 
     dbx = _dbx_()
-    lake = str(row.get("datalake", ""))
+    lake = recorded_lake(row)
     if not lake or not entrypath.startswith(lake):
         raise ValueError(f"{entrypath} is not under the datalake {lake!r}")
     # The datablock's directory as an anchor of its own: its journal, and nothing
@@ -1978,6 +2380,8 @@ def _entrypoint_(entrypath, row, n_workers=16):
     under = entrypath[len(lake) :].strip("/")
     here = rebase(lake, row.get("journal_entry_path", ""))
     df = pd.DataFrame(dbx.BuildJournal.read(under, datalake=here, n_workers=n_workers, index=None))
+    if "datalake" in df.columns:
+        df = pd.DataFrame([relocated(r, here) for r in df.to_dict("records")], columns=df.columns)
     if "anchorkeypath" in df.columns:
         df = df[df["anchorkeypath"].astype(str) == entrypath]
     if not len(df):
@@ -1989,6 +2393,60 @@ def _entrypoint_(entrypath, row, n_workers=16):
     newest = entry(df.iloc[0])
     newest.extra["read"] = dict(df.iloc[0])  # as read: `extra["row"]` is the window's, every value a string
     return "\n".join(["── events ──", *events, "", newest.text]), newest
+
+
+# In an entry's text: a `hash` or `anchor` field, of its table or of a dict; a datablock's directory, in a path; a hash, whole or short.
+_FIELD_ = re.compile(r"""^( *)'?(hash|anchor)'?:? +'?([\w.]+)'?,?\s*$""")
+_DATABLOCK_PATH_ = re.compile(r"""[^\s'",()]*version=[^\s'",()/]+/([0-9a-f]{8,64})(?![0-9a-zA-Z])""")
+_HASH_ = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{8,64}(?![0-9a-zA-Z])")
+
+
+def datablock_hashes(text, row):
+    """The datablocks the hashes in *text*, an entry of *row*'s datalake as its window shows it, are of: `{hash: (anchor, path)}`.
+
+    A datablock is named by a `hash` field -- of the entry, or of a nested
+    datablock in its manifest -- with its `anchor` beside it, or by its
+    directory in a path, whose hash is the short one. What is not known is
+    None. A git revision, a `code`, an id of a session or a tree name none.
+    """
+    lake = re.sub(r"^[a-z0-9+]+://[^/]+", "", recorded_lake(row)).rstrip("/")
+    out = {}
+    for m in _DATABLOCK_PATH_.finditer(text):
+        path = re.sub(r"^[a-z0-9+]+://[^/]+", "", m[0])
+        if path.startswith("version="):  # the entry's own `key`
+            path = str(row.get("anchorkeypath") or "")
+        elif not path.startswith("/"):
+            path = f"{lake}/{path}"
+        if lake and path.startswith(f"{lake}/"):
+            out.setdefault(m[1], (None, path))
+    fields = {}  # {indent: {"hash" or "anchor": value}}: those of the dicts open at this line
+    for line in text.split("\n"):
+        if not line.strip():
+            fields = {}
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        fields = {k: v for k, v in fields.items() if k <= indent}
+        if m := _FIELD_.match(line):
+            here = fields.setdefault(indent, {})
+            here[m[2]] = m[3]
+            h = here.get("hash", "")
+            if "anchor" in here and re.fullmatch(r"[0-9a-f]{8,64}", h):
+                path = out.get(h[:8], (None, None))[1]
+                out[h] = (here["anchor"], path if path and f"/{here['anchor']}/" in path else None)
+    return out
+
+
+def hash_datablock(h, anchor, row, n_workers=16):
+    """The directory of *anchor*'s datablock of hash *h* in *row*'s datalake, from its newest entry; None where its journal has none."""
+    dbx = _dbx_()
+    lake = recorded_lake(row)
+    here = rebase(lake, row.get("journal_entry_path", ""))
+    found = dbx.BuildJournal._read_datablock_({"hash": h, "datalake": here}, anchor, storage_options=dbx.default_storage_options(),
+                                              log=dbx.Datalog(), n_workers=n_workers)
+    if found is None:
+        return None
+    newest = (found.sort_values("datetime", key=_as_times_) if "datetime" in found else found).iloc[-1].to_dict()
+    return str(relocated(newest, here)["anchorkeypath"])
 
 
 def compacted_entries(entrypath, anchor, lake):
@@ -2009,7 +2467,7 @@ def compacted_entries(entrypath, anchor, lake):
     if "journal_entry_path" not in df.columns:  # what side files and sessions are read through: the compacted file's url
         df["journal_entry_path"] = dbx.fs_full_path(fs, path)  # unstrip_protocol would drop an ssh host
     df = dbx.BuildJournal._normalize_columns_(df.reset_index(drop=True))
-    return df.sort_values("datetime", ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
+    return df.sort_values("datetime", key=_as_times_, ascending=False, kind="stable").reset_index(drop=True) if "datetime" in df.columns else df
 
 
 class HypDbxJournal(Hyp):
@@ -2025,15 +2483,16 @@ class HypDbxJournal(Hyp):
     a datablock opens the window an entry datablock does; a `dbx.exec` command --
     `--journal exec` -- opens its record, its session's datablocks listed. A
     right click lists a pipeline's entry datablocks, or a datablock's or a command's
-    session's datablocks.
+    session's datablocks. Several points selected -- Ctrl+click, Shift+drag --
+    are compared, or the entry datablocks of several pipelines, by a right click.
     """
 
     title = "hyp: dbx pipelines"
     # A journal's rows are read again at every load: the corpus keeps only what its embeddings are of.
     SLIM = True
     HINTS = {
-        "pipelines": "click: open · right-click: entry datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
-        "anchor": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
+        "pipelines": "click: open · right-click: entry datablocks · Ctrl+click or Shift+drag: select, then right-click: diff, or empty space: none · drag: move · scroll: zoom · Home or double-click outside: reset",
+        "anchor": "click: open · right-click: session datablocks · Ctrl+click or Shift+drag: select, then right-click: diff, or empty space: none · drag: move · scroll: zoom · Home or double-click outside: reset",
         "exec": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
     }
     HINT = HINTS["pipelines"]
@@ -2081,19 +2540,28 @@ class HypDbxJournal(Hyp):
         # A tag in full, `module.qualname:name`, or as `tail` cuts it, `qualname:name`: the button, and the settings menu.
         self.settings.setdefault(QUALIFIED, False)
         self.qualified_button = Button(self._qualified_label_(), lambda: self._toggle_setting_(QUALIFIED))
-        # The topics' docs in a window, in the settings menu: off, the topics without their `doc=` commentary.
-        self.settings.setdefault(TOPIC_DOCS, False)
+        # Every doc in a window -- the class's `doc`, its topics' `doc=`, its VAR fields' docs -- and the class's in a
+        # tooltip, in the settings menu and each datablock window: off, none of them.
+        self.settings.setdefault(DOCS, False)
+        self.docs_buttons = weakref.WeakSet()  # every datablock window's toggle of them, relabeled as it is toggled
+        self.topic_docs = {}  # {hash: the topics its entry records, documented; None for none read}: nested datablocks'
+        self.documented_texts = {}  # {a window's text: it with its nested datablocks' TOPICS documented}
+        self.documented_version = 0  # how many of those have been made: every window rendered again as one is
         self.journal_menu = Dropdown(self._journal_label_(), self._journal_items_, self._pick_journal_, empty="no anchors")
-        self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key=pattern, ...",
-                                      text=format_filters(self.filters))
+        self.filter_field = TextField("filter", self._apply_filter_, placeholder="key=pattern, key~=not this, ...",
+                                      text=format_filters(self.filters), history=lambda: filter_history(self._filters_path_()))
+        self._keep_filter_()  # --filter's
         # Set before the pipelines are picked from the journal menu, it is what they are read with.
         self.entrypoints_menu = Dropdown(self._entrypoints_label_(), self._entrypoints_items_, self._pick_entrypoints_)
         # Right to left from points: the journal, its filter, which pipelines, then whether tags are shown in full.
         self.controls = [self.journal_menu, self.filter_field, self.entrypoints_menu, self.qualified_button]
-        # --dashboard: a job dashboard, its hashes and dbx sessions links into the journals; its button opens it again, read anew.
+        # --dashboard: a job dashboard, its hashes and dbx sessions links into the journals; its button opens it, read anew, and closes it.
         self.dashboard = getattr(args, "dashboard", None)
+        self.dashboard_window = None  # its `SideWindow`, made when first opened, and kept: opened again, it is where it was left
         if self.dashboard:
-            self.controls.append(Button("dashboard", self._open_dashboard_))
+            self.dashboard_button = Button("dashboard", self._toggle_dashboard_)
+            self.dashboard_button.while_loading = True
+            self.controls.insert(0, self.dashboard_button)  # the rightmost: the leftmost runs under re-embed in a narrow window
         self._titled_()
         self.n_workers = getattr(args, "n_workers", 16)
         # Events that make an entry datablock count as constructed, besides dbx's own: --extra-construction-events.
@@ -2101,6 +2569,8 @@ class HypDbxJournal(Hyp):
         self.remote_python = getattr(args, "remote_python", None) or REMOTE_PYTHON
         self.journal = None  # every pipeline journal entry, newest first; None until read
         self.constructed = None  # {anchorkeypath: [entrypath]}; None until read
+        self.unread = {}  # {session: why its datablocks could not be read}
+        self.created = {}  # {pipeline anchorkeypath: [entrypath journaled]}; None while read
         self.sessions = {}  # {session: [(anchorkeypath, last event)]}; None while read
         self.trees = {}  # {tree: [(depth, anchorkeypath)]}, its datablocks laid out by `tree_order`; None while read
         self.execs = {}  # {datalake: {session: [dbx.exec command]}}; None while read
@@ -2109,13 +2579,12 @@ class HypDbxJournal(Hyp):
         self.anchor_journals = {}  # {(datalake, journal_entry_path, anchor): the anchor's build journal}; None while read
         self._read_journals_()
         self.run_async(lambda: _dbx_().anchors(datalake()), lambda a: setattr(self, "anchors", a))
-        if self.dashboard:
-            self._open_dashboard_()
 
     def __reload__(self):
         """The journal, the constructed entry datablocks, the session indexes, the trees and the anchors, read again with the points."""
         self.journal = self.constructed = None
         self.sessions = {}
+        self.unread, self.created = {}, {}
         self.trees = {}
         self.execs = {}
         self.touched = {}
@@ -2174,11 +2643,21 @@ class HypDbxJournal(Hyp):
         if self.anchor is None:
             self.switch(None, self.filters)
 
+    def _filters_path_(self):
+        return os.path.join(self.HOME, "filters.json")
+
+    def _keep_filter_(self):
+        """The filters in force, kept in the history; where they cannot be, the status line says so."""
+        try:
+            keep_filter(self._filters_path_(), format_filters(self.filters))
+        except OSError as e:
+            self.error, self.error_at = f"filter history not kept: {e}", time.monotonic()
+
     def _apply_filter_(self, text):
         try:
             filters = parse_filters(text)
         except ValueError as e:
-            self.error, self.error_at = f"filter: {e}", __import__("time").monotonic()
+            self.error, self.error_at = f"filter: {e}", time.monotonic()
             return
         self.switch(self.anchor, filters)
 
@@ -2194,12 +2673,14 @@ class HypDbxJournal(Hyp):
         same = opened is not None and anchor == self.anchor and str(getattr(opened, "root", "")) == data
         self.anchor, self.filters = anchor, dict(filters or {})
         self.filter_field.text = self.filter_field.committed = format_filters(self.filters)
+        self._keep_filter_()
         self.journal_menu.label = self._journal_label_()
         self._titled_()
         self.viewers, self.popup, self.snap, self.tween = [], None, None, None
         if not same:
             self.journal = self.constructed = None
             self.sessions, self.execs, self.touched, self.slice_info = {}, {}, {}, {}
+            self.unread, self.created = {}, {}
             self._read_journals_()
         source = journal_source(anchor, self.filters, self.n_workers, self.entrypoints, self.extra_events)
         options = _dbx_().default_storage_options()
@@ -2255,6 +2736,15 @@ class HypDbxJournal(Hyp):
             return None
         return self._point_tag_(i)
 
+    def __point_doc__(self, i):
+        """A datablock's class's `DOC`, as its entry records it; None for none, or the default `Datablock`, which says nothing of the class."""
+        if self.anchor == EXEC:
+            return None
+        if not self.settings.get(DOCS):
+            return None
+        doc = self.snap.points[i].get("row", {}).get("doc")
+        return None if _is_blank_(doc) or str(doc).strip() in ("", "Datablock") else str(doc).strip()
+
     def __point_description__(self, i):
         """A pipeline's or a datablock's `description=`, as its entry records it; None for a command, or none."""
         if self.anchor == EXEC:
@@ -2279,13 +2769,21 @@ class HypDbxJournal(Hyp):
         return f"[{'x' if self.settings.get(QUALIFIED) else ' '}] {QUALIFIED}"
 
     def __text_rendering__(self):
-        """A window's `topics` without their `doc=`, unless the topic docs setting shows them."""
-        docs = bool(self.settings.get(TOPIC_DOCS))
-        return (TOPIC_DOCS, docs), (None if docs else without_topic_docs)
+        """A window's text without its docs (`without_docs`), unless the docs setting shows them."""
+        docs = bool(self.settings.get(DOCS))
+        if docs:
+            return (DOCS, docs, self.documented_version), lambda text: self.documented_texts.get(text, text)
+        return (DOCS, docs), without_docs
 
     def __setting_changed__(self, name):
         if name == QUALIFIED:
             self.qualified_button.label = self._qualified_label_()
+        if name == DOCS:
+            for button in self.docs_buttons:
+                button.label = self._docs_label_()
+            for window in self.viewers:
+                if getattr(window, "row", None) and getattr(window, "menus", None) and any(m in self.docs_buttons for m in window.menus):
+                    self._document_nested_(window, window.given)
         super().__setting_changed__(name)
 
     def __point_version__(self, i):
@@ -2311,6 +2809,18 @@ class HypDbxJournal(Hyp):
         self.open_popup(lambda: self._entrypoints_(row), lambda p: self._open_entrypoint_(row, p, self.title_color(i)), pos,
                         empty="none constructed", **self._copies_anchorkey_(row))
 
+    def __selection_items__(self, picked):
+        """Several pipelines: how they differ, or how their constructed entry datablocks do; several datablocks: how they differ. A command has no hash."""
+        if self.anchor == EXEC:
+            return None
+        rows = [self.snap.points[i].get("row", {}) for i in picked]
+        if self.anchor is not None:
+            return [(f"diff   {len(rows)} datablocks", lambda: self._diff_selected_(rows))]
+        paths = self._selected_entrypoints_(rows)
+        said = "reading which are constructed …" if paths is None else f"{len(paths)} constructed, of {len(rows)} pipelines"
+        return [(f"diff   {len(rows)} pipelines", lambda: self._diff_selected_(rows)),
+                (f"diff entrypoints   {said}", lambda: self._diff_selected_entrypoints_(rows))]
+
     def __open_point__(self, i):
         row = self.snap.points[i].get("row", {})
         if self.anchor == EXEC:
@@ -2319,28 +2829,40 @@ class HypDbxJournal(Hyp):
             # A datablock: the window an entry datablock opens in, its title a menu of the anchor's datablocks.
             self.viewers = []
             return self._open_entrypoint_(row, str(row.get("anchorkeypath", "")), self.title_color(i))
-        viewer = TextViewer(self.snap.summaries[i], self.snap.texts[i])
+        self._open_pipeline_(row, self.snap.points[i].get("name"), self.snap.summaries[i], self.snap.texts[i], self.title_color(i))
+
+    def _open_pipeline_(self, row, name, title, text, title_color=None):
+        """A pipeline's window, in place of those open: *text*, of its entry *row*, under its menus."""
+        viewer = TextViewer(title, text)
         viewer.row = row
-        viewer.title_color = self.title_color(i)
+        if title_color is not None:
+            viewer.title_color = title_color
         times = Dropdown(
-            self._title_(row, self.snap.points[i].get("name")),
+            self._title_(row, name),
             lambda: self._datetimes_(row.get("tag")),
             lambda k: self._show_entry_(viewer, k),
             empty="no entries",
             match=lambda k: self._is_entry_(k, viewer.row),
         )
         roots = Dropdown("constructed entry datablocks", lambda: self._entrypoints_(viewer.row), lambda p: self._open_entrypoint_(viewer.row, p, viewer.title_color),
-                         empty="none constructed", **self._copies_anchorkey_(viewer.row))
+                         empty="none constructed",
+                         enabled=lambda: self._entrypoints_(viewer.row) != [],  # dimmed for none; not while they are read
+                         **self._copies_anchorkey_(viewer.row))
+        created = Dropdown("created datablocks", lambda: self._created_items_(viewer), lambda p: self._open_entrypoint_(viewer.row, p, viewer.title_color),
+                           empty="none created in this datalake",
+                           enabled=lambda: self._created_items_(viewer) != [],
+                           **self._copies_anchorkey_(viewer.row))
         # The datablocks journaled under the pipeline's session -- as an entry datablock's window lists them -- each opened as one.
         session = Dropdown(
             "session datablocks",
             lambda: self._session_items_(viewer, viewer.row),
             self._session_pick_(viewer, lambda: viewer.row, lambda p: self._open_entrypoint_(viewer.row, p, viewer.title_color)),
-            empty="none indexed: built outside dbx.exec, before such sessions were",
+            empty=lambda: self._session_empty_(viewer, "none indexed: built outside dbx.exec, before such sessions were"),
+            enabled=lambda: self._session_any_(viewer, viewer.row),
             visible=lambda: bool(viewer.row) and not _is_blank_(viewer.row.get("session")),
             **self._copies_anchorkey_(viewer.row),
         )
-        viewer.menus = [times, roots, self._entry_diff_button_(viewer), session, self._pipeline_exec_menu_(viewer), self._pipeline_diff_menu_(viewer),
+        viewer.menus = [times, created, roots, self._entry_diff_button_(viewer), session, self._pipeline_exec_menu_(viewer), self._pipeline_diff_menu_(viewer),
                         self._read_menu_(viewer), self._output_button_(viewer),
                         *self._rerun_buttons_(viewer)]
         self.viewers = [viewer]
@@ -2354,7 +2876,8 @@ class HypDbxJournal(Hyp):
             "session datablocks",
             lambda: self._session_items_(viewer, row),
             self._session_pick_(viewer, lambda: row, lambda p: self._open_entrypoint_(row, p, viewer.title_color)),
-            empty="none indexed: the command built nothing, or ran before such sessions were",
+            empty=lambda: self._session_empty_(viewer, "none indexed: the command built nothing, or ran before such sessions were"),
+            enabled=lambda: self._session_any_(viewer, row),
             visible=lambda: not _is_blank_(row.get("session")),
             **self._copies_anchorkey_(row),
         )
@@ -2363,31 +2886,28 @@ class HypDbxJournal(Hyp):
 
     # The dashboard ---------------------------------------------------------------
 
-    def _open_dashboard_(self):
-        """Open the --dashboard markdown, read anew, over the windows open: its tables' hashes and dbx sessions links (`dashboard.links`).
+    DASHBOARD_SIZE = (1400, 900)  # its window's, as first opened
 
-        A row's own comment -- its datalake, its full hash and dbx session -- is
-        cut from the text, and shown again by the header's toggle.
+    def _toggle_dashboard_(self):
+        """The dashboard button: the dashboard's window closed where it is open; else opened."""
+        if self.dashboard_window is not None and self.dashboard_window.window is not None:
+            self.dashboard_window.close()
+        else:
+            self._open_dashboard_()
+
+    def _open_dashboard_(self):
+        """Open the --dashboard markdown, rendered, in a window of its own: its tables' hashes and dbx sessions links (`dashboard.markdown`).
+
+        It is read anew each time, what was read last shown until then, scrolled
+        as it was left. A row's own comment -- its datalake, its full hash and
+        dbx session -- is cut from the text, and shown again by the header's
+        toggle.
         """
         path = self.dashboard
-        window = TextViewer(f"dashboard · {path}", f"reading {path} …", wrap=False, freeze=0)
-        state = {"text": None, "comments": False}
-
-        def show():
-            text = state["text"]
-            head, shown, spans = dashboard.links(text)
-            toggle.label = f"[{'x' if state['comments'] else ' '}]  row comments"
-            window.set_text(text if state["comments"] else shown)
-            window.link_spans = lambda line: [(a, b, (lambda k=k: self._follow_dashboard_(k))) for a, b, k in spans.get(line, ())]
-            if head is None:
-                self.status = f"{path}: no `<!-- dbx-dashboard: N` header -- nothing linked"
-            elif head["version"] != dashboard.VERSION:
-                self.status = f"{path}: dashboard version {head['version']}, hyp reads {dashboard.VERSION} -- nothing linked"
-
-        def flip():
-            state["comments"] = not state["comments"]
-            if state["text"] is not None:
-                show()
+        if self.dashboard_window is None:
+            self.dashboard_window = SideWindow(f"hyp: dashboard · {path}", self._dashboard_viewer_(path), self.DASHBOARD_SIZE)
+            self.side_windows.append(self.dashboard_window)
+        window = self.dashboard_window.viewer
 
         def read():
             try:
@@ -2400,14 +2920,60 @@ class HypDbxJournal(Hyp):
                     raise RuntimeError(f"{e} -- {diagnosis}") from e
                 raise
 
-        def then(text):
+        self.dashboard_window.open()
+        self.run_async(read, window.show, failed=lambda line: window.set_doc(Message(f"could not read {path}: {line}")))
+
+    def _dashboard_viewer_(self, path):
+        """The dashboard's viewer, `show(text)` what shows the dashboard read."""
+        state = {"text": None, "comments": False, "links": []}
+
+        def show(text):
             state["text"] = text
-            show()
+            head, shown, state["links"] = dashboard.markdown(text, state["comments"])
+            at = window.window.sx, window.window.sy
+            window.set_doc(MarkdownDoc(shown, wrap_tables=True))
+            window.window.sx, window.window.sy = at
+            if head is None:
+                self._say_(f"{path}: no `<!-- dbx-dashboard: N` header -- nothing linked")
+            elif head["version"] != dashboard.VERSION:
+                self._say_(f"{path}: dashboard version {head['version']}, hyp reads {dashboard.VERSION} -- nothing linked")
+
+        def flip():
+            state["comments"] = not state["comments"]
+            toggle.label = f"[{'x' if state['comments'] else ' '}]  row comments"
+            if state["text"] is not None:
+                show(state["text"])
+
+        def target(href):
+            return state["links"][int(href[len(dashboard.LINK):])] if href and href.startswith(dashboard.LINK) else None
+
+        def follow(href):
+            if (link := target(href)) is not None:
+                (self._filter_to_ if link[0] == "column" else self._follow_dashboard_)(link)
+
+        def hover(href):
+            link = target(href)
+            links = [] if link is None else link[2] if link[0] == "column" else [link]
+            self.highlighted = self._points_of_(links)
+            self.highlighted_said = None
+            if len(links) == 1 and len(self.highlighted) == 1 and links[0][0] != "session":
+                h = links[0][-2][:8]
+                tag = self._point_tag_(self.highlighted[0]) or self.snap.summaries[self.highlighted[0]]
+                # What its jobs are and where: its datalake says only where it was submitted from.
+                self.highlighted_said = "\n".join([tag, f"{links[0][0]} {h}", *dashboard.jobs(state["text"]).get(h, [])])
+            named = {k[:-1] for k in links if k[0] != "session"}
+            # Under the title, whose line is always there: one that came and went would move the links from under the mouse.
+            window.window.sub = window.said if not named else \
+                f"{len(self.highlighted)} on the disk, of {len(named)} named here" if self.highlighted else \
+                "not on the disk: filtered out, not created yet, or not of the journal shown"
 
         toggle = Button("[ ]  row comments", flip)
-        window.menus = [toggle]
-        self.push_viewer(window)
-        self.run_async(read, then, failed=lambda line: window.set_text(f"could not read {path}:\n\n{line}"))
+        window = _DashboardViewer_(f"dashboard · {path}", toggle)
+        window.show = show
+        window.said = window.window.sub = " "  # what `_say_` said last
+        window.window.on_link = follow
+        window.window.on_hover = hover
+        return window
 
     def _follow_dashboard_(self, link):
         """A click on a dashboard link: a datablock's window, as its anchor's journal has it, or a dbx session's commands, as the exec journal has them.
@@ -2416,7 +2982,9 @@ class HypDbxJournal(Hyp):
         read through its url -- `ssh://host/...` -- when it is one (`rebase`),
         with its options. A datalake's own `|options` go over DBX_STORAGE_OPTIONS
         (`dashboard.split_location`). They reach the journal read here; what the
-        windows opened from it read later uses DBX_STORAGE_OPTIONS.
+        windows opened from it read later uses DBX_STORAGE_OPTIONS -- and, over
+        sftp, the host's entry in ~/.ssh/config (`dbx.sftp`). What it comes to is
+        said in the dashboard's window, under its title, as in the status line.
         """
         defaults = _dbx_().default_storage_options()
         home, home_options = dashboard.split_location(self.dashboard, defaults)
@@ -2424,12 +2992,27 @@ class HypDbxJournal(Hyp):
         if lake != rebase(lake, home) and "|" not in str(link[-1]):
             lake, options = rebase(lake, home), home_options
         link = (*link[:-1], lake)
+        mine = [v for v in self.viewers if getattr(v, "dashboard_link", None) == link]
+        if mine:  # open already: brought to the front, not opened again
+            self.viewers = [v for v in self.viewers if v not in mine]
+            for v in mine:
+                self.push_viewer(v)
+            self._say_("ready")
+            return self.raise_window()
+
+        def failed(line):
+            self._say_(f"{lake}: {line}", failed=True)
+
+        if link[0] == "pipeline":
+            return self._follow_pipeline_(link, options, failed)
         if link[0] == "datablock":
             _, anchor, h, lake = link
-            self.status = f"reading {anchor}'s journal for {h[:8]} …"
+            self._say_(f"reading {anchor}'s journal for {h[:8]} …")
 
             def read():
                 dbx = _dbx_()
+                if lake.startswith("sftp://") and (got := hash_entries(anchor, h, lake, options, self.n_workers)) is not None:
+                    return got
                 df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, storage_options=options, n_workers=self.n_workers,
                                                         index=None))
                 return df[df["hash"].astype(str).str.startswith(h)] if len(df) else df
@@ -2437,33 +3020,150 @@ class HypDbxJournal(Hyp):
             def then(rows):
                 found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
                 if not found:
-                    self.status = f"{anchor}:{h[:8]}: not in its journal in {lake}"
+                    self._say_(f"{anchor}:{h[:8]}: not in its journal in {lake}")
                 elif len(found) > 1:
-                    self.status = f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}"
+                    self._say_(f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}")
                 else:
-                    row = rows.sort_values("datetime").iloc[-1].to_dict() if "datetime" in rows else rows.iloc[-1].to_dict()
-                    self.status = "ready"
+                    row = rows.sort_values("datetime", key=_as_times_).iloc[-1].to_dict() if "datetime" in rows else rows.iloc[-1].to_dict()
+                    self._say_("ready")
+                    self.raise_window()
+                    row = relocated(row, lake)
                     self._open_entrypoint_(row, str(row.get("anchorkeypath", "")))
+                    self.viewers[-1].dashboard_link = link
 
-            return self.run_async(read, then)
+            return self.run_async(read, then, failed=failed)
         _, session, lake = link
-        self.status = f"reading the exec journal of {lake} for {session[:8]} …"
+        self._say_(f"reading the exec journal of {lake} for {session[:8]} …")
 
         def then(execs):
             self.execs[lake] = execs
             found = [s for s in execs if s.startswith(session)]
             if len(found) != 1:
-                self.status = f"dbx session {session[:8]}: " + (f"not in the exec journal of {lake}" if not found else
-                                                                 f"{len(found)} begin so -- {', '.join(found)}")
+                self._say_(f"dbx session {session[:8]}: " + (f"not in the exec journal of {lake}" if not found else
+                                                             f"{len(found)} begin so -- {', '.join(found)}"))
                 return
-            self.status = "ready"
+            self._say_("ready")
+            self.raise_window()
             for i in reversed(range(len(execs[found[0]]))):  # oldest first, the newest on top
                 self._open_exec_((lake, found[0], i))
+                self.viewers[-1].dashboard_link = link
 
         execs = self.execs.get(lake)
         if execs:
             return then(execs)
-        self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then)
+        self.run_async(lambda: session_execs(lake, lake, self.n_workers, storage_options=options), then, failed=failed)
+
+    def _follow_pipeline_(self, link, options, failed):
+        """A click on a pipeline's hash: its window, as its point opens -- or, where it has none, from its newest `create` entry in the journal.
+
+        The disk's datalake's journal is read first, whatever cluster its job is
+        on: a pipeline is journaled where it was submitted from. One not in it
+        is looked for in the link's own datalake, read with *options*. That one,
+        and any while an anchor's journal is shown, opens as its entries alone
+        (`_open_pipeline_entries_`).
+        """
+        _, h, lake = link
+
+        def opened():
+            self.viewers[-1].dashboard_link = link
+            self._say_("ready")
+            self.raise_window()
+
+        if points := self._points_of_([link]):
+            self.__open_point__(points[0])
+            return opened()
+
+        def read():
+            """Its entries, newest first, and whether they are the disk's datalake's."""
+            dbx, shown = _dbx_(), self.journal if self.anchor is None else None
+            rows = _hash_rows_(shown if shown is not None else journal_entries(self.n_workers), h)
+            if len(rows) or lake == datalake():
+                return rows, True
+            try:
+                df = pd.DataFrame(dbx.PipeJournal.read(dbx.PipeJournal.ANCHOR, datalake=lake, storage_options=options,
+                                                       n_workers=self.n_workers, index=None))
+            except FileNotFoundError:  # no pipeline was ever journaled there
+                return rows, False
+            return _hash_rows_(df, h), False
+
+        def then(got):
+            rows, here = got
+            found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
+            if not found:
+                return self._say_(f"pipeline {h[:8]}: not in the pipeline journal, nor in that of {lake} -- not created yet?")
+            if len(found) > 1:
+                return self._say_(f"pipeline {h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}")
+            if here and self.anchor is None:
+                created = rows[rows["event"] == "create"]
+                e = entry((created if len(created) else rows).iloc[0])
+                row = e.extra["row"]
+                self._open_pipeline_(row, e.extra.get("name"), str(row.get("tag", "")), e.text)
+            else:
+                self._open_pipeline_entries_([entry(r) for _, r in rows.iterrows()], here)
+            opened()
+
+        self._say_(f"reading the pipeline journal for {h[:8]} …")
+        self.run_async(read, then, failed=failed)
+
+    def _open_pipeline_entries_(self, entries, here):
+        """A window of one pipeline's *entries*, the newest shown, each picked from the title; *here*, a button shows it among the pipelines."""
+        viewer = TextViewer(entries[0].summary, entries[0].text)
+        viewer.row = entries[0].extra["row"]
+
+        def show(i):
+            viewer.set_text(entries[i].text)
+            viewer.row = entries[i].extra["row"]
+
+        viewer.menus = [
+            Dropdown(entries[0].summary, [(f"{e.summary}   {e.extra['row'].get('event', '')}", i) for i, e in enumerate(entries)], show),
+            Button("among the pipelines", lambda: self.switch(None, {"hash": f"^{viewer.row['hash']}"}), visible=lambda: here),
+            self._output_button_(viewer),
+        ]
+        self.push_viewer(viewer)
+
+    def _points_of_(self, links):
+        """The points of what *links* -- dashboard links -- name: a pipeline or a datablock by its hash, a pipeline by an entry datablock's too."""
+        pipelines = {k[1][:8] for k in links if k[0] == "pipeline"}
+        if pipelines:
+            if self.snap is None or self.anchor is not None:
+                return ()
+            return tuple(i for i, p in enumerate(self.snap.points) if str(p.get("row", {}).get("hash", ""))[:8] in pipelines)
+        hashes = {k[2][:8] for k in links if k[0] == "datablock"}
+        if not hashes or self.snap is None:
+            return ()
+        named = re.compile(rf"(?:^|[/\s'\"])(?:{'|'.join(map(re.escape, hashes))})")
+        return tuple(i for i, p in enumerate(self.snap.points)
+                     if any(named.search(str(p.get("row", {}).get(c, ""))) for c in ("hash", "anchorkeypath", "entrypaths", "entrypath")))
+
+    def _filter_to_(self, link):
+        """A click on a column's title: the disk filtered to its pipelines, or its datablocks -- their pipelines, or an anchor's journal's own.
+
+        Its pipelines are shown whether or not their entry datablocks were constructed: those of queued jobs were not.
+        """
+        pipelines = sorted({k[1][:8] for k in link[2] if k[0] == "pipeline"})
+        if pipelines:
+            if self.anchor is not None:
+                return self._say_("these are pipelines: pick pipelines in the journal menu to filter to them")
+            self.highlighted = ()
+            self.entrypoints = "all"
+            self.entrypoints_menu.label = self._entrypoints_label_()
+            self.switch(None, {**self.filters, "hash": f"^({'|'.join(pipelines)})"})
+            return self.raise_window()
+        hashes = sorted({k[2][:8] for k in link[2] if k[0] == "datablock"})
+        if self.anchor == EXEC:
+            return self._say_("the exec journal has no datablocks to filter to: pick pipelines or an anchor")
+        pattern = "(" + "|".join(hashes) + ")"
+        self.highlighted = ()
+        self.switch(self.anchor, {**self.filters, **({"entrypath": f"/{pattern}"} if self.anchor is None else {"hash": f"^{pattern}"})})
+        self.raise_window()
+
+    def _say_(self, text, failed=False):
+        """*text* in the status line, and under the dashboard's title, whose window may be the one in view; *failed*, the first says it already."""
+        if not failed:
+            self.status = text
+        if self.dashboard_window is not None:
+            viewer = self.dashboard_window.viewer
+            viewer.said = viewer.window.sub = " " if text == "ready" else text
 
     # Helpers -----------------------------------------------------------------
 
@@ -2518,7 +3218,7 @@ class HypDbxJournal(Hyp):
             return self._anchor_datablocks_(row)
         if self.constructed is None:
             return None
-        lake = str(row.get("datalake", ""))
+        lake = recorded_lake(row)
         paths = self.constructed.get(str(row.get("anchorkeypath")), [])
         return [(p[len(lake) :].lstrip("/") if lake and p.startswith(lake) else p, p) for p in paths]
 
@@ -2541,7 +3241,8 @@ class HypDbxJournal(Hyp):
                 "session datablocks",
                 lambda: self._session_items_(window, row),
                 self._session_pick_(window, lambda: row, lambda p: self._show_session_datablock_(window, row, p)),
-                empty="none indexed: built outside dbx.exec, before such sessions were",
+                empty=lambda: self._session_empty_(window, "none indexed: built outside dbx.exec, before such sessions were"),
+                enabled=lambda: self._session_any_(window, row),
                 visible=lambda: bool(window.row) and not _is_blank_(window.row.get("session")),
                 **self._copies_anchorkey_(row),
             ),
@@ -2573,15 +3274,70 @@ class HypDbxJournal(Hyp):
             *self._slice_menus_(window),
             self._output_button_(window),
             *self._rerun_buttons_(window),
+            self._docs_button_(window),
         ]
         self.push_viewer(window)
         self._show_entrypoint_(window, row, entrypath)
+
+    def _docs_button_(self, window):
+        """A datablock window's toggle of the docs: every window's, as the settings menu's is."""
+        button = Button(self._docs_label_(), lambda: self._toggle_setting_(DOCS), visible=lambda: bool(window.row))
+        self.docs_buttons.add(button)
+        return button
+
+    def _docs_label_(self):
+        return f"[{'x' if self.settings.get(DOCS) else ' '}] {DOCS}"
+
+    def _document_nested_(self, window, text):
+        """Read, off the UI thread, the documented TOPICS of each datablock nested in the entry *window* shows -- from its
+        own entry, as a parent's records none -- and show them in its text: only while the docs are shown."""
+        shown = window.row
+        if not shown or not self.settings.get(DOCS) or "'TOPICS': {" not in text:
+            return
+        nested = {h: anchor for h, (anchor, _) in datablock_hashes(text, shown).items() if anchor is not None}
+        own = str(shown.get("hash", ""))
+        if not _is_blank_(shown.get("topics")):
+            self.topic_docs[own] = shown["topics"]
+        wanted = {h: a for h, a in nested.items() if h not in self.topic_docs}
+
+        def read():
+            def one(item):
+                h, anchor = item
+                try:
+                    return h, datablock_topics(h, anchor, shown, self.n_workers)
+                except Exception:
+                    return h, None  # not read: its TOPICS shown as recorded, undocumented
+            with ThreadPoolExecutor(max_workers=min(8, max(1, len(wanted)))) as pool:
+                return dict(pool.map(one, wanted.items()))
+
+        def got(found):
+            self.topic_docs.update(found)
+            if window.row is not shown:
+                return  # another datablock shown in it meanwhile
+            docs = {}
+            for h, topics_text in self.topic_docs.items():
+                if h in nested or h == own:
+                    try:
+                        docs[h] = topic_docs(topics_text) if topics_text else {}
+                    except Exception:
+                        pass
+            documented = documented_topics(window.given, docs)
+            if documented != window.given:
+                # Kept beside the text as recorded, and shown in its place while the docs are: see __text_rendering__.
+                self.documented_texts[window.given] = documented
+                self.documented_version += 1
+                self.status = "ready"
+
+        if wanted:
+            self.status = f"reading the topic docs of {len(wanted)} nested datablocks …"
+        self.run_async(read, got)
 
     def _show_entrypoint_(self, window, row, entrypath):
         """Show the journal of the datablock at *entrypath* in *window*, read off the UI thread."""
         menu = window.menus[0]
         menu.label = self._relative_(row, entrypath)
         window.row = None
+        window.link_spans = lambda line: ()  # until its entry is shown
         window.set_text(f"reading the journal of {menu.label} …")
         self._reset_slice_menus_(window)
 
@@ -2589,10 +3345,42 @@ class HypDbxJournal(Hyp):
             if menu.value == entrypath:  # not stepped on past it meanwhile
                 text, window.row = result
                 window.set_text(text)
+                window.link_spans = self._hash_links_(window, row, text)
+                window.pipeline_row = row
+                self._document_nested_(window, text)
                 if declared_columns(window.row):
                     self._slice_info_(window)  # start planning a sample: tablets and workers wait on it
 
         self.run_async(lambda: entrypoint_text(entrypath, row, self.n_workers), shown)
+
+    def _hash_links_(self, window, row, text):
+        """The `link_spans` of *window*, showing the entry *text*: each hash in it that is a datablock's (`datablock_hashes`) opens that datablock over it."""
+        datablocks = datablock_hashes(text, window.row) if window.row else {}
+
+        @functools.lru_cache(maxsize=None)  # asked of every row at every drawing, and a quote's line is long
+        def spans(line):
+            return tuple((m.start(), m.end(), functools.partial(self._open_hash_, window, row, m[0], *datablocks[m[0]]))
+                         for m in _HASH_.finditer(line) if m[0] in datablocks)
+
+        return spans
+
+    def _open_hash_(self, window, row, h, anchor, path):
+        """Open the datablock of hash *h* over *window*: at *path*, else where *anchor*'s journal has it."""
+        if path is not None:
+            return self._open_entrypoint_(row, path, window.title_color)
+
+        def found(path):
+            if path is None:
+                self.status = f"{anchor}:{h[:8]}: not in its journal -- never built under this hash, or in another datalake"
+                window.note = (self.status, time.monotonic())
+                return
+            self.status = "ready"
+            if self.viewers and self.viewers[-1] is window:  # not closed, nor another opened over it, meanwhile
+                self._open_entrypoint_(row, path, window.title_color)
+
+        self.status = f"reading {anchor}'s journal for {h[:8]} …"
+        window.note = (self.status, time.monotonic())
+        self.run_async(lambda: hash_datablock(h, anchor, window.row, self.n_workers), found)
 
     def _session_datablocks_(self, window, row):
         """The datablocks of the session of the entry *window* shows, as dropdown items; None while read, the first time asked."""
@@ -2605,7 +3393,8 @@ class HypDbxJournal(Hyp):
                 try:
                     return session_datablocks(shown, self.n_workers)
                 except Exception:
-                    self.sessions[session] = []  # not read: shown as none, the error in the status line
+                    self.sessions[session] = []  # not read: none to list, the error in the status line, and in the list's place
+                    self.unread[session] = traceback.format_exc().strip().splitlines()[-1]
                     raise
 
             def then(dblks):
@@ -2684,6 +3473,50 @@ class HypDbxJournal(Hyp):
             self.run_async(read, then)
         return self.trees[tree]
 
+    def _session_any_(self, window, row):
+        """Whether the session of the entry *window* shows has datablocks to list: its menu is dimmed once it is known to have none.
+
+        Asked as the window is first drawn, it has the session read then. While
+        it is read, and where it could not be -- which the list says -- it is not dimmed.
+        """
+        if not window.row or _is_blank_(window.row.get("session")):
+            return True
+        session = str(window.row.get("session"))
+        if session not in self.sessions:
+            self._session_datablocks_(window, row)
+        return self.sessions.get(session) != [] or session in self.unread
+
+    def _session_empty_(self, window, none):
+        """What a session's menu lists for no datablocks: *none*, or why they could not be read."""
+        why = self.unread.get(str((window.row or {}).get("session")))
+        return f"not read: {why}" if why else none
+
+    def _created_items_(self, viewer):
+        """The entry datablocks the pipeline *viewer* shows created -- those with any journal entry, built or not -- as
+        dropdown items, each constructed one said to be; None while read, the first time asked."""
+        key = str((viewer.row or {}).get("anchorkeypath", ""))
+        if self.journal is None or self.constructed is None:
+            return None
+        if key not in self.created:
+            self.created[key] = None
+            df = self.journal
+            paths = [str(p) for p in dict.fromkeys(df[df["anchorkeypath"].astype(str) == key]["entrypath"].dropna())] \
+                if {"anchorkeypath", "entrypath"} <= set(df.columns) else []
+
+            def read():
+                try:
+                    return journaled_entrypaths(paths, self.n_workers)
+                except Exception:
+                    self.created[key] = paths  # not read: all it names, the error in the status line
+                    raise
+
+            self.run_async(read, lambda got: self.created.__setitem__(key, got))
+        paths = self.created[key]
+        if paths is None:
+            return None
+        built = set(self.constructed.get(key, []))
+        return [(self._relative_(viewer.row, p) + ("   constructed" if p in built else ""), p) for p in paths]
+
     def _session_pick_(self, window, row, open_one):
         """What picking from `_session_items_` does: *open_one* a datablock's path, or a disk of a group. *row* is a callable."""
         groups = {item: group for group, item in SESSION_DISKS.items()}
@@ -2745,13 +3578,13 @@ class HypDbxJournal(Hyp):
     def _session_execs_(self, window):
         """The `dbx.exec` commands run under the session of the entry *window* shows, as dropdown items; None while the exec journal is read, the first time asked."""
         shown = window.row
-        lake = str(shown.get("datalake", ""))
+        lake = recorded_lake(shown)
         return self._exec_items_(lake, self._execs_(lake, shown.get("journal_entry_path", "")), [str(shown.get("session"))])
 
     def _pipeline_execs_(self, viewer):
         """The `dbx.exec` commands of every session that touched the pipeline *viewer* shows, as dropdown items; None while any of it is read."""
         row = viewer.row
-        lake, key = str(row.get("datalake", "")), str(row.get("anchorkeypath", ""))
+        lake, key = recorded_lake(row), str(row.get("anchorkeypath", ""))
         execs = self._execs_(lake, row.get("journal_entry_path", ""))
         if key not in self.touched:
             self.touched[key] = None
@@ -2817,24 +3650,29 @@ class HypDbxJournal(Hyp):
         return [(name, (name,)) for name in names] + ([("all of them", tuple(names))] if len(names) > 1 else [])
 
     def _view_items_(self, window):
-        """The `view` menu's items: the DATADICTs of the datablock *window* shows, then each DATADIR of pictures or videos, to pick a file from."""
+        """The `view` menu's items: the DATADICTs of the datablock *window* shows, then its topics that are one picture,
+        video or data file, then each DATADIR of them, to pick a file from."""
         dicts = self._datadict_items_(window)
         try:
-            dirs = mediaview.topics(_entry_(window.row))
+            found = mediaview.topics(_entry_(window.row))
         except Exception:
-            dirs = []
-        return dicts + [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, _ in dirs]
+            found = []
+        files = [(f"{name}   {posixpath.basename(path)}", (FILE, path)) for name, path in found if mediaview.kind(path) is not None]
+        dirs = [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, path in found if mediaview.kind(path) is None]
+        return dicts + files + dirs
 
     def _view_(self, row, picked):
-        """A `view` item picked: its DATADICTs laid out, or a DATADIR's files listed to pick one from, at the mouse.
+        """A `view` item picked: its DATADICTs laid out, its file opened, or a DATADIR's files listed to pick one from, at the mouse.
 
         The list of files stays up until its x is clicked -- pinned -- so that
         one file after another can be looked at without opening it again.
         """
+        if isinstance(picked, tuple) and picked and picked[0] == FILE:
+            return self._open_media_(row, picked[1])
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
-        pos = pygame.mouse.get_pos()
+        pos = mouse_pos()
         self.status = f"listing the pictures, videos and data files of {name} …"
         self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
                        lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,
@@ -3134,6 +3972,42 @@ class HypDbxJournal(Hyp):
 
         return Button("diff entry datablocks", open_, visible=lambda: bool(getattr(viewer, "row", None)) and len(self._entrypoints_(viewer.row) or []) >= 2)
 
+    def _diff_selected_(self, rows):
+        """How the points of *rows*, selected, differ: pipelines by the pipeline journal, an anchor's datablocks by their newest entries."""
+        paths = [str(r.get("anchorkeypath", "")) for r in rows]
+        if self.anchor is None:
+            if self.journal is None:
+                self.status = "the pipeline journal is still being read: ask again in a moment"
+                return
+            found = self.journal[self.journal["anchorkeypath"].astype(str).isin(paths)]
+            self._open_diff_(rows[0], found, among=f"{len(rows)} pipelines")
+            return
+        self.status = f"reading the newest entries of {len(paths)} datablocks …"
+        self.run_async(lambda: entrypoint_rows(paths, rows[0], self.n_workers),
+                       lambda df: self._open_diff_(rows[0], df, among=f"{len(df)} datablocks"))
+
+    def _selected_entrypoints_(self, rows):
+        """The constructed entry datablocks of the pipelines *rows*, `{path: the row of the first pipeline it is of}`; None while they are read."""
+        if self.constructed is None:
+            return None
+        return {p: row for row in reversed(rows) for _, p in self._entrypoints_(row)}
+
+    def _diff_selected_entrypoints_(self, rows):
+        """How the constructed entry datablocks of the pipelines *rows*, selected, differ, all together: as `_entry_diff_button_` compares one pipeline's."""
+        paths = self._selected_entrypoints_(rows)
+        if paths is None:
+            self.status = "which entry datablocks are constructed is still being read: ask again in a moment"
+            return
+        if len(paths) < 2:
+            self.status = f"nothing to compare: these {len(rows)} pipelines have {len(paths)} constructed entry datablock{'' if len(paths) == 1 else 's'}"
+            return
+        lakes = {}  # {(datalake, host): (a row read from there, the paths in it)}
+        for p, row in paths.items():
+            lakes.setdefault((recorded_lake(row), _where_(row)), (row, []))[1].append(p)
+        self.status = f"reading the newest entries of {len(paths)} entry datablocks …"
+        self.run_async(lambda: pd.concat([entrypoint_rows(ps, row, self.n_workers) for row, ps in lakes.values()], ignore_index=True),
+                       lambda df: self._open_diff_(rows[0], df, among=f"{len(df)} entry datablocks of {len(rows)} pipelines"))
+
     def _pipeline_diff_menu_(self, viewer):
         """A pipeline window's `diff` menu: its pipeline against another hash of its anchor, or several at once."""
         return Dropdown(
@@ -3168,7 +4042,7 @@ class HypDbxJournal(Hyp):
 
     def _anchor_journal_(self, row):
         """The build journal of the datablock *row*'s anchor, every entry, newest first; None while read, the first time asked."""
-        lake, home, anchor = str(row.get("datalake", "")), str(row.get("journal_entry_path", "")), str(row.get("anchor", ""))
+        lake, home, anchor = recorded_lake(row), str(row.get("journal_entry_path", "")), str(row.get("anchor", ""))
         key = (lake, home, anchor)
         if key not in self.anchor_journals:
             self.anchor_journals[key] = None
@@ -3304,7 +4178,7 @@ class HypDbxJournal(Hyp):
         """The anchor's datablocks -- the points -- as dropdown items, newest first."""
         if self.snap is None:
             return []
-        lake = str(row.get("datalake", ""))
+        lake = recorded_lake(row)
         out = []
         for p in self.snap.points:
             r = p.get("row", {})
@@ -3336,6 +4210,6 @@ class HypDbxJournal(Hyp):
 
     @staticmethod
     def _relative_(row, path):
-        lake = str(row.get("datalake", ""))
+        lake = recorded_lake(row)
         return path[len(lake) :].lstrip("/") if lake and path.startswith(lake) else path
 

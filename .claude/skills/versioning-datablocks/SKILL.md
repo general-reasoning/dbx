@@ -17,7 +17,7 @@ A change is structural when it changes what a hash names, or when old builds
 could only be adopted through a specialization:
 
 - adding a VAR field, even with a default that reproduces the old behaviour;
-- removing a VAR field;
+- removing a VAR field (`removed_vars` in the specialization);
 - renaming a VAR field (`redirect_vars` in the specialization);
 - changing a field's type, its units, or what it means -- the same name and
   value now asking for a different computation. Here the hash may not move at
@@ -57,7 +57,10 @@ bump before this rule. It still does.
                                                note="VERSION 2 added pulp; False is what VERSION 1 built")]
    ```
 
-   For a rename, use `redirect_vars={'new': 'old'}`. If the old builds are no
+   For a rename, use `redirect_vars={'new': 'old'}`. For a removed field, name
+   it at the value the old builds held, `removed_vars={'components': ('images',)}`:
+   the past rendering puts it back in its sorted place. Only for builds made at
+   that value -- one specialization per value that still holds. If the old builds are no
    longer right -- the field changes what is computed for every value -- declare
    none. The old builds are then unreachable, as they should be.
 

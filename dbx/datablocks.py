@@ -45,12 +45,15 @@ import tarfile
 import tempfile
 import types
 import threading
+import typing
 from typing import Callable, Optional, Union
 import uuid
 import warnings
 
 
 import tqdm
+# A VAR field's documentation, `x: Annotated[int, dbx.Doc("what x is")] = 1` (`var_docs`): no identity holds it.
+from typing_extensions import Doc
 
 # Disable tqdm's background TMonitor thread.
 # The monitor races with explicit update() calls (causing the bar count to
@@ -478,6 +481,162 @@ def _template_fields_(text) -> tuple:
     return tuple(fields_)
 
 
+class _DocumentedKey_:
+    """A `DATADICT` key's value or a `DATAFRAME` column's dtype with its doc: what `Annotated[value, Doc(...)]` makes of
+    a nested dict, which `typing.Annotated` refuses, and what a recorded `Annotated[...]` reads back as."""
+
+    __slots__ = ('value', 'doc')
+
+    def __init__(self, value, doc):
+        self.value, self.doc = value, doc
+
+    def __repr__(self):
+        return f"Annotated[{self.value!r}, Doc({self.doc!r})]"
+
+
+class _Annotated_:
+    """`dbx.Annotated`: `typing.Annotated`, which also takes a nested type -- a dict, a list of one, `Nullable[...]`,
+    `Map[...]`: a `DATADICT` key's or `DATAFRAME` column's -- as what it annotates.
+
+    `x: Annotated[int, Doc("...")]` documents a VAR field (`var_docs`); in a TOPICS declaration,
+    `n=Annotated['int', Doc("...")]` documents a `DATADICT` key or a `DATAFRAME` column, and
+    `de_5s=Annotated[dict(mean='float'), Doc("...")]` a nested key, at any depth (`_split_key_docs_`).
+    """
+
+    def __getitem__(self, params):
+        value, *extras = params if isinstance(params, tuple) else (params,)
+        if isinstance(value, (dict, list, _Wrapped_)):
+            docs = [e.documentation for e in extras if isinstance(e, Doc)]
+            if len(docs) != 1 or len(extras) != 1:
+                raise TypeError(f"Annotated[{value!r}, ...] takes one Doc(...) after a nested type, got {extras!r}")
+            return _DocumentedKey_(value, docs[0])
+        return typing.Annotated[params]
+
+    def __repr__(self):
+        return 'dbx.Annotated'
+
+
+Annotated = _Annotated_()
+
+
+class _Wrapped_:
+    """A nested column type that wraps one other -- `Nullable[...]`, `Map[...]` -- rendered, in the identity, as it is spelled."""
+
+    __slots__ = ('value',)
+    NAME = None
+
+    def __init__(self, value):
+        self.value = value
+
+    def __eq__(self, other):
+        return type(self) is type(other) and self.value == other.value
+
+    def __hash__(self):
+        return hash((self.NAME, repr(self)))
+
+    def __repr__(self):
+        return f"{self.NAME}[{_render_dtype_(self.value, {}, ())}]"
+
+
+class _Nullable_(_Wrapped_):
+    """A key or column that may be absent or null: `Nullable[dict(how='str', ...)]`."""
+    NAME = 'Nullable'
+
+
+class _Map_(_Wrapped_):
+    """A dict whose keys are data, each holding the same: `Map['float']`, `Map[dict(at_vplan='str')]`."""
+    NAME = 'Map'
+
+
+class _Subscripted_:
+    """`Nullable[...]`, `Map[...]`: a `DATADICT` key's or `DATAFRAME` column's type wrapping another."""
+
+    def __init__(self, kind):
+        self.kind = kind
+
+    def __getitem__(self, value):
+        return self.kind(value)
+
+    def __repr__(self):
+        return f"dbx.{self.kind.NAME}"
+
+
+# A key or column that may be absent or null, `Nullable[value]`; a dict of data keys each holding *value*, `Map[value]`.
+Nullable = _Subscripted_(_Nullable_)
+Map = _Subscripted_(_Map_)
+
+
+def _key_doc_(value):
+    """*value*, a `DATADICT` key's or `DATAFRAME` column's declaration, as `(what it declares, its doc or None)`."""
+    if isinstance(value, _DocumentedKey_):
+        return value.value, value.doc
+    if typing.get_origin(value) is typing.Annotated:
+        base, *extras = typing.get_args(value)
+        docs = [e.documentation for e in extras if isinstance(e, Doc)]
+        if len(docs) != 1:
+            raise TypeError(f"a key's Annotated[...] takes one Doc(...), got {extras!r}")
+        return (base.__forward_arg__ if isinstance(base, typing.ForwardRef) else base), docs[0]
+    return value, None
+
+
+def _split_key_docs_(schema, kind, _path=()):
+    """*schema* -- a `DATADICT`'s keys or a `DATAFRAME`'s columns, some `Annotated[..., Doc(...)]` -- as `(schema, docs)`:
+    the schema without its docs, its identity, and `{(key, ...): doc}` of the keys documented, at every depth."""
+    plain, docs = {}, {}
+    for key, value in schema.items():
+        value, doc = _key_doc_(value)
+        if doc is not None:
+            check_topic_doc(f"{kind} key {'.'.join((*_path, str(key)))!r}", doc)
+            docs[(*_path, key)] = doc
+        value, inner = _split_dtype_docs_(value, kind, (*_path, key))
+        docs.update(inner)
+        plain[key] = value
+    return plain, docs
+
+
+def _split_dtype_docs_(value, kind, path):
+    """*value*, a key's type, without the docs of the keys nested in it -- through a list, `Nullable`, `Map` -- and those docs."""
+    if isinstance(value, dict):
+        return _split_key_docs_(value, kind, path)
+    if isinstance(value, list) and len(value) == 1:
+        inner, docs = _split_dtype_docs_(_key_doc_(value[0])[0], kind, path)
+        return [inner], docs
+    if isinstance(value, _Wrapped_):
+        inner, docs = _split_dtype_docs_(_key_doc_(value.value)[0], kind, path)
+        return type(value)(inner), docs
+    return value, {}
+
+
+def _render_documented_schema_(schema, docs, _path=(), *, literal=False):
+    """A `DATADICT` schema or `DATAFRAME` columns as call arguments, each key documented in *docs* as
+    `Annotated[value, Doc('...')]`: with no docs, the identity (`_render_schema_`); with them, what the journal records,
+    and `_topic_literal_` reads back. Keyword form when every key is an identifier, else -- or *literal*, as a nested
+    dict under the mapping form is -- a dict literal."""
+    def value(key, dtype, keyword):
+        path = (*_path, key)
+        text = _render_dtype_(dtype, docs, path, keyword=keyword)
+        return f"Annotated[{text}, Doc({docs[path]!r})]" if path in docs else text
+
+    if not schema:
+        return '{}' if literal else ''
+    if literal or not all(isinstance(key, str) and key.isidentifier() and key != 'doc' for key in schema):
+        return '{' + ', '.join(f"{key!r}: {value(key, dtype, False)}" for key, dtype in schema.items()) + '}'
+    return ', '.join(f"{key}={value(key, dtype, True)}" for key, dtype in schema.items())
+
+
+def _render_dtype_(dtype, docs, path, *, keyword=True):
+    """One key's type as it is spelled: a dtype string, `dict(...)` -- a dict literal under the mapping form -- a list
+    of one, `Nullable[...]`, `Map[...]`, its nested keys documented in *docs*."""
+    if isinstance(dtype, dict):
+        return (f"dict({_render_documented_schema_(dtype, docs, path)})" if keyword
+                else _render_documented_schema_(dtype, docs, path, literal=True))
+    if isinstance(dtype, list):
+        return f"[{', '.join(_render_dtype_(d, docs, path, keyword=keyword) for d in dtype)}]"
+    if isinstance(dtype, _Wrapped_):
+        return f"{dtype.NAME}[{_render_dtype_(dtype.value, docs, path, keyword=keyword)}]"
+    return repr(dtype)
+
+
 def check_topic_doc(kind, doc):
     """Refuse a doc that is not prose."""
     if not isinstance(doc, str) or not doc.strip():
@@ -558,6 +717,47 @@ def _map_var_datablocks_(key, value, fn):
         return {k: _map_var_datablocks_(f"{key}[{k!r}]", v, fn) for k, v in value.items()}
     mapped = [_map_var_datablocks_(f"{key}[{i}]", v, fn) for i, v in enumerate(value)]
     return tuple(mapped) if isinstance(value, tuple) else mapped
+
+
+def var_types(var) -> dict:
+    """`{field: its type}` of the dataclass *var* -- a VAR class or instance -- without its `Annotated` docs.
+
+    By `typing.get_type_hints`, which also evaluates annotations written as strings; a field whose
+    annotation does not evaluate keeps what the dataclass recorded, its `Annotated` unwrapped.
+    """
+    var = var if isinstance(var, type) else type(var)
+    hints = _var_hints_(var, False) or {}
+    return {f.name: hints.get(f.name, _unannotated_(f.type)) for f in fields(var)}
+
+
+def var_docs(var) -> dict:
+    """`{field: doc}` of the dataclass *var* -- a VAR class or instance -- for each field annotated with a `Doc`.
+
+    A field's doc is the `Doc` of its annotation, `Annotated[int, Doc("...")]`, the innermost class's
+    where a subclass redeclares the field. Documentation: no identity holds it.
+    """
+    var = var if isinstance(var, type) else type(var)
+    hints = _var_hints_(var, True) or {f.name: f.type for f in fields(var)}
+    out = {}
+    for f in fields(var):
+        doc = next((m.documentation for m in getattr(hints.get(f.name), '__metadata__', ()) if isinstance(m, Doc)), None)
+        if doc is not None:
+            out[f.name] = doc
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def _var_hints_(var: type, extras: bool) -> dict | None:
+    """`typing.get_type_hints` of the VAR class *var*, with its `Annotated` extras or without; None where they do not evaluate."""
+    try:
+        return typing.get_type_hints(var, include_extras=extras)
+    except Exception:
+        return None
+
+
+def _unannotated_(annotation):
+    """*annotation* without its `Annotated[...]` extras: `Annotated[int, Doc('...')]` is `int`."""
+    return typing.get_args(annotation)[0] if typing.get_origin(annotation) is typing.Annotated else annotation
 
 
 def _var_field_(path) -> str:
@@ -1097,10 +1297,11 @@ class _DataDictMeta_(_DataFileMeta_):
         cls._check_filename_(filename)
         if doc is not None:
             check_topic_doc(cls.__name__, doc)
-        schema = dict(mapping[0]) if mapping else dict(typed)
+        # A key's doc -- `n=Annotated['int', Doc('...')]`, at any depth -- is documentation: out of the schema, the identity.
+        schema, keydocs = _split_key_docs_(dict(mapping[0]) if mapping else dict(typed), cls.__name__)
         cls._check_schema_(schema)
         return _DataDictMeta_(cls.__name__, (cls,),
-                             {'filename': filename, 'schema': schema, 'doc': doc})
+                             {'filename': filename, 'schema': schema, 'doc': doc, 'keydocs': keydocs})
 
     def __repr__(cls):
         filename = cls.__dict__.get('filename')
@@ -1111,6 +1312,33 @@ class _DataDictMeta_(_DataFileMeta_):
         return f"{cls.__name__}({filename!r}{', ' + rendered if rendered else ''})"
 
     __str__ = __repr__
+
+    def _render_(cls, doc: bool = False) -> str:
+        """As `TopicMarkerMeta._render_`, and with *doc* each documented key as `Annotated[value, Doc('...')]`, in place."""
+        keydocs = cls.__dict__.get('keydocs')
+        if not doc or not keydocs:
+            return super()._render_(doc)
+        rendered = _render_documented_schema_(cls.__dict__.get('schema') or {}, keydocs)
+        extra = _doc_args_(cls)
+        return f"{cls.__name__}({', '.join([repr(cls.__dict__['filename']), *([rendered] if rendered else []), *extra])})"
+
+
+def _check_dtype_(kind, where, dtype, check_struct):
+    """Refuse a type for key *where* that would render ambiguously: a non-empty dtype string without '/', a struct
+    (*check_struct*), a list of one type, `Nullable[...]` or `Map[...]` of one."""
+    if isinstance(dtype, dict):
+        check_struct(dtype)
+    elif isinstance(dtype, list):
+        if len(dtype) != 1:
+            raise TypeError(f"{kind} type for {where!r}: a list holds one type, its items', got {dtype!r}")
+        _check_dtype_(kind, where, dtype[0], check_struct)
+    elif isinstance(dtype, _Wrapped_):
+        _check_dtype_(kind, where, dtype.value, check_struct)
+    elif not isinstance(dtype, str) or not dtype:
+        raise TypeError(f"{kind} type for {where!r} must be a dtype string, dict(...), [type], Nullable[...] or "
+                        f"Map[...], got {dtype!r}")
+    elif '/' in dtype:
+        raise ValueError(f"{kind} dtype {dtype!r} for {where!r} may not contain '/': see the filename rule")
 
 
 class DATADICT(DATAFILE, metaclass=_DataDictMeta_):
@@ -1158,19 +1386,7 @@ class DATADICT(DATAFILE, metaclass=_DataDictMeta_):
                 raise ValueError(
                     f"DATADICT key {where!r} may not contain '/': see the filename rule"
                 )
-            if isinstance(dtype, dict):
-                cls._check_schema_(dtype, (*_path, key))
-                continue
-            if not isinstance(dtype, str):
-                raise TypeError(
-                    f"DATADICT dtype for {where!r} must be a string or a nested "
-                    f"dict(...), got {dtype!r}"
-                )
-            if '/' in dtype:
-                raise ValueError(
-                    f"DATADICT dtype {dtype!r} for {where!r} may not contain '/': "
-                    f"see the filename rule"
-                )
+            _check_dtype_(cls.__name__, where, dtype, lambda inner: cls._check_schema_(inner, (*_path, key)))
 
 
 class DATAFRAME(DATAFILE, metaclass=_DataDictMeta_):
@@ -1180,7 +1396,8 @@ class DATAFRAME(DATAFILE, metaclass=_DataDictMeta_):
                                       n_keyframes='int', doc='one row per scene')}
 
     What `DATADICT` is for a dict, for a table: the filename locates it, and
-    the columns -- each a dtype name, in order -- say what a reader will find,
+    the columns -- each a dtype name, in order, or a nested type: a struct
+    `dict(...)`, a list `[dict(...)]`, `Nullable[...]`, `Map[...]` -- say what a reader will find,
     and render into the type string, so adding, dropping, retyping or
     reordering one re-keys the datablock. Documentation, not enforcement, as
     `DATADICT`'s schema is.
@@ -1193,15 +1410,16 @@ class DATAFRAME(DATAFILE, metaclass=_DataDictMeta_):
     schema = {}
 
     @classmethod
-    def _check_schema_(cls, schema):
-        """Refuse a column or dtype that would render into an ambiguous type string."""
+    def _check_schema_(cls, schema, _path=()):
+        """Refuse a column or dtype that would render into an ambiguous type string. A column's type nests as a
+        `DATADICT` key's does: a struct `dict(...)`, a list of one `[...]`, `Nullable[...]`, `Map[...]`."""
         for column, dtype in schema.items():
             if not isinstance(column, str) or not column:
                 raise TypeError(f"DATAFRAME column must be a non-empty string, got {column!r}")
-            if not isinstance(dtype, str) or not dtype:
-                raise TypeError(f"DATAFRAME dtype for {column!r} must be a non-empty string, got {dtype!r}")
-            if '/' in column or '/' in dtype:
-                raise ValueError(f"DATAFRAME column {column!r}: {dtype!r}: no '/' -- see DATAFILE's filename rule")
+            if '/' in column:
+                raise ValueError(f"DATAFRAME column {column!r}: no '/' -- see DATAFILE's filename rule")
+            where = '.'.join((*_path, column))
+            _check_dtype_(cls.__name__, where, dtype, lambda inner: cls._check_schema_(inner, (*_path, column)))
 
 
 # One node of a TOPICS declaration: a marker -- `DATAFILE('x')`, `DATADICT(...)`,
@@ -1384,23 +1602,16 @@ def _render_columns_(columns):
 
 
 def _render_schema_(schema):
-    """A `DATADICT` schema as the call arguments that reconstruct it.
+    """A `DATADICT` schema or `DATAFRAME` columns as the call arguments that reconstruct it: the identity.
 
     Keyword form when every key is an identifier, and the mapping form when one
     is not -- the same rule `_render_columns_` follows, and for the same
     reason: either rendering reads back as the same marker.  A nested key
     renders as `dict(...)` under the keyword form and as a plain dict literal
-    under the mapping form, and `_topic_literal_` reads both.
+    under the mapping form, and `_topic_literal_` reads both; a list of structs
+    as `[dict(...)]`, a nullable or a map as `Nullable[...]`, `Map[...]`.
     """
-    if not schema:
-        return ''
-    if not all(isinstance(key, str) and key.isidentifier() and key != 'doc' for key in schema):
-        return repr(dict(schema))
-    return ', '.join(
-        f"{key}=dict({_render_schema_(dtype)})" if isinstance(dtype, dict)
-        else f"{key}={dtype!r}"
-        for key, dtype in schema.items()
-    )
+    return _render_documented_schema_(schema, {})
 
 
 def _topic_filename_(node):
@@ -1606,14 +1817,23 @@ def _topic_literal_(node):
         return _var_ref_literal_(node)
     if isinstance(node, ast.Name):
         return _marker_named_(node.id)
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in ('Nullable', 'Map'):
+        return (_Nullable_ if node.value.id == 'Nullable' else _Map_)(_topic_literal_(node.slice))
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == 'Annotated':
+        # A documented key, as `_render_documented_schema_` records it: `Annotated[value, Doc('...')]`.
+        value, doc = node.slice.elts if isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2 else (None, None)
+        if not (isinstance(doc, ast.Call) and isinstance(doc.func, ast.Name) and doc.func.id == 'Doc' and len(doc.args) == 1):
+            raise ValueError(f"recorded TOPICS: {ast.unparse(node)} is no Annotated[value, Doc('...')]")
+        return _DocumentedKey_(_topic_literal_(value), ast.literal_eval(doc.args[0]))
     if isinstance(node, ast.Call):
         if not isinstance(node.func, ast.Name):
             raise ValueError(f"recorded TOPICS: {ast.dump(node.func)} is not a marker")
-        if node.func.id == 'dict' and not node.args:
-            # A DATADICT nested key renders as dict(...). Read as the mapping it
-            # spells, not through the registry: `dict` is not a marker, and this
+        if node.func.id == 'dict' and (not node.args or (len(node.args) == 1 and isinstance(node.args[0], ast.Dict))):
+            # A DATADICT nested key renders as dict(...) -- `dict({...})` where a key is no identifier, 'GO STRAIGHT'.
+            # Read as the mapping it spells, not through the registry: `dict` is not a marker, and this
             # stays a parse -- the keywords are themselves literals or dict()s.
-            return {kw.arg: _topic_literal_(kw.value) for kw in node.keywords}
+            return {**(_topic_literal_(node.args[0]) if node.args else {}),
+                    **{kw.arg: _topic_literal_(kw.value) for kw in node.keywords}}
         marker = _marker_named_(node.func.id)
         args = [_topic_literal_(arg) for arg in node.args]
         return _recorded_marker_(marker, args, {kw.arg: _topic_literal_(kw.value) for kw in node.keywords})
@@ -2023,7 +2243,7 @@ class Datablock:
         'hash', 'code', 'tree', 'pipeline', 'session', 'id',
         'datetime', 'build:start:datetime', 'build:end:datetime',
         'version', 'dbx_version', 'revision',
-        'datalake', 'anchor', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
+        'datalake', 'anchor', 'doc', 'vardocs', 'keyby', 'key', 'anchorkeypath', 'tag', 'description',
         'topics', 'paths', 'slices', 'note',
         'manifest', 'spec', 'ops', 'quote', 'cite', 'repr', 'signature', 'identity',
         'env', 'python', 'host', 'gitrepo', 'wrkrepo', 'journal_entry_path', 'event',
@@ -2335,6 +2555,11 @@ class Datablock:
         # key renamed within its dict, `{'collator.columns.stratifyby':
         # 'collator.columns.groupby'}`.
         redirect_vars: dict | None = field(default=None, kw_only=True)
+        # VAR fields the narrower datablock had and this class has since removed, each at the value it held:
+        # `{field: value}`. The past rendering puts each back, in its sorted place, so the hash is the one built
+        # before the removal. The claim -- that this class now computes what those builds did at that value -- is
+        # the declarer's: nothing here can check a field this datablock does not have.
+        removed_vars: dict | None = field(default=None, kw_only=True)
         # How this datablock's nested VAR datablocks rendered then: `{field: their
         # Specialization}`, each one of THAT datablock's own -- never written by
         # hand, but composed when a datablock looks for its past (see
@@ -2423,6 +2648,10 @@ class Datablock:
                 if not isinstance(rv, dict):
                     raise TypeError(f"Specialization redirect_vars= must be a dict or None, got {rv!r}")
                 object.__setattr__(self, 'redirect_vars', dict(rv))
+            if self.removed_vars is not None:
+                if not isinstance(self.removed_vars, dict):
+                    raise TypeError(f"Specialization removed_vars= must be a dict or None, got {self.removed_vars!r}")
+                object.__setattr__(self, 'removed_vars', dict(self.removed_vars) or None)
             nested = self.nested
             if nested is not None:
                 if not isinstance(nested, dict):
@@ -2473,6 +2702,7 @@ class Datablock:
                     + (f", legacy={list(self.legacy)!r}" if self.legacy is not None else "")
                     + (f", UNSAFE_redirect_all_topics={self.UNSAFE_redirect_all_topics!r}" if self.UNSAFE_redirect_all_topics else "")
                     + (f", redirect_vars={self.redirect_vars!r}" if self.redirect_vars else "")
+                    + (f", removed_vars={self.removed_vars!r}" if self.removed_vars else "")
                     + (f", nested={self.nested!r}" if self.nested else "")
                     + (f", determined={self.determined!r}" if self.determined else "")
                     + (f", tag={self.tag!r}" if self.tag is not None else "")
@@ -2499,6 +2729,8 @@ class Datablock:
                                         else list(self.redirect_topics))
             if self.redirect_vars is not None:
                 d['redirect_vars'] = dict(self.redirect_vars)
+            if self.removed_vars:
+                d['removed_vars'] = dict(self.removed_vars)
             if self.nested:
                 d['nested'] = {k: v.to_dict() for k, v in self.nested.items()}
             if self.determined:
@@ -2570,7 +2802,7 @@ class Datablock:
         # Datastack's DATABLOCK, a Datatable's TABLET -- are recorded and keyed too.
         _base_fields = frozenset({'spec', 'topics', 'version', 'note', 'anchor',
                                   'legacy', 'UNSAFE_redirect_all_topics', 'redirect_topics',
-                                  'redirect_vars', 'nested', 'determined', 'tag'})
+                                  'redirect_vars', 'removed_vars', 'nested', 'determined', 'tag'})
 
         def _extra_fields_(self):
             """`(name, value)` of the fields a subclass adds, in declaration order."""
@@ -2605,7 +2837,8 @@ class Datablock:
                     tuple((n, v) for n, v in self._extra_fields_() if v is not SAME)) + (
                     # Only when set: every specialization from before keys as it did.
                     (('determined', tuple(sorted(self.determined.items()))),) if self.determined else ()) + (
-                    (('tag', self.tag),) if self.tag is not None else ())
+                    (('tag', self.tag),) if self.tag is not None else ()) + (
+                    (('removed_vars', repr(sorted(self.removed_vars.items()))),) if self.removed_vars else ())
 
     @dataclass
     class Redirection:
@@ -2656,7 +2889,7 @@ class Datablock:
             sp = self.get('specialization')
             if sp is not None:
                 for f in ('spec', 'topics', 'version', 'anchor', 'legacy', 'UNSAFE_redirect_all_topics',
-                          'redirect_topics', 'redirect_vars', 'nested', 'note'):
+                          'redirect_topics', 'redirect_vars', 'removed_vars', 'nested', 'note'):
                     object.__setattr__(self, f, getattr(sp, f, None))
 
         def __getattr__(self, name):
@@ -2801,9 +3034,17 @@ class Datablock:
     # build -- one stopped where it ran, before its last topics. A specialization adopts from one only the topics
     # it copied (`_copied_topics_`), and only when it names no others.
     PARTIAL_SPECIALIZATION_EVENTS = ('UNSAFE_copy_from:PARTIAL',)
+    # The events that re-record a datablock already constructed -- its TOPICS, docs and paths as it stands now
+    # (`update`): one counts as its construction, newest first, once the hash has a SPECIALIZATION_EVENTS entry,
+    # so a schema re-journaled supersedes the one its build recorded. Alone they say nothing of its data.
+    UPDATE_EVENTS = ('update',)
     # How a copy's note names the topics it skipped, after the source: what `_copied_topics_` reads back from a
     # partial copy journaled before its entries named the topics copied.
     _COPY_SKIPPED_ = '; skipped, not at the source: '
+
+    # What the class is, in words: recorded as each entry's `doc`, which hyp shows right under the anchor.
+    # None says nothing; a subclass says its own. It is no part of the hash.
+    DOC: str = None
 
     ### anchorage: begin
     # The anchor every instance of this class is stored under, unless it is
@@ -5652,6 +5893,7 @@ class Datablock:
                      omit=(),
                      redirect_vars=None,
                      nested=None,
+                     removed_vars=None,
                      legacy_containers: bool = False,
                      legacy_children: bool = False):
         """The base identity string that `identitystr` -- and hence `hash` and `code` -- is built from.
@@ -5683,6 +5925,7 @@ class Datablock:
             return pformat(
                 self.signature(legacy_typing=legacy_typing, legacy_signature=norm,
                                    deslash=deslash, omit=omit, redirect_vars=redirect_vars, nested=nested,
+                                   removed_vars=removed_vars,
                                    legacy_containers=legacy_containers, legacy_children=legacy_children),
                 indent=2, width=120)
         if legacy_typing:
@@ -5690,9 +5933,9 @@ class Datablock:
             # is the pre-change code verbatim. The NORM flag alone decides root
             # kwargs and quoting, exactly as before -- so a relocatable datablock
             # pinned for typing stays relocatable.
-            if nested:
-                raise ValueError(f"{type(self).__name__}: nested specializations compose only in the typed "
-                                 f"rendering, not the legacy one")
+            if nested or removed_vars:
+                raise ValueError(f"{type(self).__name__}: nested specializations and removed_vars compose only in "
+                                 f"the typed rendering, not the legacy one")
             sig_spec = self.__expand_spec__('signature', legacy=norm, legacy_typing=True)
             if omit:
                 sig_spec = {k: v for k, v in sig_spec.items() if k not in set(omit)}
@@ -5705,6 +5948,7 @@ class Datablock:
             # disagree, and a leaf is quoted exactly when it is a string.
             sig = self._render_signature_(self.signature(legacy_typing=False, legacy_signature=norm, omit=omit,
                                                          redirect_vars=redirect_vars, nested=nested,
+                                                         removed_vars=removed_vars,
                                                          legacy_containers=legacy_containers,
                                                          legacy_children=legacy_children))
         if deslash:
@@ -5814,6 +6058,7 @@ class Datablock:
                   omit=(),
                   redirect_vars=None,
                   nested=None,
+                  removed_vars=None,
                   legacy_containers: bool = False,
                   legacy_children: bool = False) -> dict:
         """The signature as a nested dict of correctly-typed values.
@@ -5833,13 +6078,14 @@ class Datablock:
         if self._legacy_typing_(legacy_typing):
             parsed = Datablock._parse_signature_(self.signaturestr(
                 legacy_typing=True, legacy_signature=legacy_signature, deslash=deslash,
-                omit=omit, redirect_vars=redirect_vars))
+                omit=omit, redirect_vars=redirect_vars, removed_vars=removed_vars))
             return {k: self._structure_from_signature_text_(v) for k, v in parsed.items()}
         # Root kwargs only on explicit opt-in (LEGACY_NORM): signature and hash are
         # relocatable, and nothing about typing changes that.
         norm = self._legacy_norm_() if legacy_signature is None else bool(legacy_signature)
         return {**(self._identity_rootkwargs_ if norm else {}),
                 'spec': self._typed_specdict_(legacy=False, omit=omit, redirect_vars=redirect_vars, nested=nested,
+                                              removed_vars=removed_vars,
                                               legacy_containers=legacy_containers, legacy_children=legacy_children)}
 
     def sig(self, *, legacy: 'bool | None' = None, deslash: bool = False) -> dict:
@@ -5909,6 +6155,7 @@ class Datablock:
                          omit=() if sp is None else sp.omitted,
                          redirect_vars=None if sp is None else getattr(sp, 'redirect_vars', None),
                          nested=None if sp is None else getattr(sp, 'nested', None),
+                         removed_vars=None if sp is None else getattr(sp, 'removed_vars', None),
                          legacy_containers=sp is not None and sp.legacy_containers,
                          legacy_children=sp is not None and sp.legacy_children)
         # Pre-typing, the signature is its text: no dict renders back to it.
@@ -6144,8 +6391,8 @@ class Datablock:
         if specialization is None:
             return self.signaturestr(**kwargs)
         redirect_vars = getattr(specialization, 'redirect_vars', None)
-        return self.signaturestr(omit=specialization.omitted,
-                                redirect_vars=redirect_vars, **kwargs)
+        return self.signaturestr(omit=specialization.omitted, redirect_vars=redirect_vars,
+                                removed_vars=getattr(specialization, 'removed_vars', None), **kwargs)
 
     def get_identitystr(self, specialization: 'Datablock.Specialization | None' = None, **kwargs) -> str:
         """`identitystr(specialization=...)`: the identity `get_hash` is the sha256 of."""
@@ -6978,6 +7225,7 @@ class Datablock:
                          omit=(),
                          redirect_vars=None,
                          nested=None,
+                         removed_vars=None,
                          legacy_containers: bool = False,
                          legacy_children: bool = False) -> dict:
         """The spec as real Python values -- ints as ints, nested datablocks as their identities.
@@ -7006,6 +7254,9 @@ class Datablock:
         *omit* may hold DOTTED names too: that entry is dropped after the moves,
         as a dotted pin says a nested datablock's field did not exist then.
 
+        *removed_vars*, `{field: value}`, are fields the class no longer declares, each rendered at the value the
+        narrower datablock held, in its sorted place: `Specialization(removed_vars=...)`.
+
         *nested*, when given, is `{field: Specialization}`: that field's
         datablock renders as that specialization -- one of the nested datablock's OWN --
         says it rendered, recursively. See `_specialization_variants_`. A datablock in
@@ -7031,6 +7282,7 @@ class Datablock:
             if legacy or legacy_children:
                 return (dblk._typed_specdict_(legacy=legacy, legacy_children=legacy_children) if past is None else
                         dblk._typed_specdict_(legacy=legacy, omit=past.omitted, redirect_vars=past.redirect_vars,
+                                               removed_vars=past.removed_vars,
                                                nested=past.nested, legacy_children=legacy_children))
             return dblk._typed_identity_(past, legacy=legacy)
 
@@ -7075,9 +7327,13 @@ class Datablock:
                     evaluated = None
                 out[out_key] = nested_identity(evaluated) if isinstance(evaluated, Datablock) else raw
             else:
-                out[out_key] = self._coerce_to_annotation_(value, fields[k].type)
+                out[out_key] = self._coerce_to_annotation_(value, var_types(self.VAR)[k])
         if moves or deep_omit:
             out = self._restructured_specdict_(out, renames, moves, deep_omit, legacy)
+        if removed_vars:
+            if legacy:
+                raise ValueError(f"{type(self).__name__}: removed_vars has no place in a legacy (declaration-order) spec")
+            out = dict(sorted({**out, **removed_vars}.items()))
         return out
 
     def _typed_identity_(self, specialization=None, *, legacy: 'bool | None' = None) -> _DatablockIdentity_:
@@ -7092,6 +7348,7 @@ class Datablock:
             version, topics = self.version, self._topics_signature_()
         else:
             spec = self._typed_specdict_(legacy=legacy, omit=sp.omitted, redirect_vars=sp.redirect_vars,
+                                         removed_vars=sp.removed_vars,
                                          nested=sp.nested, legacy_containers=sp.legacy_containers)
             version = self.version if sp.version is ABSENT else sp.version
             topics = self._topics_signature_(list(self._specialization_topics_(sp)),
@@ -9118,7 +9375,7 @@ class Datablock:
             # An entry of a nested datablock's spec: compared as given, since the
             # annotation it would be coerced toward is the nested class's.
             return value
-        return self._coerce_to_annotation_(value, self.VAR.__dataclass_fields__[key].type)
+        return self._coerce_to_annotation_(value, var_types(self.VAR)[key])
 
     @staticmethod
     def _spec_entry_(typed: dict, key: str):
@@ -9152,6 +9409,13 @@ class Datablock:
                 f"{self.__class__.__name__}.SPECIALIZATIONS: {specialization!r} pins "
                 f"{unknown}, which {self.VAR.__name__} does not declare. A pin names a "
                 f"VAR field this class has and the narrower datablock did not."
+            )
+        kept = [k for k in (getattr(specialization, 'removed_vars', None) or {}) if k in fields]
+        if kept:
+            raise ValueError(
+                f"{self.__class__.__name__}.SPECIALIZATIONS: {specialization!r} says {kept} were removed, which "
+                f"{self.VAR.__name__} still declares. removed_vars names fields the narrower datablock had and this "
+                f"class no longer does; a field it still has is pinned in spec=."
             )
         named = [f for k, by in (getattr(specialization, 'determined', None) or {}).items() for f in (k, *by)]
         unknown = [f for f in named if f.split('.')[0] not in fields]
@@ -9241,9 +9505,12 @@ class Datablock:
                  f"{'here' if anchor == self.anchor else 'under that anchor'}")
             return None
         candidates = 0
+        if 'datetime' in j.columns:
+            j = j.sort_values('datetime', ascending=False, kind='stable')
+        constructed = 'event' in j.columns and j['event'].isin(self.SPECIALIZATION_EVENTS).any()
         for i in range(len(j)):
             entry = BuildJournalEntry(j.iloc[i].dropna(), storage_options=self.storage_options)
-            if entry.get('event') in self.SPECIALIZATION_EVENTS:
+            if entry.get('event') in self.SPECIALIZATION_EVENTS or (constructed and entry.get('event') in self.UPDATE_EVENTS):
                 copied = None
             elif entry.get('event') in self.PARTIAL_SPECIALIZATION_EVENTS:
                 copied = self._copied_topics_(entry)
@@ -9664,7 +9931,7 @@ class Datablock:
         reached = {p.split('.')[0] for p in [*(specialization.spec if specialization else ()),
                                              *((specialization.redirect_vars or {}) if specialization else ())]
                    if '.' in p}
-        only_nesting = lambda p: not p.spec and not p.redirect_vars and not p.determined
+        only_nesting = lambda p: not p.spec and not p.redirect_vars and not p.removed_vars and not p.determined
         choices = [(k, [None, *(p for p in b._nested_pasts_(memo) if _var_field_(k) not in reached or only_nesting(p))])
                    for k, b in self._nested_var_datablocks_()]
         choices = [(k, c) for k, c in choices if len(c) > 1]

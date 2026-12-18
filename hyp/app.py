@@ -6,6 +6,9 @@
     right click    on a datum: show its stored text; elsewhere: type a text to
                    embed, store and place
     hover          one-line summary, and geodesics to embedding-space neighbors
+    Ctrl+click     where points can be selected: select the point, or no longer (Cmd+click too)
+    Shift+drag     likewise: add every point in the rectangle to those selected; a right
+                   click then lists what can be done with them, and Esc selects none
     Home           slide back to the corpus center and reset the zoom
 """
 
@@ -23,6 +26,7 @@ import time
 import traceback
 import urllib.parse
 
+import fsspec
 import numpy as np
 import pygame
 
@@ -77,6 +81,7 @@ EDGE = (250, 200, 90)
 LINK = (95, 110, 135)  # a point's link to the one it grew from: a branch's to its parent's
 STATUS = (150, 160, 175)
 LINK = (120, 175, 255)  # a line of a text window that opens something when clicked
+SELECTED = (90, 225, 170)  # the ring of a selected point, and the rectangle being dragged over more
 DIMMED = (85, 92, 105)  # a menu shown but not yet usable
 DISK_SEE_THROUGH = 150  # the disk's alpha, out of 255, over layers behind it
 LOADING_VEIL = 170  # the alpha, out of 255, of the veil over the window while a job loads
@@ -93,6 +98,14 @@ def make_embedder(kind, model, ollama):
     if kind == "deepseek":
         return DeepSeekEmbedder(model) if model else DeepSeekEmbedder()
     return OllamaEmbedder(ollama, model or EMBED_MODEL)
+
+
+def mouse_pos():
+    """Where the mouse is in the window being drawn or handled; far off it, while it is in another of hyp's."""
+    side = SideWindow.drawing
+    if side is not SideWindow.pointed:
+        return -100_000, -100_000
+    return side.mouse if side is not None and side.mouse is not None else pygame.mouse.get_pos()
 
 
 def ease(s):
@@ -116,10 +129,34 @@ def _duration_(seconds) -> str:
 
 
 def _failed_(e) -> str:
-    """*e*, raised on a background thread: its traceback to the terminal, whole; a line for the status line, returned."""
+    """*e*, raised on a background thread: its traceback to the terminal, whole; a line for the status line, returned.
+
+    An ssh connection lost is let go of, so that the next read makes another.
+    """
     traceback.print_exception(e, file=sys.stderr)
     sys.stderr.flush()
-    return f"{type(e).__name__}: {e}"
+    line = f"{type(e).__name__}: {e}"
+    if _connection_lost_(e):
+        for protocol in ("ssh", "sftp"):
+            try:
+                fsspec.get_filesystem_class(protocol).clear_instance_cache()
+            except (ImportError, ValueError):  # not installed: none of its connections either
+                pass
+        line += " -- the ssh connection was lost: the next read makes a new one"
+    return line
+
+
+def _connection_lost_(e) -> bool:
+    """Whether *e*, or what it was raised from, is an ssh connection gone: asyncssh's and paramiko's errors, by name, neither being required."""
+    names = {"SFTPNoConnection", "SFTPConnectionLost", "ConnectionLost", "DisconnectError", "ChannelException"}
+    seen = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, (ConnectionError, EOFError)) or names & {c.__name__ for c in type(e).__mro__} \
+                or isinstance(e, OSError) and str(e) == "Socket is closed":
+            return True
+        e = e.__cause__ or e.__context__
+    return False
 
 
 class Interrupted(Exception):
@@ -177,7 +214,9 @@ class Worker:
             except Interrupted:
                 self.events.put(("interrupted", None))
             except Exception as e:  # shown in the status line; the UI keeps running
-                self.events.put(("error", _failed_(e)))
+                line = _failed_(e)
+                self.events.put(("error", line))
+                self.events.put(("failed", line))
             finally:
                 self.events.put(("finished", None))
 
@@ -297,7 +336,7 @@ class Dropdown:
 
     *items* is a list of `(text, value)`, or a function returning one, asked
     each time the list opens -- None from it while the items are still being
-    read. Picking an item calls `on_select(value)`. Shown only while
+    read. *empty*, what is listed for none, may be a function too. Picking an item calls `on_select(value)`. Shown only while
     *visible()*, and usable only while *enabled()*: shown dimmed, and opening
     on no click, until then.
 
@@ -313,6 +352,12 @@ class Dropdown:
     what it is over: it stays up, for picking one after another and looking
     at each, until the x in its corner closes it: Esc is left to the window
     it is over, which it outlives.
+
+    With *search*, a function from what is typed to the items found, the open
+    list has a field to type in above it, a `TextField`: while anything is
+    typed there, the list is of what is found. Up/Down go through the list,
+    Enter picks the one they are at -- the first found, till they are used --
+    and Esc clears what is typed, then closes the list.
     """
 
     ROWS = 16
@@ -331,7 +376,8 @@ class Dropdown:
                  copy=None,
                  copy_hint="right-click: copy",
                  keep_open=False,
-                 pinned=False):
+                 pinned=False,
+                 search=None):
         self.label = label
         self.keep_open = keep_open
         self.pinned = pinned  # it stays open until closed: see the class
@@ -358,8 +404,19 @@ class Dropdown:
         self._widest_ = (None, 0)  # (what the items were, as told apart, the widest's width): measured once, not each frame
         self._vbar = None  # longer than it shows: (track, thumb, how far it scrolls), as last drawn
         self.vdrag = None  # the scrollbar's thumb dragged: (y pressed at, top then)
+        self.search = search
+        self.field = None if search is None else TextField("search", lambda text: None, placeholder="type to search")
+        self.at = None  # with *search*: the index of the item Enter picks; None for none
+        self._width_ = 0  # with *search*: the widest the list has been since it opened, kept as what is found narrows
+
+    @property
+    def editing(self):
+        """Whether it is being typed into: open, with a field to search by."""
+        return self.open and self.field is not None
 
     def current(self):
+        if self.editing and self.field.text.strip():
+            return self.search(self.field.text)
         return self.items() if callable(self.items) else self.items
 
     def select(self, value):
@@ -377,14 +434,54 @@ class Dropdown:
             i = next((j for j, v in enumerate(values) if self.match and self.match(v)), -1 if d > 0 else 0)
         self.select(values[(i + d) % len(values)])
 
+    def _reset_search_(self):
+        """Nothing typed, and the field ready to be: as the list opens."""
+        self.field.text = self.field.committed = ""
+        self.field.cursor, self.field.anchor, self.field.pressed, self.field.dragging = 0, None, None, False
+        self.field.button = pygame.Rect(0, 0, 0, 0)  # till drawn
+        self.field.editing, self.at, self._width_ = True, None, 0
+
+    def _search_event_(self, ev):
+        """Whether *ev*, the list open, was for its search: typed, a key, or the mouse in the field."""
+        field = self.field
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
+            if not field.text:
+                return False  # closes the list
+            self._reset_search_()
+            self.top = 0
+            return True
+        if ev.type == pygame.KEYDOWN and ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            items = self.current() or []
+            if self.at is not None and self.at < len(items) and items[self.at][1] is not None:
+                self.open = self.keep_open
+                self.select(items[self.at][1])
+            return True
+        if ev.type == pygame.KEYDOWN and ev.key in (pygame.K_UP, pygame.K_DOWN):
+            if n := len(self.current() or []):
+                self.at = 0 if self.at is None else max(0, min(n - 1, self.at + (1 if ev.key == pygame.K_DOWN else -1)))
+                self.top = max(self.at - self.ROWS + 1, min(self.top, self.at))  # in view
+            return True
+        if ev.type == pygame.MOUSEBUTTONDOWN and not (ev.button == 1 and field.button.collidepoint(ev.pos)):
+            return False  # the list's: the field would stop being typed into
+        before = field.text
+        taken = field.handle(ev)
+        if field.text != before:
+            self.top, self.at = 0, 0 if field.text.strip() else None
+            self._vbar = self.vdrag = None  # drawn anew, for another list
+        return taken
+
     def handle(self, ev):
         """Whether *ev* was this dropdown's to handle."""
         if not self.visible():
             self.open = False
             return False
+        if self.editing and self._search_event_(ev):
+            return True
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
             if self.button.collidepoint(ev.pos):
                 self.open, self.top = (not self.open and self.enabled()), 0
+                if self.editing:
+                    self._reset_search_()
                 self._vbar = self.vdrag = None  # drawn anew, for what the list holds when it opens
                 return True
             if not self.open:
@@ -490,7 +587,9 @@ class Dropdown:
         if not self.open or not self.visible() or not self.enabled():
             return
         items = self.current()
-        texts = [t for t, _ in items] if items else ["loading…" if items is None else self.empty]
+        searching = self.editing and self.field.text.strip()
+        texts = [t for t, _ in items] if items else ["loading…" if items is None else "none found" if searching
+                                                     else self.empty() if callable(self.empty) else self.empty]
         self.row_h = font.get_linesize() + 2
         shown = texts[self.top : self.top + self.ROWS]
         footer = None
@@ -502,14 +601,22 @@ class Dropdown:
         if self._widest_[0] != key:
             self._widest_ = (key, max(font.size(t)[0] for t in texts + ([self.copy_hint] if footer else [])))
         width = max(self.button.width, self._widest_[1] + 24 + (18 if self.pinned else 0))
+        if self.field is not None:
+            width = self._width_ = max(width, self._width_, TextField.WIDTH)
         width = min(width, surf.get_width() - 8)
         self.list = pygame.Rect(self.button.x, self.button.bottom + 2, width, self.row_h * (len(shown) + bool(footer)) + 8)
+        if self.field is not None:
+            # The field, between the button and the list, as wide as the list.
+            self.field.WIDTH = width
+            x = min(self.list.x, surf.get_width() - 4 - width)
+            self.field.draw_button(surf, font, x + 4, self.list.y + 2, STATUS)
+            self.list.y = self.field.button.bottom + 2
         self.list.right = min(self.list.right, surf.get_width() - 4)
         if self.list.bottom > surf.get_height() - 4:
             self.list.bottom = self.button.top - 2  # no room below: open upwards
         pygame.draw.rect(surf, (30, 35, 45), self.list, border_radius=4)
         pygame.draw.rect(surf, EDGE, self.list, 1, border_radius=4)
-        mx, my = pygame.mouse.get_pos()
+        mx, my = mouse_pos()
         self.closer = pygame.Rect(0, 0, 0, 0)
         if self.pinned:
             # It stays open until this is clicked: the x in its top right corner.
@@ -522,7 +629,7 @@ class Dropdown:
                 pygame.draw.line(surf, EDGE if hot else LABEL, a, b, 1)
         for i, t in enumerate(shown):
             row = pygame.Rect(self.list.x + 1, self.list.y + 4 + i * self.row_h, self.list.width - 2, self.row_h)
-            if items and row.collidepoint(mx, my):
+            if items and (row.collidepoint(mx, my) or self.at == self.top + i):
                 pygame.draw.rect(surf, (52, 60, 76), row)
             surf.blit(font.render(t, True, LABEL if items else STATUS), (row.x + 10, row.y + 1))
         if footer:
@@ -541,6 +648,72 @@ class Dropdown:
             pygame.draw.rect(surf, EDGE if hot else STATUS, thumb, border_radius=3)
             more = font.render(f"{self.top + 1}–{self.top + len(shown)} of {len(items)}", True, STATUS)
             surf.blit(more, (self.list.right - more.get_width() - 14, self.list.bottom - self.row_h * (1 + bool(footer))))
+
+
+class SideWindow:
+    """A viewer in a window of the desktop's own, beside hyp's: moved, resized and closed as any is, the disk left clear.
+
+    `Hyp.run` gives it the events that are its, and draws it as it draws the
+    disk's. pygame says where the mouse is, not in which window: *pointed* is
+    the one it was last seen in, and *drawing* the one drawn or handled now,
+    None for hyp's main window.
+    """
+
+    pointed = None
+    drawing = None
+
+    def __init__(self, title, viewer, size):
+        self.viewer = viewer
+        self.size, self.position = size, None  # as last left: where it opens again
+        self.title = title
+        self.window = None  # the desktop's, while open
+        self.mouse = None  # where the mouse was last seen in it
+
+    def under(self, pos, main):
+        """Whether the desktop's *pos* is in this window, and not where hyp's main window, *main*, in front, covers it."""
+        if self.window is None or not pygame.Rect(self.window.position, self.window.size).collidepoint(pos):
+            return False
+        return self.window.focused or not pygame.Rect(main.position, main.size).collidepoint(pos)
+
+    def open(self):
+        if self.window is None:
+            where = {} if self.position is None else {"position": self.position}
+            self.window = pygame.Window(self.title, self.size, resizable=True, **where)
+        self.window.focus()
+
+    def close(self):
+        if self.window is not None:
+            self.size, self.position = self.window.size, self.window.position
+            self.window.destroy()
+            self.window = None
+            pygame.event.clear(pygame.WINDOWCLOSE)  # a second, of a window that is no more, would read as the main one's
+        if SideWindow.pointed is self:
+            SideWindow.pointed = None
+
+    def handle(self, ev):
+        """Handle *ev*, one of this window's; its viewer, or the desktop's own button, may close it."""
+        if ev.type == pygame.WINDOWCLOSE:
+            return self.close()
+        self.mouse = getattr(ev, "pos", self.mouse)
+        if ev.type in (pygame.KEYDOWN, pygame.MOUSEWHEEL, pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP):
+            SideWindow.drawing = self
+            try:
+                if self.viewer.handle(ev) == "close":
+                    self.close()
+            finally:
+                SideWindow.drawing = None
+
+    def draw(self, font, mono):
+        if self.window is None:
+            return
+        SideWindow.drawing = self
+        try:
+            surf = self.window.get_surface()
+            surf.fill(BG)
+            self.viewer.draw(surf, font, mono)
+            self.window.flip()
+        finally:
+            SideWindow.drawing = None
 
 
 class Button:
@@ -568,7 +741,7 @@ class Button:
     def draw_button(self, surf, font, x, y, color, max_width=None):
         img = font.render(self.label, True, color)
         self.button = pygame.Rect(x - 4, y - 2, img.get_width() + 8, img.get_height() + 4)
-        hot = self.button.collidepoint(pygame.mouse.get_pos())
+        hot = self.button.collidepoint(mouse_pos())
         pygame.draw.rect(surf, (52, 60, 76) if hot else (36, 42, 54), self.button, border_radius=4)
         surf.blit(img, (x, y))
         return self.button.width
@@ -631,36 +804,107 @@ class TextField:
 
     Shown only while *visible()*. A click elsewhere while editing puts it back too. The text is edited at a
     cursor: a click places it; Left/Right move it a character, Alt+Left/Right a word, Home/End and Cmd+Left/Right
-    to either end; typing, a paste, Backspace and Delete act there. The text scrolls to keep the cursor in view.
+    to either end; typing, a paste, Backspace and Delete act there.
+
+    The mouse dragged takes the cursor along and selects what it passes, scrolling on past either end; Shift with a
+    click or a key that moves the cursor selects up to it, a double click a word, Cmd+A all. Cmd+C and Cmd+X copy and
+    cut what is selected -- Cmd+C all of it, when nothing is -- and what is typed or pasted replaces it. The text scrolls to keep the cursor in view as it
+    moves; and, edited or not, under the mouse: held at either end of the field, or by the wheel over it. A key leaves
+    the mouse's scrolling off till the mouse moves again, so that it does not pull the text from under the typing.
+
+    *history()*, the texts submitted before, newest first, are listed under it while it is edited: all of them till
+    it is typed in, then those holding what is typed. A click on one submits it, as Up/Down to it and Enter do;
+    Tab puts the one picked -- or the first -- in the field, to edit.
     """
 
     WIDTH = 300
+    SELECTION = (60, 90, 140)  # beneath the text selected
+    # How near either end of the text the mouse scrolls it, in pixels, and how fast, in characters a second.
+    EDGE_PX = 16
+    DRAG_PX = 3  # how far the mouse held down moves before it selects
+    SCROLL_CHARS_S = 25
 
-    def __init__(self, label, on_submit, placeholder="", visible=lambda: True, text=""):
+    def __init__(self, label, on_submit, placeholder="", visible=lambda: True, text="", history=lambda: ()):
         self.label = label
         self.on_submit = on_submit
         self.placeholder = placeholder
         self.visible = visible
         self.text = self.committed = text
         self.cursor = len(text)  # where an edit goes: an index into the text
+        self.anchor = None  # where the selection began, the cursor its other end; None for none
+        self.pressed = None  # where the mouse went down in the text, while it is held
+        self.dragging = False  # whether it has moved since, far enough to be a drag
+        self._clicked = None  # the last click, for a double one: `_double_click_`
         self.first = 0  # the first character in view
+        self.scrolling = False  # whether the mouse is scrolling it now: it is to be drawn again
+        self._room = 0  # how wide the text in view may be, as last drawn
+        self._shown_for = None  # (text, cursor, room) the cursor was last brought into view for
+        self._scrolled = False  # whether the mouse has moved the text in view since
+        self._scroll_at = None  # when the mouse last scrolled it
+        self._owed = 0.0  # the part of a character still to scroll
+        self._typed_at = None  # where the mouse was at the last key
         self.editing = False
+        self.history = history
+        self.earlier = []  # what *history* said when the editing began
+        self.picked = None  # the one of `offered` that Up/Down are at
         self.button = pygame.Rect(0, 0, 0, 0)
+        self.list = pygame.Rect(0, 0, 0, 0)  # the list's, as last drawn; empty while there is none
+        self._row_h = 1
         self._text_x = 0  # where the text was last drawn from, and with what font: what a click is placed by
         self._font = None
 
     def width(self, font):
         return self.WIDTH
 
+    def offered(self):
+        """The earlier texts listed now: not the one in force, and once the text is edited, only those that hold it."""
+        typed = self.text.strip().lower() if self.text != self.committed else ""
+        return [t for t in self.earlier if t != self.committed and typed in t.lower()]
+
+    def selection(self):
+        """`(first, past)` of the text selected, or None."""
+        if self.anchor is None:
+            return None
+        a, b = sorted((min(self.anchor, len(self.text)), min(self.cursor, len(self.text))))
+        return (a, b) if a < b else None
+
+    def _submit_(self, text):
+        self.text = self.committed = text
+        self._stop_(keep=True)
+        self.on_submit(text)
+
     def _stop_(self, keep):
         if not keep:
             self.text = self.committed
         self.cursor = min(self.cursor, len(self.text))
-        self.editing = False
+        self.editing, self.picked = False, None
+        self.anchor, self.pressed, self.dragging = None, None, False
+        self.list = pygame.Rect(0, 0, 0, 0)
 
     def _insert_(self, text):
-        self.text = self.text[: self.cursor] + text + self.text[self.cursor :]
-        self.cursor += len(text)
+        """Put *text* at the cursor, in place of what is selected."""
+        a, b = self.selection() or (self.cursor, self.cursor)
+        self.text = self.text[:a] + text + self.text[b:]
+        self.cursor, self.anchor = a + len(text), None
+
+    def _move_(self, to, select):
+        """Take the cursor to *to*: selecting up to it, with *select*; else with nothing selected."""
+        if not select:
+            self.anchor = None
+        elif self.anchor is None:
+            self.anchor = self.cursor
+        self.cursor = to
+
+    def _select_word_(self, i):
+        """Select the word at *i*: a key, or a value, of the filter."""
+        for m in re.finditer(r"[^\s,=~]+", self.text):
+            if m.start() <= i <= m.end():
+                self.anchor, self.cursor = m.span()
+                return
+
+    def _drag_to_(self, x):
+        """Take the cursor to the mouse at *x*, no further than the text in view: past its ends it is scrolled to."""
+        self.cursor = self._at_(max(self._text_x, min(x, self._text_x + self._room)))
 
     def _word_(self, step):
         """Where the cursor goes a word to the left (*step* -1) or right (+1): past spaces, then past the word."""
@@ -676,6 +920,44 @@ class TextField:
             while i < n and self.text[i] != " ":
                 i += 1
         return i
+
+    def _last_first_(self):
+        """The furthest the text scrolls: the first character in view with its end in view."""
+        first = len(self.text)
+        while first > 0 and self._font.size(self.text[first - 1 :])[0] <= self._room:
+            first -= 1
+        return first
+
+    def _scroll_(self, chars):
+        """Scroll the text by *chars*, a fraction of one kept for the next time; whether it moved."""
+        if self._font is None:
+            return False
+        self._owed += chars
+        step, before = int(self._owed), self.first
+        self._owed -= step
+        self.first = max(0, min(self._last_first_(), self.first + step))
+        self._scrolled = self._scrolled or self.first != before
+        return self.first != before
+
+    def _scroll_under_mouse_(self):
+        """Scroll on while the mouse is at an end of the field with more of the text past it; `scrolling` says whether it is."""
+        mouse, now = mouse_pos(), time.monotonic()
+        if mouse != self._typed_at:
+            self._typed_at = None
+        way = 0
+        if self._typed_at is None and (self.dragging or self.button.collidepoint(mouse)):
+            if mouse[0] < self._text_x + self.EDGE_PX and self.first > 0:
+                way = -1
+            elif mouse[0] >= self.button.right - self.EDGE_PX and self.first < self._last_first_():
+                way = 1
+        if not way:
+            self.scrolling, self._scroll_at, self._owed = False, None, 0.0
+            return
+        if self._scroll_at is not None:
+            self._scroll_(way * self.SCROLL_CHARS_S * min(now - self._scroll_at, 0.2))
+            if self.dragging:
+                self._drag_to_(mouse[0])
+        self.scrolling, self._scroll_at = True, now
 
     def _at_(self, x):
         """The cursor position nearest the screen *x*, in the text as last drawn."""
@@ -696,41 +978,99 @@ class TextField:
             return False
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
             if self.button.collidepoint(ev.pos):
-                self.cursor = self._at_(ev.pos[0]) if self.editing else len(self.text)
+                shift = self.editing and pygame.key.get_mods() & pygame.KMOD_SHIFT
+                if not self.editing:
+                    self.earlier, self.picked = list(self.history()), None
                 self.editing = True
+                self._move_(self._at_(ev.pos[0]), shift)
+                double, self._clicked = _double_click_(self._clicked, ev.pos, time.monotonic())
+                if double and not shift:
+                    self._select_word_(self.cursor)
+                else:
+                    self.pressed, self.dragging = ev.pos, False
+                self._typed_at = mouse_pos()  # a click at an end is no hold there: the text stays till the mouse moves
+                return True
+            if self.editing and self.list.collidepoint(ev.pos):
+                offered, i = self.offered(), (ev.pos[1] - self.list.y) // self._row_h
+                if i < len(offered):
+                    self._submit_(offered[i])
                 return True
             if self.editing:
                 self._stop_(keep=False)
             return False
+        if self.pressed is not None and ev.type == pygame.MOUSEMOTION:
+            if not getattr(ev, "buttons", (1,))[0]:  # let go where no event of it came
+                self.pressed, self.dragging = None, False
+                return False
+            if not self.dragging and abs(ev.pos[0] - self.pressed[0]) >= self.DRAG_PX:
+                self.dragging = True
+                if self.anchor is None:
+                    self.anchor = self.cursor
+            if self.dragging:
+                self._drag_to_(ev.pos[0])
+            return True
+        if self.pressed is not None and ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+            self.pressed, self.dragging, self._typed_at = None, False, mouse_pos()
+            return True
+        if ev.type == pygame.MOUSEWHEEL and self.button.collidepoint(mouse_pos()):
+            dx, dy = _wheel_(ev)
+            self._scroll_(3 * (dx - dy))
+            return True
         if not self.editing:
             return False
+        if ev.type in (pygame.TEXTINPUT, pygame.KEYDOWN):
+            self._typed_at, self._shown_for = mouse_pos(), None  # the cursor is brought back into view
+        before = self.text
         if ev.type == pygame.TEXTINPUT:
             self._insert_(ev.text)
         elif ev.type == pygame.KEYDOWN:
             mods = pygame.key.get_mods() | getattr(ev, "mod", 0)
-            cmd = mods & (pygame.KMOD_META | pygame.KMOD_CTRL)
+            cmd, shift = mods & (pygame.KMOD_META | pygame.KMOD_CTRL), mods & pygame.KMOD_SHIFT
+            selected = self.selection()
             if ev.key == pygame.K_ESCAPE:
                 self._stop_(keep=False)
             elif ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                self.committed = self.text
-                self._stop_(keep=True)
-                self.on_submit(self.text)
+                self._submit_(self.text if self.picked is None else self.offered()[self.picked])
+                return True
+            elif ev.key in (pygame.K_DOWN, pygame.K_UP):
+                n, at = len(self.offered()), -1 if self.picked is None else self.picked
+                at = min(n - 1, at + 1) if ev.key == pygame.K_DOWN else at - 1
+                self.picked = at if at >= 0 else None  # above the first: the text itself again
+            elif ev.key == pygame.K_TAB:
+                if offered := self.offered():
+                    self.text = offered[self.picked or 0]
+                    self.cursor, self.anchor = len(self.text), None
+            elif ev.key in (pygame.K_BACKSPACE, pygame.K_DELETE) and selected:
+                self._insert_("")
             elif ev.key == pygame.K_BACKSPACE:
                 if self.cursor:
                     start = self._word_(-1) if mods & pygame.KMOD_ALT else self.cursor - 1
                     self.text = self.text[:start] + self.text[self.cursor :]
-                    self.cursor = start
+                    self.cursor, self.anchor = start, None
             elif ev.key == pygame.K_DELETE:
                 self.text = self.text[: self.cursor] + self.text[self.cursor + 1 :]
+                self.anchor = None
             elif ev.key == pygame.K_LEFT:
-                self.cursor = 0 if cmd else self._word_(-1) if mods & pygame.KMOD_ALT else max(0, self.cursor - 1)
+                if selected and not (shift or mods & pygame.KMOD_ALT or cmd):
+                    self._move_(selected[0], False)
+                else:
+                    self._move_(0 if cmd else self._word_(-1) if mods & pygame.KMOD_ALT else max(0, self.cursor - 1), shift)
             elif ev.key == pygame.K_RIGHT:
                 n = len(self.text)
-                self.cursor = n if cmd else self._word_(1) if mods & pygame.KMOD_ALT else min(n, self.cursor + 1)
+                if selected and not (shift or mods & pygame.KMOD_ALT or cmd):
+                    self._move_(selected[1], False)
+                else:
+                    self._move_(n if cmd else self._word_(1) if mods & pygame.KMOD_ALT else min(n, self.cursor + 1), shift)
             elif ev.key == pygame.K_HOME:
-                self.cursor = 0
+                self._move_(0, shift)
             elif ev.key == pygame.K_END:
-                self.cursor = len(self.text)
+                self._move_(len(self.text), shift)
+            elif ev.key == pygame.K_a and cmd:
+                self.anchor, self.cursor = 0, len(self.text)
+            elif ev.key in (pygame.K_c, pygame.K_x) and cmd:
+                a, b = selected or (0, len(self.text))
+                if a < b and (selected or ev.key == pygame.K_c) and _copy_(self.text[a:b]) and ev.key == pygame.K_x:
+                    self._insert_("")  # cut only once it is on the clipboard
             elif ev.key == pygame.K_v and cmd:
                 try:
                     self._insert_((pygame.scrap.get_text() or "").replace("\n", " "))
@@ -738,10 +1078,13 @@ class TextField:
                     pass
         elif ev.type not in (pygame.KEYUP, pygame.TEXTEDITING):
             return False
+        if self.text != before:
+            self.picked = None  # another list now
         return True
 
     def draw_button(self, surf, font, x, y, color, max_width=None):
         self.button = pygame.Rect(x - 4, y - 2, self.WIDTH, font.get_linesize() + 4)
+        self.list = pygame.Rect(0, 0, 0, 0)  # till `draw_list` draws it: not while windows are open
         pygame.draw.rect(surf, (20, 24, 31) if self.editing else (36, 42, 54), self.button, border_radius=4)
         pygame.draw.rect(surf, EDGE if self.editing else (36, 42, 54), self.button, 1, border_radius=4)
         label = font.render(f"{self.label}: ", True, color)
@@ -751,24 +1094,44 @@ class TextField:
         if not self.text and not self.editing:
             surf.blit(font.render(_fit_(font, self.placeholder, room), True, DIMMED), (self._text_x, y))
             return self.WIDTH
-        # The text in view: from `first`, moved only as far as keeps the cursor in it.
-        self.cursor = min(self.cursor, len(self.text))
-        self.first = min(self.first, self.cursor)
-        while self.first < self.cursor and font.size(self.text[self.first : self.cursor])[0] > room:
-            self.first += 1
-        while self.first > 0 and font.size(self.text[self.first - 1 :])[0] <= room:
-            self.first -= 1  # room to spare at the end: show more of the start
+        # The text in view: from `first`, moved by the mouse, or only as far as keeps the cursor in it when that moves.
+        self.cursor, self._room = min(self.cursor, len(self.text)), room
+        if self._shown_for != (self.text, self.cursor, room):
+            self._shown_for, self._scrolled = (self.text, self.cursor, room), False
+            self.first = min(self.first, self.cursor)
+            while self.first < self.cursor and font.size(self.text[self.first : self.cursor])[0] > room:
+                self.first += 1
+        self._scroll_under_mouse_()
+        self.first = min(self.first, self._last_first_())  # room to spare at the end: show more of the start
         shown = self.text[self.first :]
         while shown and font.size(shown)[0] > room:
             shown = shown[:-1]
+        if selected := self.selection():
+            a, b = (max(self.first, min(i, self.first + len(shown))) for i in selected)
+            xa, xb = (self._text_x + font.size(self.text[self.first : i])[0] for i in (a, b))
+            pygame.draw.rect(surf, self.SELECTION, (xa, y, xb - xa, font.get_linesize()))
         surf.blit(font.render(shown, True, LABEL), (self._text_x, y))
-        if self.editing and time.time() % 1 < 0.5:
+        if self.editing and self.first <= self.cursor <= self.first + len(shown) and time.time() % 1 < 0.5:
             cx = self._text_x + font.size(self.text[self.first : self.cursor])[0]
             pygame.draw.line(surf, LABEL, (cx, y + 1), (cx, y + font.get_linesize() - 1))
         return self.WIDTH
 
     def draw_list(self, surf, font):
-        pass
+        offered = self.offered() if self.editing else []
+        if not offered:
+            return
+        self._row_h = font.get_linesize() + 6
+        most = surf.get_width() - 20
+        w = min(most, max(self.button.w, max(font.size(t)[0] for t in offered) + 16))
+        self.list = pygame.Rect(max(10, min(self.button.x, surf.get_width() - 10 - w)), self.button.bottom + 2, w, self._row_h * len(offered))
+        pygame.draw.rect(surf, (30, 35, 45), self.list, border_radius=4)
+        mouse = mouse_pos()
+        for i, t in enumerate(offered):
+            row = pygame.Rect(self.list.x, self.list.y + i * self._row_h, w, self._row_h)
+            if i == self.picked or row.collidepoint(mouse):
+                pygame.draw.rect(surf, (52, 60, 76), row, border_radius=4)
+            surf.blit(font.render(_fit_(font, t, w - 16), True, LABEL), (row.x + 8, row.y + 3))
+        pygame.draw.rect(surf, EDGE, self.list, 1, border_radius=4)
 
 
 class TextViewer:
@@ -843,8 +1206,10 @@ class TextViewer:
         if key == self._rendering_:
             return
         self._rendering_ = key
-        top = self.top
+        top, collapsed, n = self.top, self.collapsed, len(self.paras)
         self._show_(self.given if fn is None else fn(self.given))
+        if len(self.paras) == n:
+            self.collapsed = collapsed  # the same lines, folded as they were
         self.top = min(top, max(0, len(self.paras) - 1))
 
     def _show_(self, text):
@@ -854,6 +1219,7 @@ class TextViewer:
         self.top = 0  # first visible row
         self.left = 0  # unwrapped: the first column shown past the frozen ones
         self._wrapped = (None, None, [], [])
+        self._pieces = []  # each row's pieces of its line: [(first column in the line, past the last, its column in the row)]
         self.clear_selection()
 
     # -- folding --------------------------------------------------------------
@@ -904,10 +1270,11 @@ class TextViewer:
         if self._wrapped[:2] != key:
             if self._wrapped[0] is not None:
                 self.clear_selection()  # its rows and columns are of the old layout
-            out, meta = [], []
+            out, meta, pieces = [], [], []
             for i, hidden in self.shown():
                 if not self.wrap:
                     out.append(self.paras[i])
+                    pieces.append([(0, len(self.paras[i]), 0)])
                     meta.append((i, True, hidden))
                     continue
                 para = self.paras[i]
@@ -920,11 +1287,14 @@ class TextViewer:
                 head = m[0][: cols // 2]
                 body = para[len(m[0]) :]
                 wrapped = textwrap.wrap(body, cols - len(head), replace_whitespace=False, drop_whitespace=False, break_on_hyphens=False) or [""]
+                at = len(m[0])  # where in the line the row's part of the body begins
                 for k, w in enumerate(wrapped):
+                    pieces.append(([(0, len(head), 0)] if k == 0 else []) + [(at, at + len(w), len(head))])
+                    at += len(w)
                     out.append((head if k == 0 else " " * len(head)) + w)
                     # (line, first row of it, lines its fold hides -- on its last row)
                     meta.append((i, k == 0, hidden if k == len(wrapped) - 1 else 0))
-            self._wrapped = (key[0], frozenset(self.collapsed), out, meta)
+            self._wrapped, self._pieces = (key[0], frozenset(self.collapsed), out, meta), pieces
         return self._wrapped[2]
 
     def scroll(self, n):
@@ -1065,7 +1435,7 @@ class TextViewer:
         pygame.draw.rect(surf, (24, 28, 36), self.rect, border_radius=8)
         pygame.draw.rect(surf, EDGE, self.rect, 1, border_radius=8)
         self.close = pygame.Rect(x + rw - 34, y + 8, 24, 24)
-        hot = self.close.collidepoint(pygame.mouse.get_pos())
+        hot = self.close.collidepoint(mouse_pos())
         if hot:
             pygame.draw.rect(surf, (52, 60, 76), self.close, border_radius=4)
         c = self.close.inflate(-12, -12)
@@ -1125,7 +1495,7 @@ class TextViewer:
             thumb = pygame.Rect(track.x + round((track.w - tw) * self.left / most), track.y, tw, track.h)
             self._hbar = (track, thumb, most)
             pygame.draw.rect(surf, (40, 46, 58), track, border_radius=3)
-            pygame.draw.rect(surf, EDGE if self.hdrag is not None or thumb.inflate(0, 8).collidepoint(pygame.mouse.get_pos()) else STATUS,
+            pygame.draw.rect(surf, EDGE if self.hdrag is not None or thumb.inflate(0, 8).collidepoint(mouse_pos()) else STATUS,
                              thumb, border_radius=3)
         else:
             self.left = 0
@@ -1147,11 +1517,11 @@ class TextViewer:
             thumb = pygame.Rect(track.x, track.y + round((track.h - th) * self.top / most), track.w, th)
             self._vbar = (track, thumb, most)
             pygame.draw.rect(surf, (40, 46, 58), track, border_radius=3)
-            pygame.draw.rect(surf, EDGE if self.vdrag is not None or thumb.inflate(8, 0).collidepoint(pygame.mouse.get_pos()) else STATUS,
+            pygame.draw.rect(surf, EDGE if self.vdrag is not None or thumb.inflate(8, 0).collidepoint(mouse_pos()) else STATUS,
                              thumb, border_radius=3)
         self._body = (text_x, body_top, lh, cw, rows, gutter_x)
         span = self.selection()
-        mouse = pygame.mouse.get_pos()
+        mouse = mouse_pos()
         clip = surf.get_clip()
         surf.set_clip(pygame.Rect(text_x - cw // 2, body_top, cols * cw + cw, rows * lh).clip(clip))
         for k, ln in enumerate(lines[self.top : self.top + rows]):
@@ -1252,18 +1622,17 @@ class TextViewer:
     def _spans_(self, row):
         """The link spans of the row shown *row*, in its own columns: `link_spans` of the line it is of.
 
-        Only on a line's first row, where its columns are the line's: a
-        continuation row is wrapped under a head of its own, and a span cut
-        across by the wrap is left out.
+        A span the wrap cuts across is a link on each of its rows, for the part there.
         """
         meta = self._wrapped[3]
         if not 0 <= row < len(meta):
             return ()
-        i, first, _ = meta[row]
-        if not first:
-            return ()
-        width = len(self._wrapped[2][row])
-        return tuple(span for span in self.link_spans(self.paras[i]) if span[1] <= width)
+        out = []
+        for first, past, fn in self.link_spans(self.paras[meta[row][0]]):
+            cut = [(max(first, a) - a + at, min(past, b) - a + at) for a, b, at in self._pieces[row] if max(first, a) < min(past, b)]
+            if cut:
+                out.append((cut[0][0], cut[-1][1], fn))
+        return tuple(out)
 
     def _fold_at_(self, pos):
         """The line whose fold triangle is in the gutter at *pos*, or None."""
@@ -1311,13 +1680,22 @@ def _fit_(font, text, width):
 
 
 def _wrap_(font, text, width):
-    """*text* broken at spaces into lines *font* renders within *width*; a word wider than that alone is cut short with …."""
+    """*text* broken at spaces into lines *font* renders within *width*; a word wider than that alone -- a long tag --
+    is broken too, after the last `_ - : . /` that fits, else at the width: shown whole, never cut short."""
     lines = []
     for word in text.split(" "):
         if lines and font.size(f"{lines[-1]} {word}")[0] <= width:
             lines[-1] = f"{lines[-1]} {word}"
-        else:
-            lines.append(_fit_(font, word, width))
+            continue
+        while font.size(word)[0] > width and len(word) > 1:
+            n = 1
+            while n < len(word) and font.size(word[: n + 1])[0] <= width:
+                n += 1
+            cut = max((i + 1 for i in range(n) if word[i] in "_-:./"), default=n)
+            cut = cut if cut > n // 2 else n  # not so early that the line is mostly empty
+            lines.append(word[:cut])
+            word = word[cut:]
+        lines.append(word)
     return lines or [""]
 
 
@@ -1483,7 +1861,7 @@ class DiskViewer:
         pygame.draw.rect(surf, (24, 28, 36), self.rect, border_radius=8)
         pygame.draw.rect(surf, EDGE, self.rect, 1, border_radius=8)
         self.close = pygame.Rect(x + rw - 34, y + 8, 24, 24)
-        hot = self.close.collidepoint(pygame.mouse.get_pos())
+        hot = self.close.collidepoint(mouse_pos())
         if hot:
             pygame.draw.rect(surf, (52, 60, 76), self.close, border_radius=4)
         c = self.close.inflate(-12, -12)
@@ -1515,7 +1893,7 @@ class DiskViewer:
             z = self.display(self.positions, M)
             sx, sy = self.to_screen(z)
             r2 = np.abs(z) ** 2
-            mx, my = pygame.mouse.get_pos()
+            mx, my = mouse_pos()
             if self.rect.collidepoint(mx, my):
                 d2 = np.where(self.shown(), (sx - mx) ** 2 + (sy - my) ** 2, np.inf)
                 i = int(np.argmin(d2))
@@ -1544,7 +1922,7 @@ class DiskViewer:
         surf.blit(font.render(_fit_(font, hint, rw - 2 * pad), True, STATUS), (x + pad, y + rh - pad - font.get_linesize() + 2))
         if self.hover is not None and self.tips:
             tip = font.render(_fit_(font, self.tips[self.hover], 500), True, TIP_FG)
-            r = tip.get_rect(topleft=(pygame.mouse.get_pos()[0] + 14, pygame.mouse.get_pos()[1] + 14)).inflate(16, 10)
+            r = tip.get_rect(topleft=(mouse_pos()[0] + 14, mouse_pos()[1] + 14)).inflate(16, 10)
             r.clamp_ip(surf.get_rect())
             pygame.draw.rect(surf, TIP_BG, r, border_radius=4)
             surf.blit(tip, tip.get_rect(center=r.center))
@@ -1570,7 +1948,8 @@ class Hyp:
     (`__context_empty__`, `__submit_text__`, `BOX_HINT`), what a setting toggled does
     (`__setting_changed__`), and how a point is labeled (`__point_label__`,
     `__point_tag__`, `__point_name__`, `__point_version__`, `__point_datetime__`,
-    `__point_tooltip__`), and what it is joined to (`__point_link__`). The hooks are the only methods
+    `__point_tooltip__`), what it is joined to (`__point_link__`), and what can be done with several
+    selected (`__selection_items__`). The hooks are the only methods
     a specialization is meant to override; everything else is shared.
     """
 
@@ -1619,8 +1998,8 @@ class Hyp:
         """What reload does besides reloading the corpus: here, nothing."""
 
     def __wants_text__(self):
-        """Whether anything is being typed into, so that text input is on: here, the box, or a field of the top bar being edited."""
-        return self.box is not None or any(getattr(c, "editing", False) for c in self.controls)
+        """Whether anything is being typed into, so that text input is on: here, the box, a field of the top bar being edited, or the points menu's search."""
+        return self.box is not None or self._searching_() or any(getattr(c, "editing", False) for c in self.controls)
 
     def __snapshot_arrived__(self):
         """What the specialization does as the points are read in, or again: here, nothing."""
@@ -1672,6 +2051,11 @@ class Hyp:
         """Right click on point *i*, at screen *pos*: open it."""
         self.__open_point__(i)
 
+    def __selection_items__(self, picked):
+        """What a right click offers to do with the points *picked*, selected -- indices -- as `(text, function)`s; None where
+        points cannot be selected: here, None."""
+        return None
+
     def __open_point__(self, i):
         """Right click on point *i*: show its stored text."""
         viewer = TextViewer(self.snap.summaries[i], self.snap.texts[i])
@@ -1684,6 +2068,10 @@ class Hyp:
 
     def __point_tag__(self, i):
         """A tag for point *i*, as text, drawn under its label on a line of its own, above its name and datetime; or None: here, none."""
+        return None
+
+    def __point_doc__(self, i):
+        """Point *i*'s class's documentation, its tooltip's, above the datetime; None for none: here, none."""
         return None
 
     def __point_description__(self, i):
@@ -1719,6 +2107,7 @@ class Hyp:
         """The tooltip of point *i*: its label, both lines, as the settings show them -- in full, where the label is cut short."""
         sub = self.sublabel(i, full=True)
         return f"{self.__point_label__(i)}\n{sub}" if sub else self.__point_label__(i)
+
 
     def __animating__(self):
         """What of the specialization's layers asks to be redrawn: anything with an `animating()` that says so."""
@@ -1795,7 +2184,7 @@ class Hyp:
             return False
         pos = getattr(ev, "pos", None)
         if pos is None and ev.type != pygame.KEYDOWN:
-            pos = pygame.mouse.get_pos()  # a wheel carries none: where the mouse is, is where it turns
+            pos = mouse_pos()  # a wheel carries none: where the mouse is, is where it turns
         return bool(pos is not None and self.viewers[-1].rect.collidepoint(pos))
 
     def push_viewer(self, viewer):
@@ -1843,14 +2232,20 @@ class Hyp:
         self.interrupting = False  # Esc was pressed, and the job has not stopped yet
         self.error = None
         self.error_at = 0.0
+        self.job_error = None  # the last engine job's to fail: with nothing on the disk, it is why, and does not fade
         self.reading = 0  # run_async reads under way: with the worker's jobs, what the spinner shows
         self.box = None
         self._held_ = set()  # the keys down, as KEYDOWN and KEYUP say: what tells a held key's repeat
         self.viewers = []  # open text windows, the last on top
+        self.highlighted = ()  # points ringed, as another window -- the dashboard -- points at them
+        self.highlighted_said = None  # what is said beside the one point ringed; None: its label
+        self.side_windows = []  # `SideWindow`s, open or not: viewers in windows of their own
         self.hover = None
         self.arrows = {}  # (snapshot, point) -> its arrows decoded, or None while they are being decoded: Shift over a point
         self._links_ = (None, [])  # (snapshot, [(point, the one it is joined to)]): `__point_link__`, asked once a snapshot
         self._keyed_ = (None, {})  # (snapshot, {key: point}): what a "link" names
+        self.selected = set()  # the points selected, by `_point_key_`: kept as they are read again
+        self.marquee = None  # (from, to, the point it began on): the rectangle being dragged to select points
         self.press = None  # where the left button went down, while it is down
         self.last_off_disk = None  # (pos, time) of the last left click off the disk: half a double click
         self.dragging = False
@@ -1860,8 +2255,9 @@ class Hyp:
         self.settings_menu = Dropdown("settings", self._settings_items_, self._toggle_setting_)
         self.layers_menu = Dropdown("layers", self._layers_items_, self._arrange_)
         self.points_menu = Dropdown("points", self._points_items_, self.go_to, empty="no points",
-                                    on_context=lambda i, pos: self.__context_point__(i, pos))
-        self._points_ = (None, None, None, [])  # (snapshot, settings, reshown, items): what the points menu last listed
+                                    on_context=lambda i, pos: self.__context_point__(i, pos), search=self._search_points_)
+        self._points_ = (None, None, None, [])  # (snapshot, settings, reshown, [(text, point)]): every shown point's, as the points menu last listed them
+        self._found_ = (None, None, [])  # (that list, the words searched for, items): what its search last found
         self._reshown_ = 0  # bumped as what `__point_shown__` says changes: `shown()` asks it again
         self.popup = None  # a menu opened on the disk, at the mouse: see open_popup
         self.popup_under = []  # the windows open when it opened, drawn under it: any other is drawn over it
@@ -1938,6 +2334,7 @@ class Hyp:
             # First layout -- or another corpus: open on its center.
             self.view.M, self.view.anim, self.tween = P.Mobius(), None, None
         self.snap, self.arrows = snap, {}
+        self.selected &= {self._point_key_(i) for i in range(len(snap.points or ()))}  # one no longer shown is no longer selected
         if focus is not None:
             M = self.view.isometry(now)
             self.view.center_on(M(snap.positions[focus]), now)
@@ -2014,6 +2411,8 @@ class Hyp:
             # Everything waits on the job; Esc stops it.
             if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
                 self.interrupt()
+            else:
+                any(c.handle(ev) for c in self.controls if getattr(c, "while_loading", False))
             return
         if ev.type == pygame.DROPFILE:
             self.__drop_file__(ev.file)
@@ -2046,7 +2445,7 @@ class Hyp:
             if ev.type == pygame.KEYDOWN and ev.key == pygame.K_TAB and self.box is None:
                 self.rotate_layers()
                 return
-            pos = getattr(ev, "pos", None) or pygame.mouse.get_pos()
+            pos = getattr(ev, "pos", None) or mouse_pos()
             if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                 # A button going down ends any press before it: one whose release never came -- let go outside
                 # the window -- held every click after it for the disk, an x's among them, till a second came.
@@ -2064,6 +2463,8 @@ class Hyp:
                 self.__submit_text__(self.box.text)
             if action in ("submit", "cancel"):
                 self.box = None
+            return
+        if self.box is None and self._select_event_(ev, now):
             return
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
             if self.box is not None:
@@ -2111,6 +2512,71 @@ class Hyp:
         self.view.k = 1.0
         self.view.center_on(self.view.isometry(now)(0j), now)
 
+    def _point_key_(self, i):
+        """What point *i* is selected by: its key, or its index where it has none."""
+        key = self.snap.points[i].get("key")
+        return i if key is None else key
+
+    def selection(self):
+        """The points selected, as indices."""
+        if not self.selected or self.snap is None:
+            return []
+        return [i for i in range(len(self.snap.points)) if self._point_key_(i) in self.selected]
+
+    def _clear_selection_(self):
+        self.selected = set()
+
+    def _select_event_(self, ev, now):
+        """Whether *ev* was for selecting points: a Ctrl or Cmd click, a Shift drag, a right click on what is selected --
+        or, clearing it, on empty space -- or Esc."""
+        if self.snap is None or self.__selection_items__([]) is None:
+            self.marquee = None
+            return False
+        left = getattr(ev, "button", None) == 1
+        if ev.type == pygame.MOUSEBUTTONDOWN and left:
+            self.marquee, mods = None, pygame.key.get_mods()
+            if mods & pygame.KMOD_SHIFT:
+                self.press, self.marquee = None, (ev.pos, ev.pos, self.hover)
+            elif mods & (pygame.KMOD_CTRL | pygame.KMOD_META):
+                self.press = None
+                self._toggle_selected_(self.hover)
+            else:
+                return False
+            return True
+        if self.marquee is not None and ev.type == pygame.MOUSEMOTION:
+            self.marquee = (self.marquee[0], ev.pos, self.marquee[2])
+            return True
+        if self.marquee is not None and ev.type == pygame.MOUSEBUTTONUP and left:
+            (x0, y0), _, began = self.marquee
+            (x1, y1), self.marquee = ev.pos, None
+            if (x1 - x0) ** 2 + (y1 - y0) ** 2 < DRAG_PX**2:
+                self._toggle_selected_(began)  # a click, not a drag
+            elif len(self.snap.positions):
+                sx, sy = self.to_screen(self.display(self.positions(now), self.view.isometry(now)))
+                inside = (sx >= min(x0, x1)) & (sx <= max(x0, x1)) & (sy >= min(y0, y1)) & (sy <= max(y0, y1))
+                self.selected |= {self._point_key_(int(i)) for i in np.flatnonzero(inside)}
+            return True
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE and (self.selected or self.marquee):
+            self.marquee = None
+            self._clear_selection_()
+            return True
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 3:
+            picked = self.selection()
+            if picked and self.hover is None:
+                self._clear_selection_()  # a right click on empty space: what Esc does
+                return True
+            if len(picked) >= 2 and self.hover in picked:
+                # Asked again at every draw: what it says may still be being read.
+                self.open_popup(lambda: [*self.__selection_items__(picked), ("select none   Esc", self._clear_selection_)],
+                                lambda do: do(), ev.pos)
+                return True
+        return False
+
+    def _toggle_selected_(self, i):
+        """Select point *i*, or no longer; nothing for None."""
+        if i is not None:
+            self.selected ^= {self._point_key_(i)}
+
     def double_click_off_disk(self, pos, now):
         """Whether a left click at *pos*, off the disk, is the second of a double click there."""
         double, self.last_off_disk = _double_click_(self.last_off_disk, pos, now)
@@ -2134,6 +2600,8 @@ class Hyp:
                 self.status, self.status_since, self.progress = "interrupted", now, None
             elif kind == "error":
                 self.error, self.error_at = payload, now
+            elif kind == "failed":
+                self.job_error = payload
             elif kind == "snapshot":
                 self.on_snapshot(*payload, now)
             elif kind == "call":
@@ -2183,6 +2651,9 @@ class Hyp:
         version = self.__point_version__(i) if self.settings.get("versions") else None
         parts = [name, f"v{version}" if version else None, self.__point_datetime__(i) if self.settings.get("datetimes") else None]
         rest = " · ".join(p for p in parts if p)
+        doc = self.__point_doc__(i) if full else None  # the tooltip's alone: a label has no room for it
+        if doc:
+            return "\n".join(t for t in (tag, description, doc, rest) if t)
         if description:
             return "\n".join(t for t in (tag, description, rest) if t)
         if not tag:
@@ -2210,24 +2681,22 @@ class Hyp:
         return lambda: (self.point_color(snap.positions[i]) if self.settings.get("title colors") and i < len(snap.positions)
                         else None)
 
-    def _points_items_(self):
-        """Every point, by its label and second line in full, alphabetically: at most POINTS_MENU_LIMIT of them."""
-        if self.snap is None:
-            return []
+    def _searching_(self):
+        """Whether the points menu is open, its search typed into: not under a window, which the keys go to."""
+        return self.points_menu.editing and not self.viewers
+
+    def _points_texts_(self):
+        """`(text, point)` of every point on the disk, its label and second line in full, alphabetically."""
         known = (self.snap, tuple(self.settings.items()), self._reshown_)
         if self._points_[:3] != known:
             def text(i):
                 sub = self.sublabel(i, full=True)
                 sub = sub.replace("\n", " · ") if sub else sub  # one line, in a menu
                 label = str(self.__point_label__(i)).replace("\n", " · ")  # one line, in a menu
-                t = f"{label}  ·  {sub}" if sub else label
-                return t if len(t) <= POINTS_MENU_CHARS else t[: POINTS_MENU_CHARS - 1] + "…"
+                return f"{label}  ·  {sub}" if sub else label
 
             on = self.shown()
-            items = sorted(((text(i), i) for i in range(len(self.snap.positions)) if on[i]), key=lambda t: t[0].lower())
-            if len(items) > POINTS_MENU_LIMIT:
-                items = items[:POINTS_MENU_LIMIT] + [(f"… and {len(items) - POINTS_MENU_LIMIT:,} more, not listed", None)]
-            self._points_ = (*known, items)
+            self._points_ = (*known, sorted(((text(i), i) for i in range(len(self.snap.positions)) if on[i]), key=lambda t: t[0].lower()))
         return self._points_[3]
 
     def shown(self):
@@ -2243,6 +2712,23 @@ class Hyp:
         self._reshown_ += 1
         if self.hover is not None and not self.shown()[self.hover]:
             self.hover = None
+
+    def _points_items_(self, words=()):
+        """The points whose text holds every one of *words*, in any case, alphabetically: at most POINTS_MENU_LIMIT of them."""
+        if self.snap is None:
+            return []
+        texts = self._points_texts_()
+        if self._found_[0] is not texts or self._found_[1] != (words, POINTS_MENU_LIMIT):
+            found = [(t, i) for t, i in texts if all(w in t.lower() for w in words)] if words else texts
+            items = [(t if len(t) <= POINTS_MENU_CHARS else t[: POINTS_MENU_CHARS - 1] + "…", i) for t, i in found[:POINTS_MENU_LIMIT]]
+            if len(found) > POINTS_MENU_LIMIT:
+                items.append((f"… and {len(found) - POINTS_MENU_LIMIT:,} more, not listed", None))
+            self._found_ = (texts, (words, POINTS_MENU_LIMIT), items)
+        return self._found_[2]
+
+    def _search_points_(self, text):
+        """The points menu's search: the points holding every word of *text*."""
+        return self._points_items_(tuple(text.lower().split()))
 
     def go_to(self, i, now=None):
         """Slide point *i* to the center of the disk, however far it is; a pick of the points menu."""
@@ -2317,8 +2803,8 @@ class Hyp:
             sx, sy = self.to_screen(z)
             r2 = np.abs(z) ** 2
 
-            mx, my = pygame.mouse.get_pos()
-            if self.box is None and not self.viewers and self.popup is None and self.layer_at((mx, my)) == "disk":
+            mx, my = mouse_pos()
+            if self.box is None and not self.viewers and self.popup is None and self.marquee is None and self.layer_at((mx, my)) == "disk":
                 d2 = (sx - mx) ** 2 + (sy - my) ** 2
                 i = int(np.argmin(d2))
                 if d2[i] <= HOVER_PX**2:
@@ -2344,6 +2830,8 @@ class Hyp:
                 if not on[i]:
                     continue
                 col = self.point_color(data[i])
+                if self.highlighted:
+                    col = tuple(int(b + 0.3 * (c - b)) for c, b in zip(col, DISK))  # the rest recede
                 rad = 1.5 + 6.0 * (1.0 - r2[i])
                 shape = self.__point_shape__(i)
                 if shape == "square":
@@ -2356,9 +2844,20 @@ class Hyp:
                     pygame.draw.circle(surf, col, (sx[i], sy[i]), rad)
                 if i == self.hover:
                     pygame.draw.circle(surf, EDGE, (sx[i], sy[i]), rad + 3, 2)
+            for i in self.highlighted:
+                if i < len(sx):
+                    rad = max(4, 1.5 + 6.0 * (1.0 - r2[i]))
+                    pygame.draw.circle(surf, self.point_color(data[i]), (sx[i], sy[i]), rad)
+                    pygame.draw.circle(surf, EDGE, (sx[i], sy[i]), rad + 5, 3)
+
+            for i in self.selection():
+                pygame.draw.circle(surf, SELECTED, (sx[i], sy[i]), max(4, 1.5 + 6.0 * (1.0 - r2[i])) + 4, 2)
 
             placed = []
-            for i in [k for k in np.argsort(r2) if on[k]][:MAX_LABELS]:
+            if len(self.highlighted) == 1 and self.highlighted[0] < len(sx):  # the one pointed at is named, wherever it is
+                i = self.highlighted[0]
+                self.tooltip(self.highlighted_said or self.__point_label__(i), (sx[i], sy[i]))
+            for i in () if self.highlighted else [k for k in np.argsort(r2) if on[k]][:MAX_LABELS]:
                 if r2[i] > LABEL_RADIUS**2:
                     break
                 img = self.label(i, self.__point_label__(i), self.sublabel(i))
@@ -2369,9 +2868,12 @@ class Hyp:
                     placed.append(rect.inflate(6, 2))
 
             if self.hover is not None:
-                if pygame.key.get_mods() & pygame.KMOD_SHIFT:
+                if pygame.key.get_mods() & pygame.KMOD_SHIFT and not self.selected:  # with some selected, Shift is to select more
                     self.draw_arrows(self.hover, data, M)
                 self.tooltip(self.__point_tooltip__(self.hover), (mx, my))
+            if self.marquee is not None:
+                (x0, y0), (x1, y1), _ = self.marquee
+                pygame.draw.rect(surf, SELECTED, (min(x0, x1), min(y0, y1), abs(x1 - x0) + 1, abs(y1 - y0) + 1), 1)
 
     def draw_arrows(self, i, data, M):
         """Point *i*'s arrows to its neighbors, each labeled along its arc with what its direction means, and beneath, what that rests on: `Engine.arrow_notes`.
@@ -2450,7 +2952,7 @@ class Hyp:
                 x += control.draw_button(surf, self.small, x, 10, STATUS) + 12
         key, fn = self.__text_rendering__()
         over = self._over_popup_()
-        for viewer in self.viewers:
+        for viewer in () if self.highlighted else self.viewers:  # out of the way of what is pointed at on the disk
             if viewer is not None and over and viewer is over[0]:
                 self.popup.draw_list(surf, self.small)  # the menu those opened from it are drawn over
             if isinstance(viewer, TextViewer):  # a DiskViewer draws points, not text
@@ -2581,11 +3083,14 @@ class Hyp:
     def statusline(self, now):
         w, h = self.screen.get_size()
         n = len(self.snap.texts) if self.snap else 0
-        if self.error and now - self.error_at > ERROR_S:
+        empty = self.error is not None and self.error == self.job_error and self.snap is None and not self.loading()
+        if self.error and now - self.error_at > ERROR_S and not empty:
             self.error = None
         msg = f"error: {self.error}" if self.error else self.status
+        if empty:
+            msg = f"nothing read; reload tries again -- {msg}"
         where = self.__where__()
-        left = self.small.render(f"{where + ' · ' if where else ''}{n} texts · zoom {self.view.k:.2f} · {msg}", True, (240, 120, 110) if self.error else STATUS)
+        left = self.small.render(f"{where + ' · ' if where else ''}{n} texts{f' · {len(self.selected)} selected' if self.selected else ''} · zoom {self.view.k:.2f} · {msg}", True, (240, 120, 110) if self.error else STATUS)
         x = 10
         if self.busy():
             self.spinner((x + 8, h - 20 + left.get_height() // 2), now)
@@ -2605,6 +3110,31 @@ class Hyp:
             pygame.Window.from_display_module().focus()
         except Exception:
             pass
+
+    def _side_of_(self, ev):
+        """The side window *ev* is of, or None: the main window's, or no window's. Where it says the mouse is, is kept."""
+        window = getattr(ev, "window", None)
+        side = next((s for s in self.side_windows if s.window is not None and s.window is window), None)
+        if ev.type in (pygame.WINDOWENTER, pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
+            SideWindow.pointed = side
+        return side
+
+    def _point_(self):
+        """Keep where the mouse is in the side windows, from its place on the desktop; whether that changed.
+
+        macOS tells only the window in focus that the mouse moves over it, and
+        the dashboard's link, clicked, gives the focus to the disk's.
+        """
+        open_ = [s for s in self.side_windows if s.window is not None]
+        if not open_:
+            return False
+        pos, main = pygame.mouse.get_pos(desktop=True), pygame.Window.from_display_module()
+        side = next((s for s in open_ if s.under(pos, main)), None)
+        was = SideWindow.pointed, side and side.mouse
+        SideWindow.pointed = side
+        if side is not None:
+            side.mouse = pos[0] - side.window.position[0], pos[1] - side.window.position[1]
+        return was != (side, side and side.mouse)
 
     def _sync_text_input_(self):
         """Text input on exactly while `__wants_text__`: one switch for the whole app, set here only.
@@ -2636,21 +3166,31 @@ class Hyp:
             now = time.monotonic()
             events = pygame.event.get()
             for ev in events:
-                if ev.type == pygame.QUIT:
+                side = self._side_of_(ev)
+                if ev.type == pygame.QUIT or ev.type == pygame.WINDOWCLOSE and side is None:  # QUIT comes only with the last window's
                     pygame.quit()
                     return
                 if self._repeated_(ev):
                     continue
+                if side is not None:
+                    side.handle(ev)
+                    continue
                 self.handle(ev, now)
             news = self.drain(now)
+            pointed = self._point_()
             self._sync_text_input_()  # after the events and what came back: either may open or close what is typed into
             # Redraw only while something can change on screen; an idle frame
             # at 60 fps costs half a core for nothing.
             moving = (self.view.anim is not None or self.tween is not None
-                      or any(getattr(v, "animating", lambda: False)() for v in [*self.viewers, *self.__animating__()]))
-            editing = any(getattr(c, "editing", False) for c in self.controls)
-            if events or news or moving or self.busy() or self.box is not None or editing:
+                      or any(getattr(v, "animating", lambda: False)() for v in [*self.viewers, *(s.viewer for s in self.side_windows if s.window is not None), *self.__animating__()]))
+            editing = self._searching_() or any(getattr(c, "editing", False) or getattr(c, "scrolling", False) for c in self.controls)
+            if events or news or pointed or moving or self.busy() or self.box is not None or editing:
+                before = self.highlighted
                 self.draw(now)
+                for side in self.side_windows:
+                    side.draw(self.font, self.mono)
+                if self.highlighted != before:
+                    self.draw(now)  # a side window drawn found the mouse over something: the disk shows it at once
             self.clock.tick(60 if moving else 30)
 
 
@@ -2851,16 +3391,17 @@ def main(argv=None):
                               "each; 'exec', its dbx.exec commands, from dbx.execjournal(); with an ANCHOR, that anchor's "
                               "datablocks, from its build journal")
     journal.add_argument("--dashboard", "--dash", nargs="?", const="", default=None, metavar="PATH",
-                         help="a job dashboard, opened over the journal, local or an fsspec url: its tables' hashes and dbx "
+                         help="a job dashboard, which the top bar's dashboard button opens and closes in a window of its own, local or an fsspec url: its tables' hashes and dbx "
                               "sessions links to their datablocks and dbx.exec commands, each read from the datalake its row "
                               "names -- a datalake given as a path, on the dashboard's host. Without PATH, and without "
-                              "--dashboard too: dbx/DASHBOARD.md under the current directory, else $DBX_DASHBOARD; the "
-                              "dashboard button opens it again. With DBX_DATALAKE unset, the dashboard's home datalake is the journal's. A location -- PATH, $DBX_DASHBOARD, a datalake of the "
+                              "--dashboard too: dbx/DASHBOARD.md under the current directory, else $DBX_DASHBOARD. "
+                              "With DBX_DATALAKE unset, the dashboard's home datalake is the journal's. A location -- PATH, $DBX_DASHBOARD, a datalake of the "
                               "dashboard's header -- may end in its own storage options, `url|key=val;key=val` (quoted), "
                               "over DBX_STORAGE_OPTIONS key by key")
     journal.add_argument("--filter", default=None, metavar="'KEY=PATTERN, ...'",
                          help="the pipelines, the exec journal, or an ANCHOR's journal, filtered: each KEY a column, each PATTERN a regex "
-                              "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; "
+                              "matched anywhere in it -- `tag=^myproject\\.` the pipelines tagged in myproject's modules; KEY~=PATTERN keeps "
+                              "what does not match -- `tag~=sc_qa`; "
                               "the filter field in the top bar changes it")
     which = journal.add_mutually_exclusive_group()
     which.add_argument("--pipelines-all", action="store_true",
@@ -2918,7 +3459,7 @@ def main(argv=None):
     if args.dashboard is not None and args.journal is None:
         ap.error("--dashboard opens over --journal: --journal [ANCHOR] --dashboard [PATH]")
     if args.journal is not None and not args.dashboard:
-        # --dashboard PATH, else dbx/DASHBOARD.md here, else $DBX_DASHBOARD: opened over --journal without asking.
+        # --dashboard PATH, else dbx/DASHBOARD.md here, else $DBX_DASHBOARD: --journal's dashboard button opens it.
         here = os.path.abspath("dbx/DASHBOARD.md")
         args.dashboard = here if os.path.isfile(here) else os.environ.get("DBX_DASHBOARD") or (
             here if args.dashboard is not None else None)

@@ -220,6 +220,42 @@ def test_the_view_menu_offers_each_datadir_and_a_pick_opens_the_file_in_a_window
     assert len([v for v in app.viewers if isinstance(v, mediaview.MediaViewer)]) == 1, "one window, not a pile"
 
 
+class Summarized(Datablock):
+    """One whose topic is a json file of its own, in no DATADIR, beside one that holds text."""
+    VERSION = '0'
+    TOPICS = {'summary': DATAFILE('summary.json'),
+              'notes': DATAFILE('notes.txt')}
+
+    def __build__(self):
+        with open(self.path('summary', ensure_dirpath=True), 'w') as f:
+            f.write('{"left": {"n": 112}}')
+        with open(self.path('notes', ensure_dirpath=True), 'w') as f:
+            f.write('none')
+
+
+def test_the_view_menu_opens_a_topic_that_is_one_file_with_no_list_between(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from hyp import dbxpipelines
+    from hyp.app import Worker
+
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    dblk = Summarized(datalake=str(tmp_path))
+    dblk.build()
+    row = dict(dblk.buildjournal(event='build:end').iloc[0])
+    monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
+    app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker())
+    got = []
+    app.run_async = lambda fn, then, failed=None: (got.append(fn()), then(got[-1]))
+
+    items = app._view_items_(SimpleNamespace(row=row))
+    assert [text for text, _ in items] == ["summary   summary.json"], "named by its file; a text is not viewed"
+    app._view_(row, items[0][1])
+    assert app.popup is None, "no list of one file"
+    assert isinstance(app.viewers[-1], dbxpipelines._DataViewer_)
+    assert "| left.n | 112 |" in got[0][0]
+
+
 def _mp4_(path, frames=30, size=(64, 48), fps=10):
     """A video of *frames* frames, the *i*th redder than the one before: ffmpeg's own writer."""
     import numpy as np

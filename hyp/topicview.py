@@ -1,7 +1,8 @@
 """A datablock's topics viewed by their declared schemas, as a document -- so far its DATADICTs: their keys laid out as tables, their arrays as plots.
 
 `datadicts` finds every `DATADICT` a journal entry's TOPICS declares -- a topic of its own, or a file in a
-`DATADIR` -- at the path the entry recorded. `document` reads each file (`.yaml`, `.yml`, `.json` or `.npz`) and
+`DATADIR` -- at the path the entry recorded. A file or subdir named by a pattern (`'{recording}.npz'`) is every
+file there that matches it, once the directory is listed: `document` lists it, the dropdown keeps the pattern. `document` reads each file (`.yaml`, `.yml`, `.json` or `.npz`) and
 lays it out by what it holds, its keys in the order the schema declares them:
 
 - scalars, short lists of them, and dicts of them, however nested, as a table of `key` and `value`, a nested key
@@ -18,6 +19,8 @@ The plots are rendered by matplotlib, off the UI thread, at twice the size they 
 import io
 import json
 import posixpath
+import re
+import string
 
 import numpy as np
 import yaml
@@ -28,12 +31,18 @@ PLOT_MIN = 16
 LEAVES_MAX = 80
 # A 2-D array of more columns than this is a heatmap, not lines.
 LINES_MAX = 24
+# A pattern's files laid out at most; past them, how many more is said.
+FILES_MAX = 50
 # The plots' colors: the document window's.
 _BG_, _FG_, _GRID_ = "#181c24", "#cdd4e1", "#3c4454"
 
 
-def datadicts(entry):
-    """`[(name, path, marker)]`: every DATADICT *entry*'s TOPICS declare, named `topic` or `topic/file`, at its recorded path."""
+def datadicts(entry, fs=None):
+    """`[(name, path, marker)]`: every DATADICT *entry*'s TOPICS declare, named `topic` or `topic/file`, at its recorded path.
+
+    A file or subdir named by a pattern is, with *fs*, each one in its directory that matches it, named by its own
+    name; without, the pattern itself, its path the pattern's.
+    """
     from dbx.datablocks import DATADICT, DATADIR, is_topicmarker  # dbx, as hyp imports it: when a datablock is read
 
     pretty = entry.pretty
@@ -48,17 +57,38 @@ def datadicts(entry):
             for key, child in node.items():
                 walk(child, recorded.get(key), f"{name}/{key}" if name else key)
 
+    def named(dirpath, pattern):
+        """The names in *dirpath* *pattern* names: itself, a literal; else those on *fs* matching it."""
+        if fs is None or not (matcher := pattern_re(pattern)):
+            return [pattern]
+        try:
+            listed = fs.ls(dirpath, detail=False)
+        except FileNotFoundError:
+            return []
+        return sorted(n for n in (posixpath.basename(p.rstrip("/")) for p in listed) if matcher.fullmatch(n))
+
     def children(subdirs, dirpath, name):
         for child in subdirs:
             if is_topicmarker(child, DATADICT):
-                found.append((f"{name}/{child.filename}", posixpath.join(dirpath, child.filename), child))
-            elif isinstance(child, dict):
-                for key, grandchildren in child.items():
-                    children(grandchildren if isinstance(grandchildren, (list, tuple)) else (grandchildren,),
-                             posixpath.join(dirpath, key), f"{name}/{key}")
+                for file in named(dirpath, child.filename):
+                    found.append((f"{name}/{file}", posixpath.join(dirpath, file), child))
+            elif isinstance(child, (dict, tuple)):
+                pairs = child.items() if isinstance(child, dict) else [child] if len(child) == 2 and isinstance(child[0], str) else []
+                for key, grandchildren in pairs:  # a subdirectory, as declared -- a dict -- or as DATADIR keeps it: (name, children)
+                    for sub in named(dirpath, key):
+                        children(grandchildren if isinstance(grandchildren, (list, tuple)) else (grandchildren,),
+                                 posixpath.join(dirpath, sub), f"{name}/{sub}")
 
     walk(pretty.TOPICS, pretty.paths(), "")
     return found
+
+
+def pattern_re(name):
+    """The regex of the names a pattern -- `'{recording}.npz'` -- names, a placeholder any name without a `/`; None for a literal name."""
+    parts = list(string.Formatter().parse(name))
+    if all(field is None for _, field, _, _ in parts):
+        return None
+    return re.compile("".join(re.escape(text) + ("[^/]+" if field is not None else "") for text, field, _, _ in parts))
 
 
 def read(fs, path):
@@ -78,9 +108,14 @@ def document(entry, names=None):
     `images` the plots, `{name: png}`."""
     fs = entry.pretty._fs_(entry)
     parts, images = [], {}
-    found = [d for d in datadicts(entry) if names is None or d[0] in names]
+    # A name the dropdown gave is a pattern's, its files those the listing names under it.
+    by_pattern = {f: p for (f, _, _), (p, _, _) in _patterned_(datadicts(entry, fs), datadicts(entry))}
+    found = [d for d in datadicts(entry, fs) if names is None or d[0] in names or by_pattern.get(d[0]) in names]
     if not found:
-        return "No DATADICT is declared in this datablock's TOPICS.", {}
+        return "No DATADICT is declared in this datablock's TOPICS, or none of a pattern's files is there.", {}
+    if len(found) > FILES_MAX:
+        parts.append(f"*{len(found) - FILES_MAX} more files match; the first {FILES_MAX} are laid out.*")
+        found = found[:FILES_MAX]
     for name, path, marker in found:
         parts.append(f"## {name}")
         if marker.__dict__.get('doc'):
@@ -92,6 +127,11 @@ def document(entry, names=None):
             continue
         parts += lay_out(data, list(marker.__dict__.get('schema') or {}), name, images)
     return "\n\n".join(parts), images
+
+
+def _patterned_(listed, declared):
+    """Each of *listed*, `datadicts` with a filesystem, paired with the one of *declared*, without, it came of, by name."""
+    return [(f, next(p for p in declared if f[0] == p[0] or (m := pattern_re(p[0])) and m.fullmatch(f[0]))) for f in listed]
 
 
 def file_document(entry, path):

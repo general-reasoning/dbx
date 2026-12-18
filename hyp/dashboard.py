@@ -3,11 +3,11 @@
 The dashboard is a markdown a project keeps of its cluster jobs (sctx's
 `dbx/DASHBOARD.md`). Its top is an HTML comment, YAML inside:
 
-    <!-- dbx-dashboard: 1
+    <!-- dbx-dashboard: 2
     datalake: <the datalake every hash lives in>
     datalakes:
       lambda: <a cluster's own datalake, a job there builds in>
-    anchor_prefix: <the package of the bare class names>
+    anchor_prefix: <the package of Shipments' bare datablock classes>
     -->
 
 A location -- the dashboard's own, `DBX_DASHBOARD`, or a datalake of its
@@ -15,12 +15,13 @@ header -- may carry its storage options after a `|`: `ssh://host/path|key=val;ke
 (`split_location`); quote it in a shell.
 
 Its tables are found by their header rows, their columns by name, any others
-ignored. A job table -- `| cluster | job | agent | entrypoint | anchor | hash |
-dbx session | ... |` -- has the entry datablock's class, its hash's first
-eight characters in backticks and those of the dbx session the job was
+ignored. A job table -- `| cluster | job | agent | entrypoint | dbx hash |
+dbx session | ... |` -- has its pipeline's hash's first eight characters in
+backticks (the pipeline journal holds every pipeline: the hash finds it) and those of the dbx session the job was
 submitted in, two of them, ` / ` between, for twin jobs; `--` for none. The
-Shipments table -- `| direction | datablocks | what | size | dbx session | ...
-|` -- has its datablocks as `Class:hash`. A row's last cell may end in a
+Shipments table -- `| direction | datablocks | dbx hash | what | size | dbx
+session | ... |` -- has its datablocks' bare classes, comma-separated, and
+their hashes in backticks, in the same order. A row's last cell may end in a
 comment per job -- twins two -- `<!-- dbx: lake=<home|a datalakes key> hash=<full hash>
 session=<full DBX_SESSION> -->`: where it lives, and the full values its
 cells cut. It is hidden from the text shown, unless asked for.
@@ -30,13 +31,15 @@ import re
 
 import yaml
 
-VERSION = 1
+VERSION = 2
 HEADER = re.compile(r"\A\s*<!--\s*dbx-dashboard:\s*(\d+)\s*\n(.*?)-->", re.S)
 ROW_COMMENT = re.compile(r"\s*<!--\s*dbx:(.*?)-->")
 HOME = "home"
 BACKTICKED = re.compile(r"`([^`]*)`")
 HEX = re.compile(r"^[0-9a-f]{8,}$")
-CLASS_HASH = re.compile(r"\b([A-Za-z_]\w*):([0-9a-f]{8,})\b")
+COMMENT = re.compile(r"^[ \t]*<!--.*?-->", re.S | re.M)  # one that begins its line: not one quoted in the text
+COLUMNS = {"dbx hash", "datablocks"}  # the titles of a table's columns of datablocks: links to them all
+LINK = "hyp:"  # what a link's href in `markdown` begins with, its index after it
 
 
 def split_location(location, defaults=None):
@@ -123,7 +126,7 @@ def links(text):
     """What the dashboard *text* links, line by line: `(header, shown, {line shown: [(first, past, link)]})`.
 
     *shown* is the text as shown: every row's comment cut out. A link is
-    `("datablock", anchor, hash, lake)` or `("session", session, lake)`, its
+    `("pipeline", hash, lake)`, `("datablock", anchor, hash, lake)` or `("session", session, lake)`, its
     hash or session the comment's full one where that is what the cell cuts.
     None for *header* -- and no links -- for a markdown that is no dashboard,
     or of a version this reads not.
@@ -143,7 +146,7 @@ def links(text):
         row = cells(line)
         names = [c[2] for c in row]
         if columns is None:
-            if ("hash" in names and "anchor" in names) or "datablocks" in names:
+            if "dbx hash" in names and ("entrypoint" in names or "datablocks" in names):
                 columns = {n: i for i, n in enumerate(names)}
             continue
         if all(set(n) <= set(":- ") for n in names):  # the |---|---| under the header
@@ -152,6 +155,80 @@ def links(text):
         if spans:
             out.setdefault(line, []).extend(spans)
     return head, "\n".join(shown_lines), out
+
+
+def jobs(text):
+    """Where each hash of the dashboard's job tables is in them: `{its first eight characters: ["Running: Crusoe 8717f", ...]}`, a row each."""
+    head = header(text)
+    out, section, columns = {}, "", None
+    if head is None or head["version"] != VERSION:
+        return out
+    for line in text.split("\n"):
+        if line.startswith("#"):
+            section = line.lstrip("#").strip()
+        if not line.lstrip().startswith("|"):
+            columns = None
+            continue
+        row = [c[2] for c in cells(ROW_COMMENT.sub("", line))]
+        if columns is None:
+            columns = {n: i for i, n in enumerate(row)}
+            continue
+        if not {"dbx hash", "entrypoint", "cluster"} <= set(columns) or len(row) <= max(columns["dbx hash"], columns["cluster"]):
+            continue
+        job = row[columns["job"]].replace("`", "") if "job" in columns else ""
+        for h in BACKTICKED.findall(row[columns["dbx hash"]]):
+            if HEX.match(h):
+                out.setdefault(h[:8], []).append(f"{section}: {row[columns['cluster']]} {'' if job == '--' else job}".rstrip())
+    return out
+
+
+def markdown(text, comments=False):
+    """The dashboard *text* as a markdown to render, `(header, markdown, [link])`: a link of `links` is one there, its href `hyp:<index>`.
+
+    A table's `dbx hash` and `datablocks` titles link too, each to `("column", name, [its table's datablock or pipeline links])`.
+    Its HTML comments are cut, the header among them; with *comments* they stay, each row's in its last cell.
+    """
+    head, _, spans = links(text)
+    body, targets, out = text if comments else HEADER.sub("", text), [], []
+    table = None  # (the line of a table's titles, in out, [its datablock or pipeline links]) while in a table hyp reads
+
+    def titled():
+        at, found = table
+        line = out[at]
+        for a, b, name in reversed(cells(line)):
+            if name in COLUMNS and found:
+                targets.append(("column", name, found))
+                line = f"{line[:a]}[{name}]({LINK}{len(targets) - 1}){line[a + len(name):]}"
+        out[at] = line
+
+    for line in body.split("\n"):
+        # A row's comments end its last cell, past every link: the columns of the line without them are the line's own.
+        found = spans.get(ROW_COMMENT.sub("", line), ())
+        if not line.lstrip().startswith("|"):
+            if table is not None:
+                titled()
+            table = None
+        elif table is None and head is not None and COLUMNS & {c[2] for c in cells(line)}:
+            table = (len(out), [])
+        elif table is not None:
+            table[1].extend(k for _, _, k in found if k[0] != "session")
+        if not comments and line.lstrip().startswith("|"):
+            line = ROW_COMMENT.sub("", line)
+        out.append(_linked_(line, found, targets) if found else line)
+    if table is not None:
+        titled()
+    body = "\n".join(out)
+    return head, body if comments else COMMENT.sub("", body), targets
+
+
+def _linked_(line, spans, targets):
+    """*line* with each of *spans* -- what is within a pair of backticks, all of it -- a markdown link, its target appended to *targets*."""
+    out, at = [], 0
+    for (a, b), link in sorted({(a, b): k for a, b, k in spans}.items()):  # rows alike word for word have their links found once each
+        out += [line[at:a - 1], f"[`{line[a:b].strip()}`]({LINK}{len(targets)})"]
+        targets.append(link)
+        at = b + 1
+    return "".join([*out, line[at:]])
 
 
 def _row_links_(head, columns, row, said):
@@ -179,14 +256,16 @@ def _row_links_(head, columns, row, said):
         return next((c[key] for c in said if c.get(key, "").startswith(prefix)), prefix)
 
     out = []
-    if (got := cell("hash")) and (anchor := cell("anchor")) and anchor[2] not in ("", "--"):
-        for a, b, h in _ticked_(got[2], got[0]):
-            if HEX.match(h):
-                out.append((a, b, ("datablock", head["anchor_prefix"] + anchor[2], full(h, "hash"), lake(0))))
-    if got := cell("datablocks"):
-        for m in CLASS_HASH.finditer(got[2]):
-            at = got[0] + m.start()
-            out.append((at, at + len(m[0]), ("datablock", head["anchor_prefix"] + m[1], full(m[2], "hash"), lake(0))))
+    # A job table's dbx hash is its pipeline's; Shipments' are its datablocks', the n-th of the n-th class in `datablocks`.
+    shipped = "entrypoint" not in columns and (got := cell("datablocks")) is not None
+    classes = [c.strip() for c in got[2].split(",")] if shipped else []
+    if got := cell("dbx hash"):
+        hashes = [t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])]
+        for n, (a, b, h) in enumerate(hashes):
+            if not shipped:
+                out.append((a, b, ("pipeline", full(h, "hash"), lake(0))))
+            elif n < len(classes) and classes[n] not in ("", "--"):
+                out.append((a, b, ("datablock", head["anchor_prefix"] + classes[n], full(h, "hash"), lake(0))))
     if got := cell("dbx session"):
         ticked = [t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])]
         for n, (a, b, s) in enumerate(ticked):

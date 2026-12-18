@@ -33,7 +33,8 @@ class Store:
 
     def __init__(self, root, storage_options=None, slim=False):
         self.root = str(root)
-        self.fs, self._dir = fsspec.url_to_fs(self.root, **(storage_options or {}))
+        self.storage_options = dict(storage_options or {})
+        self._dir = fsspec.url_to_fs(self.root, **self.storage_options)[1]
         self.fs.makedirs(self._dir, exist_ok=True)
         self.slim = slim
         self.fat = False  # a slim store whose files hold more than it keeps: written slim at the next save
@@ -46,6 +47,11 @@ class Store:
 
     def __len__(self):
         return len(self.points)
+
+    @property
+    def fs(self):
+        """Its filesystem, asked of fsspec each time, which keeps it: one whose connection was lost, and let go of, is made anew."""
+        return fsspec.url_to_fs(self.root, **self.storage_options)[0]
 
     def _path_(self, name):
         return posixpath.join(self._dir, name)

@@ -6,6 +6,7 @@ import sys
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
 pytest.importorskip("pygame", reason="hyp is the [hyp] extra")
 
@@ -14,6 +15,14 @@ from hyp.engine import Engine
 from hyp.store import Store
 
 from test_hyp_engine import EchoSummarizer, quiet
+
+
+@pytest.fixture(autouse=True)
+def hyp_home(tmp_path, monkeypatch):
+    """~/.hyp a test's own: what hyp keeps there -- the filter history -- is not the user's."""
+    from hyp.app import Hyp
+
+    monkeypatch.setattr(Hyp, "HOME", str(tmp_path / ".hyp"))
 
 
 def write_run(lake, anchor, key, i, spec, signature=None, inline=False, **columns):
@@ -575,6 +584,44 @@ def test_note_follows_slices_and_dfn_follows_cite_deslashed(tmp_path):
     dfn = lines[lines.index("── dfn ──") + 1 :]
     assert dfn[0] == "table: '$pkg.T(spec={'n': 1})'", "shown deslashed"
 
+
+
+def test_the_doc_is_right_under_the_anchor():
+    row = {"tag": "pkg.t", "doc": "what T is", "anchor": "pkg.T", "datetime": "2026-10-12T20-54-57.071615"}
+    lines = dbxpipelines.entry(row).text.split("\n")
+    assert lines[0].split()[0] == "anchor" and lines[1].split(maxsplit=1) == ["doc", "what T is"]
+
+
+def test_a_vars_docs_are_beside_their_values_in_the_spec_or_the_manifests():
+    row = {"anchor": "pkg.T", "datetime": "2026-10-12T20-54-57.071615", "vardocs": "n: how many\nm: the map\n",
+           "manifest": "anchor: pkg.T\nspec:\n  n: 1\n  m:\n    n: 2\n  k: 3\n"}
+    lines = dbxpipelines.entry(row).text.split("\n")
+    assert "        'n': 1,  # how many" in lines and "        'm': {  # the map" in lines
+    assert "            'n': 2" in lines and "        'k': 3" in lines, "a nested key or an undocumented one, as it was"
+    assert not any(ln.startswith("vardocs") for ln in lines), "shown beside the values, not as a row"
+    row.pop("manifest")
+    row["spec"] = "n: 1\n"
+    assert "    'n': 1  # how many" in dbxpipelines.entry(row).text.split("\n")
+
+
+def test_without_docs_an_entry_shows_no_doc_row_topic_doc_or_var_doc():
+    row = {"anchor": "pkg.T", "doc": "what T is\nin two lines", "datetime": "2026-10-12T20-54-57.071615",
+           "topics": "{'done': DATAFILE('done', doc='the marker')}", "vardocs": "n: how many\n", "spec": "n: 1\nm: 'a  # b'\n"}
+    text = dbxpipelines.entry(row).text
+    assert "what T is" in text and "the marker" in text and "  # how many" in text
+    bare = dbxpipelines.without_docs(text)
+    assert "what T is" not in bare and "in two lines" not in bare and "the marker" not in bare and "how many" not in bare
+    assert "    'n': 1," in bare.split("\n") and "'a  # b'" in bare and "datetime" in bare
+
+
+def test_without_docs_a_documented_key_is_its_value_alone():
+    recorded = ("{'s': DATADICT('s.json', n=Annotated['int', Doc(\"clips, [all], ']'\")], "
+                "d=Annotated[dict(m='float', x=Annotated['float', Doc('x')]), Doc('d')], doc='the summary')}")
+    assert dbxpipelines.drop_annotations(recorded) == ("{'s': DATADICT('s.json', n='int', d=dict(m='float', x='float'), "
+                                                       "doc='the summary')}")
+    row = {"anchor": "pkg.T", "datetime": "2026-10-12T20-54-57.071615", "topics": recorded}
+    bare = dbxpipelines.without_docs(dbxpipelines.entry(row).text)
+    assert "Annotated" not in bare and "Doc(" not in bare and "n='int'" in bare
 
 def test_reload_picks_up_new_pipelines_and_lays_out_afresh(tmp_path, monkeypatch):
     from hyp import layout
@@ -1814,6 +1861,66 @@ def test_a_pipeline_window_diffs_its_entry_datablocks_each_picked_in_or_out(pipe
     assert not button.visible(), "one is nothing to compare"
 
 
+def _two_pipelines_(app, diffed):
+    """The app with the pipelines haaaa and hdddd on its disk, sharing one constructed entry datablock of three."""
+    rows = [dict(diffed[diffed["hash"] == h].iloc[0]) for h in ("haaaa", "hdddd")]
+    app.snap = SimpleNamespace(points=[{"row": r, "key": r["hash"]} for r in rows], summaries=["a", "d"], texts=["a", "d"])
+    app.journal = diffed
+    app.run_async = lambda fn, then, failed=None: then(fn())
+    lake = str(rows[0]["datalake"])
+    app.constructed = {str(rows[0]["anchorkeypath"]): [f"{lake}/pkg.Model/v1", f"{lake}/pkg.Model/v2"],
+                       str(rows[1]["anchorkeypath"]): [f"{lake}/pkg.Model/v2", f"{lake}/pkg.Model/v3"]}
+    return lake
+
+
+def test_pipelines_selected_are_diffed_as_those_of_one_window_are(pipelines_app, diffed):
+    app = pipelines_app
+    _two_pipelines_(app, diffed)
+    (said, diff), _ = app.__selection_items__([0, 1])
+    assert said == "diff   2 pipelines"
+    diff()
+    window = app.viewers[-1]
+    mode, layout, scope, fields, picks = window.menus
+    layout.select("list")
+    assert window.title == "diff · 2 pipelines" and picks.label == "hashes · 2 of 2" and not scope.visible()
+    assert "spec.lr\n    hdddd   0.4\n    haaaa   0.1" in window.text
+
+    app.viewers, app.journal = [], None
+    diff()
+    assert not app.viewers and "still being read" in app.status
+
+
+def test_the_entry_datablocks_of_pipelines_selected_are_diffed_together(pipelines_app, diffed, monkeypatch):
+    app = pipelines_app
+    lake = _two_pipelines_(app, diffed)
+    read = []
+    monkeypatch.setattr(dbxpipelines, "entrypoint_rows", lambda paths, row, n_workers=16: read.extend(paths) or diffed.iloc[:3])
+    _, (said, diff) = app.__selection_items__([0, 1])
+    assert said == "diff entrypoints   3 constructed, of 2 pipelines", "the one they share, once"
+    diff()
+    assert sorted(read) == [f"{lake}/pkg.Model/v{i}" for i in (1, 2, 3)]
+    assert app.viewers[-1].title == "diff · 3 entry datablocks of 2 pipelines"
+
+    app.viewers, app.constructed = [], {}
+    diff()
+    assert not app.viewers and "nothing to compare" in app.status
+    app.constructed = None
+    assert "reading" in app.__selection_items__([0, 1])[1][0]
+
+
+def test_an_anchors_datablocks_selected_are_diffed_and_commands_are_not_selected(pipelines_app, diffed, monkeypatch):
+    app = pipelines_app
+    _two_pipelines_(app, diffed)
+    app.anchor = "pkg.Model"
+    monkeypatch.setattr(dbxpipelines, "entrypoint_rows", lambda paths, row, n_workers=16: diffed[diffed["anchorkeypath"].isin(paths)])
+    [(said, diff)] = app.__selection_items__([0, 1])
+    assert said == "diff   2 datablocks"
+    diff()
+    assert app.viewers[-1].title == "diff · 2 datablocks"
+    app.anchor = dbxpipelines.EXEC
+    assert app.__selection_items__([]) is None
+
+
 def test_entrypoint_rows_are_each_datablocks_newest_entry_newest_first(tmp_path, monkeypatch):
     from tests.test_journal_compact import Leaf
 
@@ -1862,10 +1969,10 @@ def test_the_topic_docs_setting_renders_the_open_windows_again(pipelines_app):
     text = dbxpipelines.entry({"anchor": "pkg.A", "topics": _documented_topics_()}).text
     viewer = TextViewer("t", text)
     app.viewers = [viewer]
-    assert app.settings[dbxpipelines.TOPIC_DOCS] is False, "off, at first: the files alone"
+    assert app.settings[dbxpipelines.DOCS] is False, "off, at first: the files alone"
     viewer.render(*app.__text_rendering__())
     assert "doc=" not in viewer.text and viewer.given == text
-    app._toggle_setting_(dbxpipelines.TOPIC_DOCS)
+    app._toggle_setting_(dbxpipelines.DOCS)
     viewer.render(*app.__text_rendering__())
     assert viewer.text == text
     viewer.set_text("other")
@@ -2424,3 +2531,341 @@ def test_hashes_alike_in_every_field_say_so_and_point_at_the_other_modes():
     assert "tag, VERSION and TOPICS included" in said and "try the other modes" in said
     assert dbxpipelines.diff_tree(frame, {}, "ops")[0] == said
     assert dbxpipelines.diff_text(frame, {}, "ops").endswith(said)
+
+
+def test_a_key_ending_in_a_tilde_keeps_what_does_not_match():
+    from dbx.journals import filter_journal_frame
+
+    assert dbxpipelines.parse_filters("tag=sc_, tag ~= sc_qa|sc_wm") == {"tag": "sc_", "tag~": "sc_qa|sc_wm"}
+    df = pd.DataFrame({"tag": ["sc_qa:x", "sc_vqa:y", "other"], "event": ["create"] * 3})
+    assert list(filter_journal_frame(df, **dbxpipelines.parse_filters("tag=sc_, tag~=sc_qa"))["tag"]) == ["sc_vqa:y"]
+    assert len(filter_journal_frame(df, **{"nope~": "x"})) == 3, "a column not there drops none"
+
+
+def test_filters_are_kept_newest_first_once_each_and_only_so_many(tmp_path):
+    path = str(tmp_path / "h" / "filters.json")
+    assert dbxpipelines.filter_history(path) == []
+    for i in range(dbxpipelines.FILTERS_KEPT + 5):
+        dbxpipelines.keep_filter(path, f"tag={i}")
+    dbxpipelines.keep_filter(path, "tag=10")
+    dbxpipelines.keep_filter(path, "")
+    kept = dbxpipelines.filter_history(path)
+    assert kept[:2] == ["tag=10", f"tag={dbxpipelines.FILTERS_KEPT + 4}"]
+    assert len(kept) == dbxpipelines.FILTERS_KEPT and kept.count("tag=10") == 1
+
+
+def test_an_earlier_filter_is_picked_under_the_field(pipelines_app, monkeypatch):
+    import pygame
+
+    app, applied = pipelines_app, []
+    for text in ("event=note", "tag=sc_qa", "tag=sc_wm"):
+        dbxpipelines.keep_filter(app._filters_path_(), text)
+    field = app.filter_field
+    monkeypatch.setattr(field, "on_submit", applied.append)
+    surf, font = app.screen, app.small
+
+    def edit():
+        field.draw_button(surf, font, 400, 10, (200, 200, 200))
+        field.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=field.button.center))
+        field.draw_list(surf, font)
+
+    def key(k):
+        field.handle(pygame.event.Event(pygame.KEYDOWN, key=k, mod=0, unicode=""))
+
+    edit()
+    assert field.offered() == ["tag=sc_wm", "tag=sc_qa", "event=note"]
+    field.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(field.list.x + 5, field.list.y + field._row_h + 3)))
+    assert applied == ["tag=sc_qa"] and not field.editing
+    edit()
+    assert field.offered() == ["tag=sc_wm", "event=note"], "not the one in force"
+    key(pygame.K_DOWN), key(pygame.K_DOWN), key(pygame.K_RETURN)
+    assert applied[-1] == "event=note"
+    edit()
+    field.text, field.cursor = "", 0
+    field.handle(pygame.event.Event(pygame.TEXTINPUT, text="wm"))
+    assert field.offered() == ["tag=sc_wm"]
+    key(pygame.K_TAB)
+    assert field.text == "tag=sc_wm" and field.editing, "in the field, to edit"
+
+
+def test_a_filter_applied_is_kept(pipelines_app, monkeypatch):
+    app = pipelines_app
+    app.engine = SimpleNamespace(store=None)
+    monkeypatch.setattr(dbxpipelines, "corpus_dir", lambda anchor=None: "/c")
+    monkeypatch.setattr(dbxpipelines, "journal_source", lambda *a: None)
+    monkeypatch.setattr(app.worker, "submit", lambda fn: None)
+    app.filter_field.on_submit("tag=sc_, tag~=sc_q")
+    assert dbxpipelines.filter_history(app._filters_path_()) == ["tag=sc_, tag~=sc_q"]
+
+
+def test_the_constructed_menu_is_dimmed_for_a_pipeline_with_none(pipelines_app):
+    app = pipelines_app
+    row = app.snap.points[0]["row"]
+    app._open_pipeline_(row, None, "train", "t")
+    menu = next(m for m in app.viewers[0].menus if getattr(m, "label", "") == "constructed entry datablocks")
+    assert menu.enabled()
+    app.constructed = None
+    assert menu.enabled(), "still read: it says so"
+    app.constructed = {}
+    assert not menu.enabled()
+
+
+def menu_of(viewer, label):
+    return next(m for m in viewer.menus if getattr(m, "label", "") == label)
+
+
+def test_the_session_menu_is_dimmed_once_its_session_is_known_to_hold_none(pipelines_app, monkeypatch):
+    app, asked = pipelines_app, []
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: asked.append((fn, then)))
+    app._open_pipeline_({**app.snap.points[0]["row"], "session": "s1"}, None, "train", "t")
+    menu = menu_of(app.viewers[0], "session datablocks")
+    assert menu.enabled() and menu.enabled() and len(asked) == 1, "read once, as it is drawn; not dimmed till then"
+    asked[0][1]([])
+    assert not menu.enabled()
+    app.sessions["s1"] = [("/lake/pkg.Model/v1", "build:end", set(), set())]
+    assert menu.enabled()
+    app.sessions["s1"], app.unread["s1"] = [], "OSError: gone"
+    assert menu.enabled() and menu.empty() == "not read: OSError: gone"
+
+
+def test_created_datablocks_are_the_entry_datablocks_journaled_built_or_not(pipelines_app, monkeypatch):
+    app = pipelines_app
+    row = app.snap.points[0]["row"]
+    key = row["anchorkeypath"]
+    app._open_pipeline_(row, None, "train", "t")
+    menu = menu_of(app.viewers[0], "created datablocks")
+    assert menu.enabled() and menu.current() is None, "the journal is still read"
+    app.journal = pd.DataFrame([{"anchorkeypath": key, "entrypath": f"/lake/pkg.Model/v{i}"} for i in (3, 1, 3, 4)])
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: then(fn()))
+    monkeypatch.setattr(dbxpipelines, "journaled_entrypaths", lambda paths, n: [p for p in paths if not p.endswith("v4")])
+    assert menu.current() == [("pkg.Model/v3", "/lake/pkg.Model/v3"), ("pkg.Model/v1   constructed", "/lake/pkg.Model/v1")]
+    app.created = {key: []}
+    assert not menu.enabled()
+
+
+def test_journaled_entrypaths_are_those_with_any_entry(tmp_path, monkeypatch):
+    monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
+    monkeypatch.setattr(dbxpipelines, "datalake", lambda: str(tmp_path))
+    write_build(tmp_path, f"{tmp_path}/pkg.Model/v1", 1, event="build:start")
+    assert dbxpipelines.journaled_entrypaths([f"{tmp_path}/pkg.Model/v2", f"{tmp_path}/pkg.Model/v1"]) == [f"{tmp_path}/pkg.Model/v1"]
+
+
+# -- hashes in a datablock's window ----------------------------------------------
+
+
+_OWN_, _UP_, _UPUP_ = ("a1" * 32, "b2" * 32, "c3" * 32)
+_HASHED_ = f"""── events ──
+2026-12-16 11:24:30  build:end
+
+anchor         pkg.Top
+key            version=4/{_OWN_[:8]}
+hash           {_OWN_}
+code           {"d4" * 32}
+revision       {"e5" * 20}
+anchorkeypath  pkg.Top/version=4/{_OWN_[:8]}
+paths          {{
+                   'out': '/lake/pkg.Other/some:tag/version=3/f6f6f6f6/out/out.json',
+                   'far': '/elsewhere/pkg.Other/version=3/a7a7a7a7/out.json'
+               }}
+
+── manifest ──
+'anchor': 'pkg.Top',
+'hash': '{_OWN_}',
+'spec': {{
+    'up': {{
+        'anchor': 'pkg.Up',
+        'hash': '{_UP_}',
+        'spec': {{
+            'up': {{
+                'VERSION': '1',
+                'anchor': 'pkg.UpUp',
+                'hash': '{_UPUP_}'
+            }}
+        }}
+    }}
+}}"""
+_HASHED_ROW_ = {"datalake": "/lake", "anchorkeypath": f"/lake/pkg.Top/version=4/{_OWN_[:8]}"}
+
+
+def test_the_hashes_of_an_entry_that_are_datablocks():
+    own = _HASHED_ROW_["anchorkeypath"]
+    assert dbxpipelines.datablock_hashes(_HASHED_, _HASHED_ROW_) == {
+        _OWN_[:8]: (None, own), "f6f6f6f6": (None, "/lake/pkg.Other/some:tag/version=3/f6f6f6f6"),
+        _OWN_: ("pkg.Top", own), _UP_: ("pkg.Up", None), _UPUP_: ("pkg.UpUp", None)}, \
+        "neither the code, nor the revision, nor another datalake's"
+
+
+def test_a_hash_clicked_opens_its_datablock_over_the_window(pipelines_app, monkeypatch):
+    from hyp.app import TextViewer
+
+    app = pipelines_app
+    window = TextViewer(None, _HASHED_)
+    window.row = _HASHED_ROW_
+    app.viewers = [window]
+    spans = app._hash_links_(window, {"datalake": "/lake"}, _HASHED_)
+
+    def click(h):
+        line = next(ln for ln in window.paras if h in ln)
+        next(fn for a, b, fn in spans(line) if line[a:b] == h)()
+
+    asked = []
+    monkeypatch.setattr(app, "run_async", lambda fn, then, failed=None: then(fn()))
+    monkeypatch.setattr(dbxpipelines, "hash_datablock", lambda h, anchor, row, n: asked.append((anchor, h)) or (
+        "/lake/pkg.Up/version=1/b2b2b2b2" if anchor == "pkg.Up" else None))
+    click("f6f6f6f6")
+    click(_UP_)
+    assert app.opened == [("entrypoint", "/lake/pkg.Other/some:tag/version=3/f6f6f6f6"), ("entrypoint", "/lake/pkg.Up/version=1/b2b2b2b2")]
+    click(_UPUP_)
+    assert asked == [("pkg.Up", _UP_), ("pkg.UpUp", _UPUP_)] and len(app.opened) == 2 and "not in its journal" in app.status
+    app.viewers = []
+    click(_UP_)
+    assert len(app.opened) == 2, "the window closed meanwhile: nothing opens"
+    assert spans(f"revision       {'e5' * 20}") == ()
+
+
+def test_a_nested_datablocks_tag_is_shown_from_the_quote_however_deep():
+    upup = {"anchor": "pkg.UpUp", "hash": "c3", "spec": {"x": 1}}
+    up = {"anchor": "pkg.Up", "hash": "b2", "spec": {"ups": [upup], "plain": "pkg.Up"}}
+    spec = {"line": {**upup}, "n": 2, "up": up}
+    row = {"anchor": "pkg.Top", "tag": "top", "spec": yaml.safe_dump(spec),
+           "manifest": "anchor: pkg.Top\nhash: a1\n" + yaml.safe_dump({"spec": spec}),
+           "quote": "$pkg.Top(tag='top', spec={'line': '$pkg.UpUp(spec={}, tag=\\'lined\\')', 'n': 2, "
+                    "'up': pkg.Up(tag='mid', spec={'plain': 'pkg.Up', 'ups': [pkg.UpUp(tag='deep', spec={'x': 1})]}, n_gpus=1)}, n_gpus=2)"}
+    for column in ("manifest", "spec", "quote", "cite"):
+        value = row.get(column) or "$pkg.Top(spec={})"
+        shown, compact = dbxpipelines._side_file_(column, value, "", row=row)
+        got = [line.strip() for line in shown.split("\n")]
+        for anchor, tag in (("pkg.UpUp", "lined"), ("pkg.Up", "mid"), ("pkg.UpUp", "deep")):
+            assert any(a == f"'anchor': '{anchor}'," and b == f"'tag': '{tag}'," for a, b in zip(got, got[1:])) or \
+                f"'anchor': '{anchor}', 'tag': '{tag}'" in shown, (column, tag, shown)
+        assert "lined" not in compact or column == "quote", "what it is embedded from is as recorded"
+    untagged = dbxpipelines._side_file_("manifest", row["manifest"], "", row={**row, "quote": "not a call"})[0]
+    assert "'tag'" not in untagged and "pkg.UpUp" in untagged
+
+
+def test_entries_whose_datetimes_were_read_as_text_and_as_timestamps_sort_together():
+    """Entry datablocks of several pipelines, read from several journals: some datetimes text, some timestamps."""
+    from hyp import dbxpipelines as dp
+
+    journal = pd.DataFrame({"hash": ["a", "b", "c"], "anchor": ["X"] * 3, "tag": ["t"] * 3,
+                            "datetime": pd.Series(["2026-12-16T21:37:00", pd.Timestamp("2026-12-16 21:38"), "2026-12-16T21:36:00"], dtype=object)})
+    assert list(dp.diff_hashes(journal, None)) == ["b", "a", "c"]
+
+
+
+MANIFEST_TEXT = """── manifest ──
+{
+    'anchor': 'pkg.Plan',
+    'hash': 'aaaaaaaa11',
+    'VERSION': '6',
+    'TOPICS': {
+        'clips': "DATAFILE('clips.jsonl')",
+        'grads': "DATADIR(DATADICT('{r}.npz', a='int'))"
+    },
+    'spec': {
+        'mpc': {
+            'anchor': 'pkg.MPC',
+            'tag': 'sc_mpc',
+            'hash': 'bbbbbbbb22',
+            'VERSION': '2',
+            'TOPICS': {
+                'plans': "DATAFILE('plans.jsonl')",
+                'group': {
+                    'rows': "DATAFILE('rows.parquet')"
+                }
+            },
+            'spec': {'doc': "DATAFILE('x', doc='a spec value, not a topic')"}
+        }
+    }
+}"""
+
+
+def test_nested_topics_are_documented_from_their_own_entries_their_docs_on_lines_of_their_own():
+    docs = {"aaaaaaaa11": dbxpipelines.topic_docs("{'clips': DATAFILE('clips.jsonl', doc='the clips'), "
+                                                  "'grads': DATADIR(DATADICT('{r}.npz', a='int'), doc='a file each', over={'r': 'recordings'})}"),
+            "bbbbbbbb22": {("plans",): "DATAFILE('plans.jsonl', doc='the plans')",
+                           ("group", "rows"): "DATAFILE('rows.parquet', doc='rows')"}}
+    shown = dbxpipelines.documented_topics(MANIFEST_TEXT, docs)
+    assert "        'clips': DATAFILE('clips.jsonl',\n            doc='the clips',\n        )," in shown, "indented under its topic"
+    assert "\n            over={'r': 'recordings'},\n" in shown and "\n            doc='a file each',\n" in shown
+    assert "\n                        doc='rows',\n" in shown, "a group's topic, a level deeper"
+    assert "\n                    doc='the plans',\n" in shown
+    assert "doc='a spec value, not a topic'" in shown and shown.count("'spec': {'doc'") == 1, "a spec is no TOPICS"
+    assert not any("\\'" in line for line in shown.split("\n")), "no quote escaped"
+
+
+def test_the_topic_docs_render_a_window_documented_and_as_recorded(journal_app):
+    app = journal_app
+    app.documented_texts["text"] = "text, documented"
+    app.settings[dbxpipelines.DOCS] = True
+    key, fn = app.__text_rendering__()
+    assert fn("text") == "text, documented" and fn("other") == "other"
+    app.documented_version += 1
+    assert app.__text_rendering__()[0] != key, "rendered again as docs arrive"
+    app.settings[dbxpipelines.DOCS] = False
+    assert app.__text_rendering__()[1]("text") == "text"
+
+
+def test_a_nested_marker_is_documented_only_where_its_identity_is_the_one_recorded():
+    docs = {"bbbbbbbb22": {("plans",): "DATAFILE('other.jsonl', doc='another topic')"}}
+    assert dbxpipelines.documented_topics(MANIFEST_TEXT, docs) == MANIFEST_TEXT
+
+
+def test_a_datablock_window_toggles_the_topic_docs(journal_app, monkeypatch):
+    app = journal_app
+    read = []
+    monkeypatch.setattr(app, "_document_nested_", lambda window, text: read.append(window))
+    app.__click_point__(1, 0.0)
+    window = app.viewers[-1]
+    window.row = {"hash": "h"}
+    button = next(m for m in window.menus if getattr(m, "label", "").endswith("] docs"))
+    assert button.label == "[ ] docs" and button.visible()
+    button.on_click()
+    assert app.settings[dbxpipelines.DOCS] and button.label == "[x] docs" and read == [window]
+    assert app.__text_rendering__()[1]("t") == "t", "every window rendered with them"
+    button.on_click()
+    assert button.label == "[ ] docs" and app.__text_rendering__()[1] is dbxpipelines.without_docs
+
+
+def test_a_nested_datablocks_topics_are_documented_with_its_hash_after_them_as_a_spec_sorts_it():
+    text = """── spec ──
+{
+    'mpc': {
+        'TOPICS': {
+            'plans': "DATAFILE('plans.jsonl')"
+        },
+        'VERSION': '2',
+        'anchor': 'pkg.MPC',
+        'hash': 'bbbbbbbb22',
+        'spec': {}
+    }
+}"""
+    shown = dbxpipelines.documented_topics(text, {"bbbbbbbb22": {("plans",): "DATAFILE('plans.jsonl', doc='the plans')"}})
+    assert "doc='the plans'" in shown
+
+
+def test_a_datablocks_doc_is_in_its_tooltip_above_its_datetime_and_not_in_its_label(journal_app):
+    app = journal_app
+    row = app.snap.points[0]["row"]
+    row["doc"] = "a model, trained"
+    assert app.__point_doc__(0) is None, "with the docs off, at first"
+    app.settings[dbxpipelines.DOCS] = True
+    lines = app.__point_tooltip__(0).split("\n")
+    assert "a model, trained" in lines and lines[lines.index("a model, trained") + 1].endswith(app.__point_datetime__(0))
+    assert "a model, trained" not in (app.sublabel(0) or "")
+    for none in (None, "", "Datablock"):
+        row["doc"] = none
+        assert "Datablock" not in app.__point_tooltip__(0).split("\n")[1:]
+
+
+def test_a_right_click_on_empty_space_clears_the_selection(journal_app):
+    import pygame
+
+    app = journal_app
+    app.selected = {app._point_key_(0), app._point_key_(1)}
+    app.hover = None
+    right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(5, 5))
+    assert app._select_event_(right, 0.0)
+    assert app.selected == set() and app.popup is None, "cleared, no menu"
+    app.selected, app.hover = {app._point_key_(0), app._point_key_(1)}, 0
+    assert app._select_event_(right, 0.0) and app.selected and app.popup is not None, "on a selected point: its diff menu"

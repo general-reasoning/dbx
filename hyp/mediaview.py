@@ -17,6 +17,7 @@ import time
 import numpy as np
 import pygame
 
+from . import app
 from .thinkview import DIM, EDGE, TEXT, WINDOW_BG
 
 # The suffixes a file of a DATADIR is offered under, each as what shows it.
@@ -341,7 +342,7 @@ class MediaViewer:
         pygame.draw.rect(surf, WINDOW_BG, self.rect, border_radius=8)
         pygame.draw.rect(surf, EDGE, self.rect, 1, border_radius=8)
         self.closer = pygame.Rect(x + rw - 34, y + 8, 24, 24)
-        hot = self.closer.collidepoint(pygame.mouse.get_pos())
+        hot = self.closer.collidepoint(app.mouse_pos())
         if hot:
             pygame.draw.rect(surf, (52, 60, 76), self.closer, border_radius=4)
         c = self.closer.inflate(-12, -12)
@@ -400,7 +401,7 @@ class MediaViewer:
         row = pygame.Rect(body.x, body.bottom + 6, body.width, BUTTON)
         self.buttons = [(name, pygame.Rect(row.x + i * (BUTTON + 6), row.y, BUTTON, BUTTON))
                         for i, name in enumerate(CONTROLS)]
-        mouse = pygame.mouse.get_pos()
+        mouse = app.mouse_pos()
         for name, box in self.buttons:
             hot = box.collidepoint(mouse)
             if hot:

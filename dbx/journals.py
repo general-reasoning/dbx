@@ -54,7 +54,7 @@ import pyarrow.parquet as pq
 import tqdm
 import yaml
 
-from . import databits
+from . import databits, nfs
 from .databits import _env_
 from .databits import (
     OutputTee,
@@ -685,12 +685,15 @@ def filter_journal_frame(df: pd.DataFrame, **filter_kwargs) -> pd.DataFrame:
     """Filter a journal DataFrame by column matching, substring/pattern matching anywhere in the string, and date/datetime.
 
     A few keys name another column: `var` is `spec` (`var='name=x'`, the VAR field `name`), `entry_code` is `id`,
-    `subhash` is `code`, and `date` matches the day of `datetime`.
+    `subhash` is `code`, and `date` matches the day of `datetime`. A key ending in `~` keeps the rows that do NOT
+    match: `**{'tag~': 'sc_qa'}`, `tag~=sc_qa` in a filter string; where its column is missing, it drops none.
     """
     if df is None or df.empty or not filter_kwargs:
         return df
 
     for k, v in filter_kwargs.items():
+        negated = k.endswith('~')
+        k = k[:-1].strip() if negated else k
         if k not in df.columns:
             if k == 'entry_code' and 'id' in df.columns:
                 k = 'id'
@@ -699,21 +702,23 @@ def filter_journal_frame(df: pd.DataFrame, **filter_kwargs) -> pd.DataFrame:
             elif k == 'var' and 'spec' in df.columns:  # the spec is the VAR's fields: var=name=x matches its name
                 k = 'spec'
             elif k == 'date' and 'datetime' in df.columns:
-                df = df[_journal_date_mask_(_journal_datetimes_(df['datetime']), v)]
+                pass
+            elif negated:
                 continue
             else:
                 return df.iloc[0:0].reset_index(drop=True)
 
         if k == 'date':
-            df = df[_journal_date_mask_(_journal_datetimes_(df['datetime']), v)]
+            mask = _journal_date_mask_(_journal_datetimes_(df['datetime']), v)
         elif k == 'datetime':
             dt_series = _journal_datetimes_(df[k])
             if isinstance(v, (list, tuple)):
-                df = df[dt_series.isin([_journal_datetime_value_(x) for x in v])]
+                mask = dt_series.isin([_journal_datetime_value_(x) for x in v])
             else:
-                df = df[dt_series == _journal_datetime_value_(v)]
+                mask = dt_series == _journal_datetime_value_(v)
         else:
-            df = df[df[k].apply(lambda x: _match_journal_filter_(x, v))]
+            mask = df[k].apply(lambda x: _match_journal_filter_(x, v)).astype(bool)
+        df = df[~mask if negated else mask]
 
     df = df.reset_index(drop=True)
     return df
@@ -1665,6 +1670,15 @@ def _on_fs_of_(path, url):
     return m[1] + path if m else path
 
 
+def _writer_lake_(entry):
+    """The datalake *entry* -- a row, an entry -- recorded, as its writer saw it: what its paths are under (`dbx.nfs.recorded_lake`).
+
+    Its `datalake` column names it by its share, `nfs://`, since 2026-12-17; its paths stay the writer's.
+    """
+    column = functools.partial(BuildJournalEntry.column, entry)
+    return nfs.recorded_lake(column('datalake'), column('anchorkeypath'), column('anchor'), column('key'))
+
+
 def _datalakes_seen_(recorded, read_from):
     """Where a datalake its writer recorded as *recorded* is, to a reader of *read_from*: the likeliest first.
 
@@ -2270,6 +2284,8 @@ class Pretty:
         d = {name: getattr(self, name) for name in (
             'hash', 'code', 'version', 'revision', 'gitrepo', 'datalake',
             'anchor', 'tag', 'description', 'key', 'keyby', 'tree', 'session', 'id')}
+        d['doc'] = self.DOC
+        d['vardocs'] = self.var_docs()
         d['note'] = self.note()
         d['spec'], d['ops'] = self.spec, self.ops
         # The TEXT of each rendering, not the path of the file it was written to.
@@ -2323,6 +2339,19 @@ class Pretty:
     @property
     def anchor(self):
         return self._entry.get('anchor')
+
+    @property
+    def DOC(self):
+        """What the datablock's class is, in words, as its `DOC` said when this entry was written; None for none.
+
+        Named for `Datablock.DOC`, recorded in the entry as `doc`.
+        """
+        return BuildJournalEntry.column(self._entry, 'doc')
+
+    def var_docs(self) -> dict:
+        """`{field: doc}` of the datablock's VAR as its `Doc`s said when this entry was written (`datablocks.var_docs`); empty for none."""
+        text = BuildJournalEntry.column(self._entry, 'vardocs')
+        return dict(yaml.safe_load(text) or {}) if isinstance(text, str) else {}
 
     @property
     def hash(self):
@@ -2395,7 +2424,7 @@ class Pretty:
     @property
     def root(self):
         """Protocol-free root derived from `datalake` via `fsspec.url_to_fs`."""
-        url = self.datalake
+        url = _writer_lake_(self._entry)
         if url is None:
             return self._entry.get('root')  # legacy fallback
         _, root = fsspec.url_to_fs(url, **self._entry.storage_options)
@@ -2455,7 +2484,7 @@ class Pretty:
     # attribute namespace with every column name in the journal.
     @staticmethod
     def _fs_(entry):
-        url = BuildJournalEntry.column(entry, 'datalake') or entry.get('root')  # legacy fallback
+        url = _writer_lake_(entry) or entry.get('root')  # legacy fallback
         fs, _ = fsspec.url_to_fs(_on_fs_of_(url, entry.get('journal_entry_path')), **entry.storage_options)
         return fs
 
@@ -2872,7 +2901,7 @@ class BuildJournalEntry(pd.Series):
             raise ValueError(f"{self.__tag__()} records no quote to instantiate from")
 
         if handle is None:
-            env = {**({'DBX_DATALAKE': datalake} if (datalake := self.column(self, 'datalake')) else {}),
+            env = {**({'DBX_DATALAKE': datalake} if (datalake := _writer_lake_(self)) else {}),
                    **(remote_kwargs.pop('env', None) or {})}
             handle = remote(revision=revision, gitrepo=gitrepo, env=env, **remote_kwargs)
 
@@ -3867,8 +3896,8 @@ class BuildJournal:
                                          'build:start:datetime': dblk._build_start_dt,
                                          'build:end:datetime': dblk._build_end_dt,
                                          **{k: record[k] for k in ('version', 'dbx_version', 'revision', 'datalake',
-                                                              'anchor', 'hash', 'keyby', 'key', 'anchorkeypath',
-                                                              'code', 'tree', 'pipeline')},
+                                                              'anchor', 'doc', 'vardocs', 'hash', 'keyby', 'key',
+                                                              'anchorkeypath', 'code', 'tree', 'pipeline')},
                                          'session': dj.session,
                                          'id': entry_id,
                                          'cluster': cluster if cluster is not None else _env_.DBX_CLUSTER,
@@ -4024,7 +4053,7 @@ class BuildJournal:
                     'event': event,
                     'redirection': redirection if (redirection is None or isinstance(redirection, str))
                     else str(redirection),
-                    'env': dj._env_(BuildJournalEntry.column(entry, 'datalake'), storage_options),
+                    'env': dj._env_(_writer_lake_(entry), storage_options),
                     'gitrepo': databits.DBX_GIT_REPO,
                     'wrkrepo': databits.DBX_USE_WORK_REPO,
                     'python': sys.executable,
@@ -4254,8 +4283,8 @@ class BuildJournal:
 
     # What an entry records of its datablock (`_datablock_record_`'s columns, and the repo it came from): what
     # `write_as` copies from an entry to the next one it writes.
-    _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'hash', 'keyby', 'key',
-                           'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
+    _DATABLOCK_COLUMNS_ = ('version', 'dbx_version', 'revision', 'datalake', 'anchor', 'doc', 'vardocs', 'hash',
+                           'keyby', 'key', 'anchorkeypath', 'code', 'tree', 'pipeline', 'tag', 'description', 'topics', 'paths',
                            'slices', 'manifest', 'spec', 'ops', 'quote', 'cite', 'signature', 'identity', 'repr')
     # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
     # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
@@ -4344,8 +4373,12 @@ class BuildJournal:
         return {'version': dblk.version,
                 'dbx_version': dblk.dbx_version,
                 'revision': dblk.revision,
-                'datalake': dblk.datalake,
+                # By its share, where it is on one (`dbx.nfs`): what tells apart lakes mounted at one path.
+                'datalake': nfs.url(dblk.datalake),
                 'anchor': dblk.anchor,
+                'doc': dblk.DOC,
+                # Its VAR fields' `Doc`s, `{field: doc}`; None for none.
+                'vardocs': _yaml_text_(docs, sort_keys=False) if (docs := datablocks.var_docs(dblk.VAR)) else None,
                 'hash': dblk.hash,
                 'keyby': dblk.keyby,
                 'key': dblk.key,
@@ -5343,7 +5376,7 @@ class PipeJournal(BuildJournal):
     def _journals_of_(cls, entry) -> str:
         """`{datalake}/.pipelines/{anchor}/{key}/.journal`: where the pipeline *entry* records keeps its entries."""
         column = functools.partial(BuildJournalEntry.column, entry)
-        return os.path.join(column('datalake'), cls.ANCHOR, column('anchor'), column('key'), '.journal')
+        return os.path.join(_writer_lake_(entry), cls.ANCHOR, column('anchor'), column('key'), '.journal')
 
     @classmethod
     def _lake_(cls, dblk):
@@ -5535,7 +5568,7 @@ class PipeJournalEntry(BuildJournalEntry):
         if paths is None or (isinstance(paths, float) and pd.isna(paths)):
             one = row.get('entrypath')
             paths = [one] if isinstance(one, str) and one else []
-        lake = datalake or BuildJournalEntry.column(row, 'datalake') or default_datalake()
+        lake = datalake or _writer_lake_(row) or default_datalake()
         return [(str(p), lake) for p in paths]
 
 

@@ -206,7 +206,7 @@ class TestWrittenEntries:
             b = block(tmp_path)
             b.build()
         assert list(BuildJournal.read_refs(dj.written_entries())['event']) == ['build:start', 'build:end']
-        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True)
+        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
         assert list(BuildJournal.read_refs(dj.written_entries())['event']) == ['build:start', 'build:end']
 
     def test_only_this_handles(self, tmp_path):
@@ -1072,7 +1072,7 @@ class TestSessionIndex:
         old = pd.read_parquet(os.path.join(exec_dir, f))
         old['buildjournal_entries'] = [list(b.buildjournal(session=row['session'])['journal_entry_path'])]
         old.to_parquet(os.path.join(exec_dir, f))
-        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True)
+        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
         entries = dbx.execjournal(id=row['id'], iloc=0).dataentries()
         assert sorted(e['event'] for e in entries) == ['build:end', 'build:start']
         assert {e['session'] for e in entries} == {row['session']}
@@ -1470,7 +1470,7 @@ def test_a_compaction_holds_its_anchors_journal_exclusive_and_every_write_shared
     journal = os.path.join(str(tmp_path), dblk.anchor, '.journal')
     assert (journal, 'shared', True) in taken
     taken.clear()
-    BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), OVERRIDE=True)
+    BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
     assert (journal, 'exclusive', True) in taken
     taken.clear()
     BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), dry_run=True)
@@ -1528,8 +1528,8 @@ def test_the_pipeline_and_exec_journals_lock_as_the_build_journal_does(tmp_path,
     exec_dir = ExecJournal.dirpath(lake)
     assert taken == [(exec_dir, 'shared')]
     taken.clear()
-    ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True)
+    ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True, allow_unlocked=True)
     assert (exec_dir, 'exclusive') in taken
     taken.clear()
-    PipeJournal.UNSAFE_compact(['pkg.P'], datalake=lake, OVERRIDE=True)
+    PipeJournal.UNSAFE_compact(['pkg.P'], datalake=lake, OVERRIDE=True, allow_unlocked=True)
     assert (os.path.join(lake, PipeJournal.ANCHOR, 'pkg.P', '.journal'), 'exclusive') in taken

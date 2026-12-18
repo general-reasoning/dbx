@@ -390,6 +390,17 @@ journal is. The same calls are `ExecJournal`'s, `PipeJournal`'s and
   removed only if empty, so a file written meanwhile keeps its directory.
 - **`dry_run=True`** writes and checks the file, then removes it, and
   removes nothing else. Otherwise, without `OVERRIDE=True`, it asks first.
+- **Run it with `DBX_DB` set** (`source` the file `dbx.db init` wrote, the
+  server up: `dbx.db status`). A compaction holds its journal's lock
+  exclusive for the whole run, and every entry written holds it shared, so no
+  entry lands while it runs, to be removed unread. Without `DBX_DB` that lock
+  is a no-op and writers are not held off: so a compaction refuses, but a dry
+  run, or one passed `allow_unlocked=True` -- the caller's word that nothing
+  writes to the journal meanwhile.
+- **Stopped part way, it loses nothing.** Up to the move of its file nothing
+  has changed; after it, before every file it read is removed, the entries
+  left are in the compacted file too -- read twice until the next compaction,
+  which keeps each `id` once.
 - **Compact again whenever you like.** The compacted file is read as one more
   entry file, so the next compaction folds in what was written since -- and,
   for pipelines, drops the `create` entries that have piled up again.

@@ -1008,11 +1008,11 @@ class TestRunner:
         run = p.runner(cluster).build_tree()
         (row,) = dbx.pipejournal(datalake=str(tmp_path)).to_dict('records')
         assert row['event'] == 'create' and row['entrypaths'] == [p.entry.anchorkeypath]
-        PipeJournal.UNSAFE_compact(datalake=str(tmp_path), OVERRIDE=True)
+        PipeJournal.UNSAFE_compact(datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
         assert len(p.runner().runs()) == 2 and p.runner().runs()[-1].id == run.id
         assert len(dbx.pipejournal(datalake=str(tmp_path))) == 1
         monkeypatch.setattr(Single, 'JOURNAL', False)
-        PipeJournal.UNSAFE_compact(datalake=str(tmp_path), unjournaled=True, OVERRIDE=True)
+        PipeJournal.UNSAFE_compact(datalake=str(tmp_path), unjournaled=True, OVERRIDE=True, allow_unlocked=True)
         assert len(dbx.pipejournal(datalake=str(tmp_path))) == 0 and len(p.runner().runs()) == 2
 
     def test_the_run_journals_its_own_start_and_end_where_it_runs(self, cluster, kubectl, tmp_path, monkeypatch):

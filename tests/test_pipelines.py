@@ -330,7 +330,7 @@ def test_an_entrypoints_builds_are_found_in_its_compacted_journal(lake):
     p.create()
     p.entrypoint.build_tree()
     before = sorted(dbx.pipejournal(iloc=0).buildjournal()['id'])
-    BuildJournal.UNSAFE_compact([Root().anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([Root().anchor], OVERRIDE=True, allow_unlocked=True)
     assert sorted(dbx.pipejournal(iloc=0).buildjournal()['id']) == before
 
 

@@ -82,7 +82,7 @@ def test_compact_keeps_the_newest_entry_of_each_entrypath(lake, monkeypatch):
 
     dry = PipeJournal.UNSAFE_compact(dry_run=True).sort_values('pipeline')
     assert len(_journal_files(lake)) == n_files and dry['removed'].sum() > 0
-    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True).sort_values('pipeline')
+    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True).sort_values('pipeline')
     assert list(frame['removed']) == list(dry['removed'])
     after = {r['hash']: r['entrypaths'] for _, r in PipeJournal.collect().iterrows()}
     assert after == before and first in after[Flat(spec={'n': 1}).hash]
@@ -93,14 +93,14 @@ def test_compact_keeps_the_newest_entry_of_each_entrypath(lake, monkeypatch):
     assert _journal_files(lake) == [os.path.join(PipeJournal.ANCHOR, Flat().fqcn,
                                                  PipeJournal.COMPACTED.format(anchor=Flat().fqcn))]
     assert len(_journal_files(lake)) == n_files - frame['removed'].sum() + 1
-    again = PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    again = PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     assert list(again['action']) == ['unchanged'] and again['removed'].sum() == 0, "compacting again does nothing"
 
 
 def test_compact_removes_the_directories_it_empties_but_the_pipelines_own(lake):
     for n in range(2):
         Flat(spec={'n': n}).create()
-    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     pipeline_dir = os.path.join(lake, PipeJournal.ANCHOR, Flat().fqcn)
     assert frame['dirs'].sum() > 0
     assert not [d for d, sub, fs in os.walk(pipeline_dir) if not sub and not fs], "no directory left empty"
@@ -110,11 +110,11 @@ def test_compact_removes_the_directories_it_empties_but_the_pipelines_own(lake):
 def test_compacting_again_merges_and_drops_what_was_written_since(lake):
     for _ in range(2):
         Flat(spec={'n': 1}).create()
-    PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     for _ in range(2):
         Flat(spec={'n': 1}).create()     # duplicates of the compacted entry
     Flat(spec={'n': 2}).create()         # and a new pipeline
-    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     assert list(frame['entries']) == [4] and list(frame['dropped']) == [2]
     assert len(_journal_files(lake)) == 1
     assert sorted(PipeJournal.collect()['hash']) == sorted([Flat(spec={'n': 1}).hash, Flat(spec={'n': 2}).hash])
@@ -128,7 +128,7 @@ def test_compact_keeps_the_side_files_of_the_entries_it_keeps(lake):
     PipeJournal.write(p, 'job:submit', entrypath=entrypath, note='a run')
     sides = [f for f in _journal_files(lake) if f.endswith('.txt')]
     assert len(sides) == 3
-    PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     kept = PipeJournal.read(f"{PipeJournal.ANCHOR}/{p.anchor}", datalake=lake, index=None)
     assert sorted(kept['event']) == ['create', 'job:submit']
     assert sorted(BuildJournalEntry(row).read('note') for _, row in kept.iterrows()) == ['a run', 'newer']
@@ -139,7 +139,7 @@ def test_a_compacted_pipeline_entry_is_found_by_its_hash(lake):
     """`read_hash` looks where `PipeJournal.UNSAFE_compact` writes: not the whole journal read for one hash."""
     for _ in range(2):
         Flat(spec={'n': 1}).create()
-    PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     found = BuildJournal.read_hash(f"{PipeJournal.ANCHOR}/{Flat().anchor}", Flat(spec={'n': 1}).hash, datalake=lake)
     assert found is not None and list(found['event']) == ['create']
 
@@ -149,7 +149,7 @@ def test_compact_unjournaled_removes_the_pipelines_not_journaled_but_spared(lake
     for cls in (Quiet, Spared):
         p = cls()
         PipeJournal.write(p, 'create', entrypath=p.create().anchorkeypath)    # as written before JOURNAL
-    frame = PipeJournal.UNSAFE_compact(unjournaled=True, spare=['Spared'], OVERRIDE=True).set_index('pipeline')
+    frame = PipeJournal.UNSAFE_compact(unjournaled=True, spare=['Spared'], OVERRIDE=True, allow_unlocked=True).set_index('pipeline')
     assert frame.loc[Quiet().fqcn, 'action'] == 'removed: not journaled'
     assert frame.loc[Spared().fqcn, 'action'] == 'unchanged'
     assert set(PipeJournal.collect()['hash']) == {Flat().hash, Spared().hash}
@@ -165,7 +165,7 @@ def test_compact_a_class_not_importable_here_as_any_other(lake, monkeypatch):
     monkeypatch.delattr(sys.modules[Flat.__module__], 'Flat')
     frame = PipeJournal.UNSAFE_compact(dry_run=True)
     assert list(frame['action']) == ['compacted'] and list(frame['note']) == ['']
-    frame = PipeJournal.UNSAFE_compact(unjournaled=True, OVERRIDE=True)
+    frame = PipeJournal.UNSAFE_compact(unjournaled=True, OVERRIDE=True, allow_unlocked=True)
     assert list(frame['action']) == ['compacted'] and list(frame['dropped']) == [1]
     assert list(frame['note']) == ['not importable here; JOURNAL unchecked']
 
@@ -176,7 +176,7 @@ def test_an_unreadable_pipeline_journal_file_is_left_as_it_is(lake):
     entry = next(f for f in _journal_files(lake) if f.endswith('.parquet') and '/journal/' in f)
     empty = os.path.join(lake, os.path.dirname(entry), 'empty.parquet')     # beside an entry file
     open(empty, 'wb').close()
-    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True)
+    frame = PipeJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     assert list(frame['unreadable']) == [1] and list(frame['dropped']) == [1]
     assert os.path.exists(empty)
     assert len(PipeJournal.read(PipeJournal.ANCHOR, datalake=lake)) == 1
@@ -186,7 +186,7 @@ def test_compact_asks_first(lake, monkeypatch):
     for _ in range(2):
         Flat(spec={'n': 1}).create()
     monkeypatch.setattr('builtins.input', lambda prompt: 'n')
-    assert PipeJournal.UNSAFE_compact() is None
+    assert PipeJournal.UNSAFE_compact(allow_unlocked=True) is None
     assert len(PipeJournal.read(PipeJournal.ANCHOR, datalake=lake)) == 2
 
 
@@ -195,7 +195,7 @@ def test_compact_some_anchors(lake):
         Flat(spec={'n': 1}).create()
         p = Spared()
         PipeJournal.write(p, 'create', entrypath=p.create().anchorkeypath)
-    frame = PipeJournal.UNSAFE_compact([Flat().fqcn], OVERRIDE=True)
+    frame = PipeJournal.UNSAFE_compact([Flat().fqcn], OVERRIDE=True, allow_unlocked=True)
     assert list(frame['pipeline']) == [Flat().fqcn]
     entries = PipeJournal.read(PipeJournal.ANCHOR, datalake=lake)
     assert sorted(entries['hash']) == sorted([Flat(spec={'n': 1}).hash] + [Spared().hash] * 2)

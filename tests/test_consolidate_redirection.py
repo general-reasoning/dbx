@@ -253,7 +253,7 @@ class TestTheCrawl:
         """The compacted journal is a `.journal` in the anchor's own directory, which is still walked."""
         source = built(tmp_path)
         dblk = redirected(tmp_path, source)
-        BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), OVERRIDE=True)
+        BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
         assert set(BuildJournal.redirection_references(datalake=str(tmp_path))) == {dblk.anchorkeypath}
 
     def test_the_owner_of_a_path_is_found_by_its_journal(self, tmp_path):
@@ -263,7 +263,7 @@ class TestTheCrawl:
 
     def test_the_owner_of_a_path_is_found_in_a_compacted_journal(self, tmp_path):
         source = built(tmp_path)
-        BuildJournal.UNSAFE_compact(source.anchor, datalake=str(tmp_path), OVERRIDE=True)
+        BuildJournal.UNSAFE_compact(source.anchor, datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
         entry = BuildJournal.owner_entry(source.path('output'), datalake=str(tmp_path))
         assert entry['hash'] == source.hash
 

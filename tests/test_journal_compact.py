@@ -64,7 +64,7 @@ def test_compact_rewrites_an_anchors_entries_as_one_file(lake):
     dry = BuildJournal.UNSAFE_compact([Leaf().anchor], dry_run=True)
     assert len(_entry_files(lake, Leaf().anchor)) == 12 and dry['removed'].tolist() == [12]
 
-    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     (row,) = frame.to_dict('records')
     assert (row['entries'], row['removed'], row['unreadable']) == (12, 12, 0)
     files = _entry_files(lake, Leaf().anchor)
@@ -85,7 +85,7 @@ def test_compact_removes_the_directories_it_empties(lake):
         Leaf(spec={'n': n}).build()
     anchordir = os.path.join(lake, Leaf().anchor)
     entry_dirs = {os.path.dirname(f) for f in _entry_files(lake, Leaf().anchor)}
-    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     compacted = os.path.join(anchordir, BuildJournal.COMPACTED.format(anchor=Leaf().anchor))
     assert frame['dirs'].tolist()[0] > 0
     assert all(not os.path.isdir(d) for d in entry_dirs if d != os.path.dirname(compacted))
@@ -104,11 +104,11 @@ def test_a_dry_run_removes_no_directory(lake):
 
 def test_entries_written_after_are_compacted_with_the_compacted_ones(lake):
     Leaf(spec={'n': 1}).build()
-    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     Leaf(spec={'n': 2}).build()
     assert len(BuildJournal.read(Leaf().anchor, datalake=lake)) == 4
     assert len(_entry_files(lake, Leaf().anchor)) == 3, "the compacted file, and the second build's two"
-    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     assert frame['entries'].tolist() == [4] and len(_entry_files(lake, Leaf().anchor)) == 1
     assert len(BuildJournal.read(Leaf().anchor, datalake=lake)) == 4
 
@@ -129,7 +129,7 @@ def test_the_anchors_are_named_as_buildjournal_takes_them(lake, named):
     """An anchor, a Datablock class or a datablock, alone or in a list: the anchor it names is compacted."""
     Leaf().build()
     Other().build()
-    frame = dbx.buildjournal.UNSAFE_compact(named(), OVERRIDE=True)
+    frame = dbx.buildjournal.UNSAFE_compact(named(), OVERRIDE=True, allow_unlocked=True)
     assert frame['anchor'].tolist() == [Leaf().anchor]
     assert len(_entry_files(lake, Leaf().anchor)) == 1 and len(_entry_files(lake, Other().anchor)) == 2
 
@@ -137,7 +137,7 @@ def test_the_anchors_are_named_as_buildjournal_takes_them(lake, named):
 def test_the_anchors_default_to_every_anchor(lake):
     Leaf().build()
     Other().build()
-    frame = BuildJournal.UNSAFE_compact(OVERRIDE=True)
+    frame = BuildJournal.UNSAFE_compact(OVERRIDE=True, allow_unlocked=True)
     assert sorted(frame['anchor']) == sorted(dbx.anchors(lake))
 
 
@@ -147,7 +147,7 @@ def test_a_redirection_is_compacted_and_still_found(lake):
     src.build()
     dst.UNSAFE_redirect(paths=src.paths(), OVERRIDE=True)
     assert dst.redirected()
-    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     assert frame['unreadable'].tolist() == [0]
     again = Leaf(spec={'n': 2})
     assert again.redirected() and again.path('x') == src.path('x')
@@ -160,7 +160,7 @@ def test_read_hash_reads_a_compacted_journal(lake):
         Leaf(spec={'n': n}).build()
     leaf = Leaf(spec={'n': 1})
     before = BuildJournal.read_hash(leaf.anchor, leaf.hash, version=leaf.version, keyby=leaf.keyby, datalake=lake)
-    BuildJournal.UNSAFE_compact([leaf.anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([leaf.anchor], OVERRIDE=True, allow_unlocked=True)
     after = BuildJournal.read_hash(leaf.anchor, leaf.hash, version=leaf.version, keyby=leaf.keyby, datalake=lake)
     assert after is not None and set(after['hash']) == {leaf.hash}
     assert _rows(after) == _rows(before)
@@ -190,7 +190,7 @@ def _compacted(lake):
     leaves = [Leaf(spec={'n': n}) for n in range(3)]
     for leaf in leaves:
         leaf.build()
-    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     return leaves
 
 
@@ -213,7 +213,7 @@ def test_a_journal_compacted_again_is_read_again(lake, parquet_reads):
     leaves = _compacted(lake)
     _read_hash(leaves[0], lake)
     Leaf(spec={'n': 7}).build()
-    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     seven = Leaf(spec={'n': 7})
     assert set(_read_hash(seven, lake)['hash']) == {seven.hash}
 
@@ -260,7 +260,7 @@ def test_a_nested_past_composes_through_a_compacted_journal(lake):
     built = Holder(spec={'leaf': Leaf(spec={'n': 3}).build()}).build()
     now = Holder(spec={'leaf': Grown(spec={'n': 3})})
     assert now.hash != built.hash
-    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     assert now.var.leaf._past_recorded_(Grown.SPECIALIZATIONS[0]), "the Leaf it was, though its journal is compacted"
     row = now.find_specialization()
     assert row is not None and row['hash'] == built.hash
@@ -281,7 +281,7 @@ def test_unsafe_specialize_installs_a_nested_past(lake):
 def test_compact_asks_first(lake, monkeypatch):
     Leaf().build()
     monkeypatch.setattr('builtins.input', lambda prompt: 'n')
-    assert BuildJournal.UNSAFE_compact([Leaf().anchor]) is None
+    assert BuildJournal.UNSAFE_compact([Leaf().anchor], allow_unlocked=True) is None
     assert len(_entry_files(lake, Leaf().anchor)) == 2, "the build's start and end, as they were"
 
 
@@ -290,7 +290,7 @@ def test_a_compacted_entrypoint_still_counts_as_constructed(lake):
     built.create()
     unbuilt.create()
     built.entrypoint.build()
-    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     assert list(PipeJournal.collect(constructed_entrypoints_only=True)['hash']) == [built.hash]
 
 
@@ -299,14 +299,14 @@ def test_the_exec_journal_compacts_to_one_file(lake, parallelization):
     for i in range(5):
         write_exec_journal(f"print({i})  # step {i}", datalake=lake)
     before = read_exec_journal(lake)
-    result = ExecJournal.UNSAFE_compact(datalake=lake, parallelization=parallelization, OVERRIDE=True)
+    result = ExecJournal.UNSAFE_compact(datalake=lake, parallelization=parallelization, OVERRIDE=True, allow_unlocked=True)
     assert (result['entries'], result['removed']) == (5, 5)
     assert os.listdir(ExecJournal.dirpath(lake)) == [ExecJournal.COMPACTED]
     after = read_exec_journal(lake)
     assert sorted(after['id']) == sorted(before['id']) and sorted(after['comment']) == sorted(before['comment'])
     write_exec_journal("print(5)  # step 5", datalake=lake)
     assert len(read_exec_journal(lake)) == 6
-    assert ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True)['entries'] == 6
+    assert ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True, allow_unlocked=True)['entries'] == 6
     assert len(read_exec_journal(lake)) == 6
 
 
@@ -331,7 +331,7 @@ def test_a_compacted_file_that_does_not_read_back_as_written_leaves_the_journal_
 
     monkeypatch.setattr('pandas.testing.assert_frame_equal', differs)
     with pytest.raises(AssertionError, match='read back otherwise'):
-        BuildJournal.UNSAFE_compact([Leaf().anchor], parallelization='inline', OVERRIDE=True)
+        BuildJournal.UNSAFE_compact([Leaf().anchor], parallelization='inline', OVERRIDE=True, allow_unlocked=True)
     assert sorted(os.path.join(d, f) for d, _, fs in os.walk(anchordir) for f in fs) == listing
 
 
@@ -348,7 +348,7 @@ def test_an_unreadable_exec_file_is_left_as_it_is(lake):
         write_exec_journal(f"print({i})", datalake=lake)
     empty = os.path.join(ExecJournal.dirpath(lake), 'exec_empty.parquet')
     open(empty, 'wb').close()
-    result = ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True)
+    result = ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True, allow_unlocked=True)
     assert (result['entries'], result['removed'], result['unreadable']) == (3, 3, 1)
     assert sorted(os.listdir(ExecJournal.dirpath(lake))) == sorted([ExecJournal.COMPACTED, 'exec_empty.parquet'])
     assert len(read_exec_journal(lake)) == 3
@@ -370,7 +370,7 @@ def test_an_anchor_of_many_files_compacts_alone_and_is_checked_in_slices(lake, m
     monkeypatch.setattr(BuildJournal, '_CHECKED_ROWS_', 2)
     for n in range(5):
         Leaf(spec={'n': n}).build()
-    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    frame = BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     assert held and frame['verified'].tolist() == [True] and frame['entries'].tolist() == [10]
 
 
@@ -384,3 +384,33 @@ def test_emptied_dirs_go_a_level_at_a_time_and_a_dir_a_writer_fills_stays(tmp_pa
     assert BuildJournal._remove_emptied_dirs_(fs, [str(f) for f in files], str(root), n_workers=4) == 19 * 4
     assert sorted(os.listdir(root)) == ['k3']
 
+
+
+def test_compacting_without_dbx_db_is_refused_unless_allowed(lake, monkeypatch):
+    """Without DBX_DB the exclusive lock is a no-op: a compaction refuses, but a dry run or one told so."""
+    from dbx.journals import ExecJournal, PipeJournal
+
+    monkeypatch.delenv('DBX_DB', raising=False)
+    Leaf().build()
+    for compact in (lambda **k: BuildJournal.UNSAFE_compact([Leaf().anchor], **k), PipeJournal.UNSAFE_compact,
+                    lambda **k: ExecJournal.UNSAFE_compact(datalake=lake, **k)):
+        with pytest.raises(RuntimeError, match='DBX_DB is not set'):
+            compact(OVERRIDE=True)
+        compact(dry_run=True)
+    BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
+
+
+def test_a_compaction_stopped_before_removing_leaves_duplicates_the_next_one_drops(lake):
+    """Its file in place and the entry files it read not yet removed: the next compaction keeps each entry once."""
+    import shutil
+
+    Leaf().build()
+    anchor = Leaf().anchor
+    files = _entry_files(lake, anchor)
+    saved = {f: open(f, 'rb').read() for f in files}
+    BuildJournal.UNSAFE_compact([anchor], OVERRIDE=True, allow_unlocked=True)
+    for f, data in saved.items():  # as if it had stopped before removing them
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, 'wb').write(data)
+    BuildJournal.UNSAFE_compact([anchor], OVERRIDE=True, allow_unlocked=True)
+    assert len(BuildJournal.read(anchor, datalake=lake)) == 2

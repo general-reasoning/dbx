@@ -1410,6 +1410,7 @@ class ExecJournal:
                        n_workers=None,
                        dry_run: bool = False,
                        OVERRIDE: bool = False,
+                       allow_unlocked: bool = False,
                        log=None) -> dict:
         """Rewrite the exec journal as one parquet file, to read it in one go. No entry is dropped.
 
@@ -1427,6 +1428,7 @@ class ExecJournal:
             storage_options = default_storage_options()
         exec_dir = cls.dirpath(datalake)
         fs, _ = fsspec.url_to_fs(exec_dir, **storage_options)
+        BuildJournal._refuse_unlocked_("ExecJournal.UNSAFE_compact", dry_run, allow_unlocked)
         # No command is journaled meanwhile: every writer waits for it.
         with cls._lock_(fs_full_path(fs, fs._strip_protocol(exec_dir)), 'shared' if dry_run else 'exclusive', log=log):
             return cls._compact_locked_(fs, exec_dir, parallelization, n_workers, dry_run, OVERRIDE, log)
@@ -1456,7 +1458,7 @@ class ExecJournal:
         read = [(file, df) for file, df in zip(files, frames) if isinstance(df, pd.DataFrame)]
         for file, err in ((f, d) for f, d in zip(files, frames) if not isinstance(d, pd.DataFrame)):
             log.warning(f"ExecJournal.UNSAFE_compact: leaving unreadable {file}: {err}")
-        table = pd.concat([df for _, df in read], ignore_index=True)
+        table = BuildJournal._without_duplicates_(pd.concat([df for _, df in read], ignore_index=True))
         removed = [f for f, _ in read if f != compacted]
         result.update(entries=len(table), removed=len(removed), unreadable=len(files) - len(read))
         BuildJournal._write_compacted_(fs, table, compacted, dry_run=dry_run)
@@ -4318,6 +4320,25 @@ class BuildJournal:
     _MAX_KEY_DEPTH_ = 5
 
     @staticmethod
+    def _refuse_unlocked_(what: str, dry_run: bool, allow_unlocked: bool):
+        """Refuse *what*, a compaction, without `DBX_DB`: its exclusive lock is then a no-op, and an entry written while
+        it runs may be removed unread. A dry run removes nothing; *allow_unlocked* is the caller's word that nothing
+        writes to the journal meanwhile."""
+        from . import db  # Circular: dbx.db imports dbx.journals.
+        if not dry_run and not allow_unlocked and not db.enabled():
+            raise RuntimeError(f"{what}: DBX_DB is not set, so the journal is not locked and an entry written meanwhile "
+                               f"may be removed unread. Source the DBX_DB file (dbx.db) and run it again, or pass "
+                               f"allow_unlocked=True when nothing writes to the journal while it runs.")
+
+    @staticmethod
+    def _without_duplicates_(table):
+        """*table* without a second row of an `id` it holds already: what a compaction stopped between writing its file
+        and removing the files it read leaves for the next one. Rows without an id all stay."""
+        if 'id' not in getattr(table, 'columns', ()):
+            return table
+        return table[~(table['id'].notna() & table['id'].duplicated())].reset_index(drop=True)
+
+    @staticmethod
     def _journal_lock_(anchor_dir: str, mode: str, *, log=None):
         """A *mode* lock on the journal of the anchor at *anchor_dir* (`dbx.db`; a no-op without `DBX_DB`): shared by every
         entry written, exclusive for its compaction (`UNSAFE_compact`), which removes the entry files it read -- so no
@@ -4582,6 +4603,7 @@ class BuildJournal:
                        n_workers=None,
                        dry_run: bool = False,
                        OVERRIDE: bool = False,
+                       allow_unlocked: bool = False,
                        **kwargs) -> pd.DataFrame:
         """Rewrite each of *anchors*' journals as one parquet file, to read it in one go. No entry is dropped.
 
@@ -4604,6 +4626,7 @@ class BuildJournal:
         datalake = datalake or default_datalake()
         if datalake is None:
             raise ValueError(f"No datalake for {cls.__name__}.UNSAFE_compact(): pass datalake= or set DBX_DATALAKE")
+        cls._refuse_unlocked_(f"{cls.__name__}.UNSAFE_compact", dry_run, allow_unlocked)
         if storage_options is None:
             storage_options = default_storage_options()
         if anchors is None:
@@ -4677,7 +4700,7 @@ class BuildJournal:
         read = [f for f, df in zip(files, frames) if df is not None]
         unreadable = [f for f, df in zip(files, frames) if df is None]
         frames = [df for df in frames if df is not None]
-        table = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        table = cls._without_duplicates_(pd.concat(frames, ignore_index=True)) if frames else pd.DataFrame()
         del frames
         table.drop(columns=['journal_entry_path'], errors='ignore', inplace=True)
         return read, unreadable, table
@@ -5270,7 +5293,8 @@ class PipeJournal(BuildJournal):
                        parallelization='multithreading',
                        n_workers=None,
                        dry_run: bool = False,
-                       OVERRIDE: bool = False) -> pd.DataFrame:
+                       OVERRIDE: bool = False,
+                       allow_unlocked: bool = False) -> pd.DataFrame:
         """Each pipeline class's journal as one parquet file, without the entries `collect` would read only to drop.
 
         Of each pipeline's entries, the newest `create` -- by its `datetime`
@@ -5304,7 +5328,8 @@ class PipeJournal(BuildJournal):
         """
         return super().UNSAFE_compact(anchors, datalake=datalake, storage_options=storage_options,
                                       parallelization=parallelization, n_workers=n_workers, dry_run=dry_run,
-                                      OVERRIDE=OVERRIDE, unjournaled=unjournaled, spare=tuple(spare))
+                                      OVERRIDE=OVERRIDE, allow_unlocked=allow_unlocked, unjournaled=unjournaled,
+                                      spare=tuple(spare))
 
     @classmethod
     def _anchors_(cls, datalake, storage_options) -> list:

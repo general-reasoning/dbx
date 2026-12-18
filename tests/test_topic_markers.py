@@ -948,3 +948,11 @@ def test_declaring_subdirs_moves_the_hash_and_a_bare_marker_does_not(tmp_path):
     hashes = {c.__name__: c(datalake=str(tmp_path)).hash for c in (Bare, Noted, Declared)}
     assert len(set(hashes.values())) == 3, hashes
     assert repr(DATADIR) == 'DATADIR' and repr(DATADIR()) == 'DATADIR'
+
+
+def test_a_datadict_nested_key_with_keys_no_identifier_round_trips_through_recorded_topics():
+    """`dict({'GO STRAIGHT': ...})`, as a nested key renders where a key is no identifier, reads back as that mapping."""
+    marker = DATADICT('s.json', log={'all': dict(n='int'), 'GO STRAIGHT': dict(n='int')})
+    assert "dict({" in repr(marker)
+    read = literal_topics(str({'summary': marker}))
+    assert repr(read['summary']) == repr(marker)

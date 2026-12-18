@@ -1653,11 +1653,12 @@ def _topic_literal_(node):
     if isinstance(node, ast.Call):
         if not isinstance(node.func, ast.Name):
             raise ValueError(f"recorded TOPICS: {ast.dump(node.func)} is not a marker")
-        if node.func.id == 'dict' and not node.args:
-            # A DATADICT nested key renders as dict(...). Read as the mapping it
-            # spells, not through the registry: `dict` is not a marker, and this
+        if node.func.id == 'dict' and (not node.args or (len(node.args) == 1 and isinstance(node.args[0], ast.Dict))):
+            # A DATADICT nested key renders as dict(...) -- `dict({...})` where a key is no identifier, 'GO STRAIGHT'.
+            # Read as the mapping it spells, not through the registry: `dict` is not a marker, and this
             # stays a parse -- the keywords are themselves literals or dict()s.
-            return {kw.arg: _topic_literal_(kw.value) for kw in node.keywords}
+            return {**(_topic_literal_(node.args[0]) if node.args else {}),
+                    **{kw.arg: _topic_literal_(kw.value) for kw in node.keywords}}
         marker = _marker_named_(node.func.id)
         args = [_topic_literal_(arg) for arg in node.args]
         return _recorded_marker_(marker, args, {kw.arg: _topic_literal_(kw.value) for kw in node.keywords})

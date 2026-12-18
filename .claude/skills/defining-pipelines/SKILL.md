@@ -344,12 +344,22 @@ TOPICS = {
   place with a comprehension over those keys, the keys named in it:
   `**{planner: {group: dict(n='int', ...) for group in ('all', 'TURN LEFT')}
   for planner in ('log', 'mpc')}` (sctx SCVPlanOpenLoop `summary`, 2026-12-17).
-- **A doc names every key or column, one per line**: `doc=` of a DATADICT or
-  DATAFRAME says what each key or column is -- its meaning, units, signs,
+- **A doc names every key or column, one per line**: where its keys are not
+  documented in place (next rule), `doc=` of a DATADICT or DATAFRAME says what
+  each key or column is -- its meaning, units, signs,
   allowed values, null -- one item per `\n`-ended line, not a paragraph
   ("recording, end, why it was chosen" says nothing about `why`). A column
   holding strings of set forms lists the forms. A count is `n_<things>`
   (naming-counts), never the bare plural (`clips='int'`).
+- **Document a key where it is declared**: a DATADICT key, at any depth, or a
+  DATAFRAME column whose name does not speak for itself gets its doc on the key,
+  `n=Annotated['int', dbx.Doc("the group's clips")]`; a nested key the same
+  way, `de_5s=Annotated[dict(mean='float', median='float'), dbx.Doc("distance
+  from LOG at 5 s, metres")]` -- `dbx.Annotated`, which takes a nested dict as
+  typing's does not -- and inside a comprehension too. Like `doc=` it reaches no
+  identity, is journaled with the TOPICS and shown by hyp under its docs
+  toggle. The marker's `doc=` then says what the file is as a whole, and
+  leaves out what the keys' docs say. A key whose name says it all needs none.
 - **Spell VAR out too, every field, in every class**: a pipeline's VAR
   subclasses `Pipeline.VAR`, a datablock's `Datablock.VAR`, and lists every
   field it has -- never `class VAR(OtherPipeline.VAR): pass`, nor another

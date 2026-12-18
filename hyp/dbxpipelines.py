@@ -337,6 +337,32 @@ def drop_kwargs(text, names):
     return "".join(out)
 
 
+def drop_annotations(text):
+    """*text*, in call syntax, with each `Annotated[value, Doc(...)]` -- a documented DATADICT key or DATAFRAME column, as
+    dbx records it -- as its value alone, at every depth; its strings and brackets respected."""
+    out, i, quote = [], 0, None
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            out.append(text[i : i + 2] if ch == "\\" else ch)
+            i += 2 if ch == "\\" else 1
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"":
+            quote = ch
+        elif text.startswith("Annotated[", i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            start = i + len("Annotated[")
+            end = _value_end_(text, start)  # the comma before the Doc(...)
+            close = _value_end_(text, end + 1) if end < len(text) and text[end] == "," else end
+            out.append(drop_annotations(text[start:end]))
+            i = close + 1  # past its ]
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _value_end_(text, i):
     """Where the value starting at *i* of *text* ends: at the comma or closing bracket that is not its own."""
     depth, quote = 0, None
@@ -523,7 +549,8 @@ def _without_var_doc_(line):
 
 
 def without_topic_docs(text):
-    """An entry's text, as `entry` lays it out, with its `topics` less their documentation: `TOPIC_DOC_KWARGS`.
+    """An entry's text, as `entry` lays it out, with its `topics` less their documentation: `TOPIC_DOC_KWARGS`, and each
+    documented key's `Annotated[..., Doc(...)]` (`drop_annotations`).
 
     Only the `topics` column is touched -- its first line to the next column -- so a `doc=` anywhere else stays.
     """
@@ -532,7 +559,7 @@ def without_topic_docs(text):
     if start is None:
         return text
     end = next((i for i in range(start + 1, len(lines)) if not lines[i].startswith(" ")), len(lines))
-    dropped = drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS)
+    dropped = drop_annotations(drop_kwargs("\n".join(lines[start:end]), TOPIC_DOC_KWARGS))
     # Laid out again, as `entry` lays them out: a call a doc= made long may fit on one line without it.
     pad = re.match(r"topics +", lines[start]).end()
     value = "\n".join(line[pad:] for line in dropped.split("\n"))

@@ -481,6 +481,92 @@ def _template_fields_(text) -> tuple:
     return tuple(fields_)
 
 
+class _DocumentedKey_:
+    """A `DATADICT` key's value or a `DATAFRAME` column's dtype with its doc: what `Annotated[value, Doc(...)]` makes of
+    a nested dict, which `typing.Annotated` refuses, and what a recorded `Annotated[...]` reads back as."""
+
+    __slots__ = ('value', 'doc')
+
+    def __init__(self, value, doc):
+        self.value, self.doc = value, doc
+
+    def __repr__(self):
+        return f"Annotated[{self.value!r}, Doc({self.doc!r})]"
+
+
+class _Annotated_:
+    """`dbx.Annotated`: `typing.Annotated`, which also takes a nested dict -- a `DATADICT` key's schema -- as what it annotates.
+
+    `x: Annotated[int, Doc("...")]` documents a VAR field (`var_docs`); in a TOPICS declaration,
+    `n=Annotated['int', Doc("...")]` documents a `DATADICT` key or a `DATAFRAME` column, and
+    `de_5s=Annotated[dict(mean='float'), Doc("...")]` a nested key, at any depth (`_split_key_docs_`).
+    """
+
+    def __getitem__(self, params):
+        value, *extras = params if isinstance(params, tuple) else (params,)
+        if isinstance(value, dict):
+            docs = [e.documentation for e in extras if isinstance(e, Doc)]
+            if len(docs) != 1 or len(extras) != 1:
+                raise TypeError(f"Annotated[{{...}}, ...] takes one Doc(...) after a nested dict, got {extras!r}")
+            return _DocumentedKey_(value, docs[0])
+        return typing.Annotated[params]
+
+    def __repr__(self):
+        return 'dbx.Annotated'
+
+
+Annotated = _Annotated_()
+
+
+def _key_doc_(value):
+    """*value*, a `DATADICT` key's or `DATAFRAME` column's declaration, as `(what it declares, its doc or None)`."""
+    if isinstance(value, _DocumentedKey_):
+        return value.value, value.doc
+    if typing.get_origin(value) is typing.Annotated:
+        base, *extras = typing.get_args(value)
+        docs = [e.documentation for e in extras if isinstance(e, Doc)]
+        if len(docs) != 1:
+            raise TypeError(f"a key's Annotated[...] takes one Doc(...), got {extras!r}")
+        return (base.__forward_arg__ if isinstance(base, typing.ForwardRef) else base), docs[0]
+    return value, None
+
+
+def _split_key_docs_(schema, kind, _path=()):
+    """*schema* -- a `DATADICT`'s keys or a `DATAFRAME`'s columns, some `Annotated[..., Doc(...)]` -- as `(schema, docs)`:
+    the schema without its docs, its identity, and `{(key, ...): doc}` of the keys documented, at every depth."""
+    plain, docs = {}, {}
+    for key, value in schema.items():
+        value, doc = _key_doc_(value)
+        if doc is not None:
+            check_topic_doc(f"{kind} key {'.'.join((*_path, str(key)))!r}", doc)
+            docs[(*_path, key)] = doc
+        if isinstance(value, dict):
+            value, inner = _split_key_docs_(value, kind, (*_path, key))
+            docs.update(inner)
+        plain[key] = value
+    return plain, docs
+
+
+def _render_documented_schema_(schema, docs, _path=(), *, literal=False):
+    """A `DATADICT` schema or `DATAFRAME` columns as `_render_schema_` renders them, each key documented in *docs* as
+    `Annotated[value, Doc('...')]`: what the journal records, and `_topic_literal_` reads back. *literal* renders the
+    mapping form, as a nested dict under it is."""
+    def value(key, dtype, keyword):
+        path = (*_path, key)
+        if isinstance(dtype, dict):
+            text = (f"dict({_render_documented_schema_(dtype, docs, path)})" if keyword
+                    else _render_documented_schema_(dtype, docs, path, literal=True))
+        else:
+            text = repr(dtype)
+        return f"Annotated[{text}, Doc({docs[path]!r})]" if path in docs else text
+
+    if not schema:
+        return '{}' if literal else ''
+    if literal or not all(isinstance(key, str) and key.isidentifier() and key != 'doc' for key in schema):
+        return '{' + ', '.join(f"{key!r}: {value(key, dtype, False)}" for key, dtype in schema.items()) + '}'
+    return ', '.join(f"{key}={value(key, dtype, True)}" for key, dtype in schema.items())
+
+
 def check_topic_doc(kind, doc):
     """Refuse a doc that is not prose."""
     if not isinstance(doc, str) or not doc.strip():
@@ -1141,10 +1227,11 @@ class _DataDictMeta_(_DataFileMeta_):
         cls._check_filename_(filename)
         if doc is not None:
             check_topic_doc(cls.__name__, doc)
-        schema = dict(mapping[0]) if mapping else dict(typed)
+        # A key's doc -- `n=Annotated['int', Doc('...')]`, at any depth -- is documentation: out of the schema, the identity.
+        schema, keydocs = _split_key_docs_(dict(mapping[0]) if mapping else dict(typed), cls.__name__)
         cls._check_schema_(schema)
         return _DataDictMeta_(cls.__name__, (cls,),
-                             {'filename': filename, 'schema': schema, 'doc': doc})
+                             {'filename': filename, 'schema': schema, 'doc': doc, 'keydocs': keydocs})
 
     def __repr__(cls):
         filename = cls.__dict__.get('filename')
@@ -1155,6 +1242,15 @@ class _DataDictMeta_(_DataFileMeta_):
         return f"{cls.__name__}({filename!r}{', ' + rendered if rendered else ''})"
 
     __str__ = __repr__
+
+    def _render_(cls, doc: bool = False) -> str:
+        """As `TopicMarkerMeta._render_`, and with *doc* each documented key as `Annotated[value, Doc('...')]`, in place."""
+        keydocs = cls.__dict__.get('keydocs')
+        if not doc or not keydocs:
+            return super()._render_(doc)
+        rendered = _render_documented_schema_(cls.__dict__.get('schema') or {}, keydocs)
+        extra = _doc_args_(cls)
+        return f"{cls.__name__}({', '.join([repr(cls.__dict__['filename']), *([rendered] if rendered else []), *extra])})"
 
 
 class DATADICT(DATAFILE, metaclass=_DataDictMeta_):
@@ -1650,6 +1746,12 @@ def _topic_literal_(node):
         return _var_ref_literal_(node)
     if isinstance(node, ast.Name):
         return _marker_named_(node.id)
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == 'Annotated':
+        # A documented key, as `_render_documented_schema_` records it: `Annotated[value, Doc('...')]`.
+        value, doc = node.slice.elts if isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2 else (None, None)
+        if not (isinstance(doc, ast.Call) and isinstance(doc.func, ast.Name) and doc.func.id == 'Doc' and len(doc.args) == 1):
+            raise ValueError(f"recorded TOPICS: {ast.unparse(node)} is no Annotated[value, Doc('...')]")
+        return _DocumentedKey_(_topic_literal_(value), ast.literal_eval(doc.args[0]))
     if isinstance(node, ast.Call):
         if not isinstance(node.func, ast.Name):
             raise ValueError(f"recorded TOPICS: {ast.dump(node.func)} is not a marker")

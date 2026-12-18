@@ -613,6 +613,16 @@ def test_without_docs_an_entry_shows_no_doc_row_topic_doc_or_var_doc():
     assert "what T is" not in bare and "in two lines" not in bare and "the marker" not in bare and "how many" not in bare
     assert "    'n': 1," in bare.split("\n") and "'a  # b'" in bare and "datetime" in bare
 
+
+def test_without_docs_a_documented_key_is_its_value_alone():
+    recorded = ("{'s': DATADICT('s.json', n=Annotated['int', Doc(\"clips, [all], ']'\")], "
+                "d=Annotated[dict(m='float', x=Annotated['float', Doc('x')]), Doc('d')], doc='the summary')}")
+    assert dbxpipelines.drop_annotations(recorded) == ("{'s': DATADICT('s.json', n='int', d=dict(m='float', x='float'), "
+                                                       "doc='the summary')}")
+    row = {"anchor": "pkg.T", "datetime": "2026-10-12T20-54-57.071615", "topics": recorded}
+    bare = dbxpipelines.without_docs(dbxpipelines.entry(row).text)
+    assert "Annotated" not in bare and "Doc(" not in bare and "n='int'" in bare
+
 def test_reload_picks_up_new_pipelines_and_lays_out_afresh(tmp_path, monkeypatch):
     from hyp import layout
 

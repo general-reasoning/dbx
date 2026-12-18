@@ -267,3 +267,44 @@ def test_a_slice_takes_a_doc_too(tmp_path):
     m = DATASLICE(idx='int', doc='one row per frame')
     assert repr(m) == "DATASLICE(idx='int')" and m.doc == 'one row per frame'
     assert literal_topics(render_topics({'s': m}, doc=True))['s'].doc == 'one row per frame'
+
+
+def _summary_(documented: bool):
+    def doc(value, text):
+        return dbx.Annotated[value, dbx.Doc(text)] if documented else value
+
+    return DATADICT('summary.json',
+                    n=doc('int', "the group's clips"),
+                    de_5s=doc(dict(mean='float', median=doc('float', 'the median, metres')), 'distance from LOG at 5 s'),
+                    **{planner: doc({group: dict(n=doc('int', 'clips')) for group in ('all', 'GO STRAIGHT')}, 'per group')
+                       for planner in ('log', 'mpc')})
+
+
+def test_a_key_is_documented_in_place_at_every_depth_out_of_the_identity():
+    """`Annotated[value, Doc(...)]` on a DATADICT key, a nested one, or one under keys no identifier: no hash moves."""
+    documented, plain = _summary_(True), _summary_(False)
+    assert repr(documented) == repr(plain) and documented.schema == plain.schema
+    assert documented.keydocs == {('n',): "the group's clips", ('de_5s',): 'distance from LOG at 5 s',
+                                  ('de_5s', 'median'): 'the median, metres', ('log',): 'per group',
+                                  ('log', 'all', 'n'): 'clips', ('log', 'GO STRAIGHT', 'n'): 'clips',
+                                  ('mpc',): 'per group', ('mpc', 'all', 'n'): 'clips', ('mpc', 'GO STRAIGHT', 'n'): 'clips'}
+    assert plain.keydocs == {}
+
+
+def test_a_keys_doc_is_recorded_beside_it_and_read_back_from_recorded_topics():
+    import typing
+
+    topics = {'summary': _summary_(True),
+              'rows': DATAFRAME('rows.parquet', recording=typing.Annotated['str', dbx.Doc('the recording')], end='int')}
+    recorded = render_topics(topics, doc=True)
+    assert "n=Annotated['int', Doc(\"the group's clips\")]" in recorded and "Doc('the recording')" in recorded
+    assert "Annotated" not in str(topics), "the identity renders no doc"
+    back = literal_topics(recorded)
+    assert render_topics(back, doc=True) == recorded and str(back) == str(topics)
+    assert back['rows'].keydocs == {('recording',): 'the recording'}
+    assert pickle.loads(pickle.dumps(topics['summary'])).keydocs == topics['summary'].keydocs
+
+
+def test_a_nested_dict_takes_one_doc_alone():
+    with pytest.raises(TypeError, match='one Doc'):
+        dbx.Annotated[dict(a='int'), 'not a doc']

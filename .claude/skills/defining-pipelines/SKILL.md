@@ -333,6 +333,23 @@ TOPICS = {
   in an `over=` binding: write both out in full. Repetition is the price of
   each class saying what it holds on its own page. (An instance-dependent
   declaration is a `forward_property`, and still spells out its class value.)
+- **No side definitions inside a declaration either**: no module constant for
+  a topic's marker (`_PLOTS_INDEX_`) or for a nested schema (`log=_PLANNER_`).
+  The journal and hyp render the expanded marker, but the source must read on
+  its own: a reader learns what a topic holds where the topic is declared,
+  without jumping to another definition. Two classes holding the same index
+  each write it out. Spell a nested DATADICT's keys out in place to their
+  leaves (`scores=dict(mean='float', median='float')`); when the same shape
+  repeats under keys that are data -- planners, commands -- write it once in
+  place with a comprehension over those keys, the keys named in it:
+  `**{planner: {group: dict(n='int', ...) for group in ('all', 'TURN LEFT')}
+  for planner in ('log', 'mpc')}` (sctx SCVPlanOpenLoop `summary`, 2026-12-17).
+- **A doc names every key or column, one per line**: `doc=` of a DATADICT or
+  DATAFRAME says what each key or column is -- its meaning, units, signs,
+  allowed values, null -- one item per `\n`-ended line, not a paragraph
+  ("recording, end, why it was chosen" says nothing about `why`). A column
+  holding strings of set forms lists the forms. A count is `n_<things>`
+  (naming-counts), never the bare plural (`clips='int'`).
 - **Spell VAR out too, every field, in every class**: a pipeline's VAR
   subclasses `Pipeline.VAR`, a datablock's `Datablock.VAR`, and lists every
   field it has -- never `class VAR(OtherPipeline.VAR): pass`, nor another

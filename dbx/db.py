@@ -18,7 +18,8 @@ What is locked, and when:
 - An anchor's journal, `{anchor dir}/.journal`: every entry written takes a shared lock on it while it
   writes its file, and `UNSAFE_compact` -- the build journal's and the pipeline journal's -- an exclusive one
   for the whole compaction, since it removes the entry files it read. Both wait: no entry lands mid-compaction,
-  to be removed unread.
+  to be removed unread. The exec journal, `{datalake}/.exec/.journal`, the same: each command journaled shared,
+  `ExecJournal.UNSAFE_compact` exclusive.
 
 So two processes building the same datablock -- two Jobs whose trees share a subtree -- take
 turns: the second waits for the first, then finds the datablock valid and skips it, rather than

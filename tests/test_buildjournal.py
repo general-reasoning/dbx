@@ -1506,3 +1506,30 @@ def test_journal_only_needs_the_data_here(tmp_path):
     there = block(tmp_path / 'there').build()
     with pytest.raises(ValueError, match='copy its data first'):
         block(tmp_path / 'here').UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, journal_only=True)
+
+
+def test_the_pipeline_and_exec_journals_lock_as_the_build_journal_does(tmp_path, monkeypatch):
+    """A pipeline's entry and a journaled command are written shared; their compactions hold the journal exclusive."""
+    import contextlib
+
+    from dbx import db
+    from dbx.journals import ExecJournal, PipeJournal, write_exec_journal
+
+    taken = []
+
+    @contextlib.contextmanager
+    def lock(path, mode='shared', **kwargs):
+        taken.append((path, mode))
+        yield
+
+    monkeypatch.setattr(db, 'lock', lock)
+    lake = str(tmp_path)
+    write_exec_journal("dbx.pprint 'x'", datalake=lake)
+    exec_dir = ExecJournal.dirpath(lake)
+    assert taken == [(exec_dir, 'shared')]
+    taken.clear()
+    ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True)
+    assert (exec_dir, 'exclusive') in taken
+    taken.clear()
+    PipeJournal.UNSAFE_compact(['pkg.P'], datalake=lake, OVERRIDE=True)
+    assert (os.path.join(lake, PipeJournal.ANCHOR, 'pkg.P', '.journal'), 'exclusive') in taken

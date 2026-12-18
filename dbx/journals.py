@@ -565,7 +565,8 @@ def write_exec_journal(s: str,
         'comment': comment if comment is not None else exec_comment(s),
     }
     df = pd.DataFrame([entry_data])
-    with fs.open(file_path, 'wb') as f:
+    # Shared with every other writer, exclusive of a compaction (`ExecJournal._lock_`).
+    with ExecJournal._lock_(fs_full_path(fs, fs._strip_protocol(exec_dir)), 'shared'), fs.open(file_path, 'wb') as f:
         df.to_parquet(f)
     return entry_data
 
@@ -1426,6 +1427,20 @@ class ExecJournal:
             storage_options = default_storage_options()
         exec_dir = cls.dirpath(datalake)
         fs, _ = fsspec.url_to_fs(exec_dir, **storage_options)
+        # No command is journaled meanwhile: every writer waits for it.
+        with cls._lock_(fs_full_path(fs, fs._strip_protocol(exec_dir)), 'shared' if dry_run else 'exclusive', log=log):
+            return cls._compact_locked_(fs, exec_dir, parallelization, n_workers, dry_run, OVERRIDE, log)
+
+    @staticmethod
+    def _lock_(exec_dir: str, mode: str, *, log=None):
+        """A *mode* lock on the exec journal at *exec_dir* (`dbx.db`; a no-op without `DBX_DB`): shared by every command
+        journaled, exclusive for `UNSAFE_compact`, which removes the files it read. Waited for either way."""
+        from . import db  # Circular: dbx.db imports dbx.journals.
+        return db.lock(exec_dir.rstrip('/'), mode, wait=True, log=log)
+
+    @classmethod
+    def _compact_locked_(cls, fs, exec_dir, parallelization, n_workers, dry_run, OVERRIDE, log) -> dict:
+        """`UNSAFE_compact`, under its lock."""
         compacted = os.path.join(fs._strip_protocol(exec_dir), cls.COMPACTED)
         files = sorted(fs.glob(os.path.join(exec_dir, '*.parquet'))) if fs.exists(exec_dir) else []
         result = {'files': len(files), 'entries': 0, 'removed': 0, 'unreadable': 0, 'compacted': compacted}

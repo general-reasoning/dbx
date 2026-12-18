@@ -2948,6 +2948,10 @@ class Datablock:
     # build -- one stopped where it ran, before its last topics. A specialization adopts from one only the topics
     # it copied (`_copied_topics_`), and only when it names no others.
     PARTIAL_SPECIALIZATION_EVENTS = ('UNSAFE_copy_from:PARTIAL',)
+    # The events that re-record a datablock already constructed -- its TOPICS, docs and paths as it stands now
+    # (`update`): one counts as its construction, newest first, once the hash has a SPECIALIZATION_EVENTS entry,
+    # so a schema re-journaled supersedes the one its build recorded. Alone they say nothing of its data.
+    UPDATE_EVENTS = ('update',)
     # How a copy's note names the topics it skipped, after the source: what `_copied_topics_` reads back from a
     # partial copy journaled before its entries named the topics copied.
     _COPY_SKIPPED_ = '; skipped, not at the source: '
@@ -9392,9 +9396,12 @@ class Datablock:
                  f"{'here' if anchor == self.anchor else 'under that anchor'}")
             return None
         candidates = 0
+        if 'datetime' in j.columns:
+            j = j.sort_values('datetime', ascending=False, kind='stable')
+        constructed = 'event' in j.columns and j['event'].isin(self.SPECIALIZATION_EVENTS).any()
         for i in range(len(j)):
             entry = BuildJournalEntry(j.iloc[i].dropna(), storage_options=self.storage_options)
-            if entry.get('event') in self.SPECIALIZATION_EVENTS:
+            if entry.get('event') in self.SPECIALIZATION_EVENTS or (constructed and entry.get('event') in self.UPDATE_EVENTS):
                 copied = None
             elif entry.get('event') in self.PARTIAL_SPECIALIZATION_EVENTS:
                 copied = self._copied_topics_(entry)

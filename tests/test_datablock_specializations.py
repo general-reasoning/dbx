@@ -68,6 +68,22 @@ class TestFindSpecialization:
         assert _redirected(table) == [True, True, True]
 
 
+    def test_an_update_of_a_built_datablock_is_its_construction_newest_first(self, tmp_path, monkeypatch):
+        """`update()` re-records a built datablock -- its TOPICS and docs now -- and supersedes its build's entry."""
+        v1table(tmp_path, spec={'n': 3}).build()
+        old = v1table(tmp_path, spec={'n': 3}).tablet(0)
+        built = old.buildjournal(event='build:end').get(0).pretty.id
+        old.update('re-recorded')
+        updated = old.buildjournal(event='update').get(0).pretty.id
+        TestOneJournalReadForAWholeTable._grow_the_tablet(monkeypatch)
+        row = v1table(tmp_path, spec={'n': 3}, use_tablet_specializations=False).tablet(0).find_specialization()
+        assert row is not None and row['entry'] == updated != built
+
+    def test_an_update_alone_constructs_nothing(self, tmp_path, monkeypatch):
+        v1table(tmp_path, spec={'n': 3}).tablet(0).update('never built')
+        TestOneJournalReadForAWholeTable._grow_the_tablet(monkeypatch)
+        assert v1table(tmp_path, spec={'n': 3}, use_tablet_specializations=False).tablet(0).find_specialization() is None
+
 class TestUseDatablockSpecializations:
 
     def test_the_stack_sets_its_datablocks(self, grown):

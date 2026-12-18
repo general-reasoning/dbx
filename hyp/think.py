@@ -1287,9 +1287,11 @@ class HypThink(Hyp):
         """The Claude session's window open, wherever it is -- the center or a tile -- or None."""
         return next((w for w in self.windows() if isinstance(w, claude.ClaudeWindow)), None)
 
-    def _hand_off_(self, window):
+    def _hand_off_(self, window, ask=True):
         """Hand *window*'s session off: to the cloud (`claude.CloudHandoff`), or, the setting off, to the phone by Remote Control
-        (`claude.Handoff`), its QR code in the window either way."""
+        (`claude.Handoff`), its QR code in the window either way. With *ask* -- a hand-off by hand -- one to the cloud asks
+        first where it would push more than the conversation (`_to_cloud_`); without -- the window closing -- it hands off
+        the conversation alone, at once."""
         if not window.session.resumable:
             window.note = "nothing to hand off yet: send a first message, then hand it off"
             return
@@ -1303,7 +1305,10 @@ class HypThink(Hyp):
                 window.handoff = claude.CloudHandoff(window.session, self._branch_name_(window.session.md_url))
                 window.handoff.start()  # pushed, and begun, on a thread of its own
 
-            self._to_cloud_(go, f"“{window.session.title()}”")
+            if ask:
+                self._to_cloud_(go, f"“{window.session.title()}”")
+            else:
+                go()
             return
         window.handoff = claude.Handoff(window.session, self._branch_name_(window.session.md_url))
         before = window.session.id
@@ -1578,7 +1583,7 @@ class HypThink(Hyp):
                 and not window.busy()
             window.close_input()
             if handing:
-                self._hand_off_(window)  # saved first, there and then
+                self._hand_off_(window, ask=False)  # saved first, there and then: the conversation alone, nothing asked
             elif window.session.dirty():  # a turn not yet filed: one cancelled as it was closed has none
                 self._file_(window.session)
             if window.handoff is not None and window.handoff.problem is None:

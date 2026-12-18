@@ -2322,6 +2322,19 @@ def test_docs_hands_off_to_the_cloud_by_default_and_takes_it_back_when_reopened_
     assert "Answered in the cloud." in open(url).read()
 
 
+def test_a_window_closed_hands_off_its_conversation_alone_asking_nothing_however_much_else_changed(app, saved, github):
+    tree, url = saved
+    app.settings.update({"hand off to the cloud": True, "sessions on remote": True})
+    (tree / "draft.py").write_text("z = 3\n")
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    app._close_(window)
+    assert app.popup is None, "closing asks nothing"
+    assert isinstance(window.handoff, claude.CloudHandoff) and window.session.id in app.handoffs and "in the cloud" in app.status
+    assert _until_(lambda: window.session.cloud is not None)
+    assert "draft.py" in " ".join(f for _, f in claude.changes(str(tree))), "the rest left as it was: not committed"
+
+
 def test_a_message_queued_while_claude_answered_is_a_turn_of_its_own(cli):
     events = [{"type": "user", "uuid": "h", "message": {"content": claude.HYP_MARK + "read the files"}},
               {"type": "assistant", "uuid": "a0", "message": {"content": [{"type": "tool_use"}]}},

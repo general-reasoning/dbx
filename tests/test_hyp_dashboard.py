@@ -7,7 +7,7 @@ from hyp import dashboard
 
 HOME = "/lake"
 LAMBDA = "sftp://host/lake"
-TEXT = f"""<!-- dbx-dashboard: 2
+TEXT = f"""<!-- dbx-dashboard: 3
 datalake: {HOME}
 datalakes:
   lambda: {LAMBDA}
@@ -17,7 +17,7 @@ anchor_prefix: pkg.
 
 ## Running
 
-| cluster | job | agent | entrypoint | dbx hash | dbx session | when | comment |
+| cluster | job | agent | entrypoint | pipeline hash | dbx session | when | comment |
 |---|---|---|---|---|---|---|---|
 | Lambda | `f1bae` | sctx | `run('p')` | `2eb65a0e` | `67388d86` | now | x <!-- dbx: lake=lambda hash=2eb65a0e{'1' * 56} session=67388d86-aaaa --> |
 | Crusoe + Lambda | `a1` / `b2` | vx | `run('q')` | `c1b41cf3` | `7a65493b` / `4cfde8fd` | now | <!-- dbx: lake=home hash=-- session=7a65493b-bbbb --> <!-- dbx: lake=lambda hash=-- session=4cfde8fd-cccc --> |
@@ -25,7 +25,7 @@ anchor_prefix: pkg.
 
 ## Shipments
 
-| direction | datablocks | dbx hash | what | size | dbx session | state | comment |
+| direction | datablocks | datablock hash | what | size | dbx session | state | comment |
 |---|---|---|---|---|---|---|---|
 | Lambda → here | Train, Clips | `79fc7add`, `7a3917dc` | weights | 9 GB | `35c818c0` | done | |
 | here → Lambda | -- | -- | nothing | 0 | -- | proposed | |
@@ -47,7 +47,7 @@ def by_text():
 
 def test_header():
     head, _, _ = by_text()
-    assert head == {"version": 2, "datalake": HOME, "datalakes": {"lambda": LAMBDA}, "anchor_prefix": "pkg."}
+    assert head == {"version": 3, "datalake": HOME, "datalakes": {"lambda": LAMBDA}, "anchor_prefix": "pkg."}
 
 
 def test_comments_hidden_and_full_values_used():
@@ -76,8 +76,8 @@ def test_no_links_without_values_or_header():
     assert not any(k[1] in ("pkg.--", "--") for k in got.values())
     head, shown, links = dashboard.links(TEXT.split("-->", 1)[1])
     assert head is None and links == {}
-    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 2", "dbx-dashboard: 3"))
-    assert head["version"] == 3 and links == {}
+    head, _, links = dashboard.links(TEXT.replace("dbx-dashboard: 3", "dbx-dashboard: 2"))
+    assert head["version"] == 2 and links == {}
 
 
 def test_without_comment_a_cluster_names_its_lake():
@@ -166,7 +166,7 @@ def test_cli_datalake_from_dashboard(tmp_path, monkeypatch):
 
 def test_markdown_links_what_links_finds():
     head, shown, targets = dashboard.markdown(TEXT)
-    assert head["version"] == 2 and "<!--" not in shown and "dbx-dashboard" not in shown
+    assert head["version"] == 3 and "<!--" not in shown and "dbx-dashboard" not in shown
     got = {m[1]: targets[int(m[2])] for m in re.finditer(r"\[`([^`]*)`\]\(hyp:(\d+)\)", shown)}
     assert got == by_text()[2]
     _, with_comments, same = dashboard.markdown(TEXT, comments=True)
@@ -301,8 +301,8 @@ def test_a_datablocks_window_reads_a_lake_served_at_another_path(tmp_path):
 
 def test_a_column_title_links_its_tables_datablocks():
     _, shown, targets = dashboard.markdown(TEXT)
-    columns = [targets[int(m[2])] for m in re.finditer(r"\[(dbx hash|datablocks)\]\(hyp:(\d+)\)", shown)]
-    assert [c[1] for c in columns] == ["dbx hash", "datablocks", "dbx hash"]
+    columns = [targets[int(m[2])] for m in re.finditer(r"\[(pipeline hash|datablock hash|datablocks)\]\(hyp:(\d+)\)", shown)]
+    assert [c[1] for c in columns] == ["pipeline hash", "datablocks", "datablock hash"]
     assert [k[1] for k in columns[0][2]] == ["2eb65a0e" + "1" * 56, "c1b41cf3"]
     assert [k[1] for k in columns[1][2]] == ["pkg.Train", "pkg.Clips"] and columns[1][2] == columns[2][2]
 
@@ -417,7 +417,7 @@ def test_hovering_in_the_run_loop_rings_the_point_though_the_disk_has_the_focus(
         origin[:] = [x + window.body.x - round(window.sx) + r.x + 3, y + window.body.y - round(window.sy) + r.y + 3]
 
     monkeypatch.setattr(pygame.mouse, "get_pos", lambda desktop=False: tuple(origin) if desktop else (0, 0))
-    drawn, steps = [], iter(["dbx hash", None, "2eb65a0e", None, "67388d86", None, "quit"])
+    drawn, steps = [], iter(["pipeline hash", None, "2eb65a0e", None, "67388d86", None, "quit"])
     real = app.draw
     monkeypatch.setattr(app, "draw", lambda now: (drawn.append(app.highlighted), real(now)))
     seen = []
@@ -456,7 +456,7 @@ def test_the_mouse_is_not_in_a_side_window_the_disk_covers():
 def test_a_hashs_jobs_say_where_they_are():
     text = TEXT.replace("## Shipments", """## Queued
 
-| cluster | job | agent | entrypoint | dbx hash | dbx session | comment |
+| cluster | job | agent | entrypoint | pipeline hash | dbx session | comment |
 |---|---|---|---|---|---|---|
 | Lambda | `0f96c` | vx | `run('p')` | `2eb65a0e` | -- | twin |
 
@@ -496,3 +496,26 @@ def test_a_lost_connection_is_let_go_of_and_its_error_stays_on_an_empty_disk(jou
     app.snap = SimpleNamespace(texts=[])
     app.statusline(1000.0)
     assert app.error is None
+
+
+def test_a_job_tables_datablock_hash_is_its_entry_datablocks_its_anchor_found_by_the_pipeline_journal():
+    text = TEXT.replace("| entrypoint | pipeline hash | dbx session | when | comment |",
+                        "| entrypoint | pipeline hash | datablock hash | dbx session | when | comment |", 1)
+    text = text.replace("|---|---|---|---|---|---|---|---|\n| Lambda", "|---|---|---|---|---|---|---|---|---|\n| Lambda", 1)
+    text = text.replace("| `run('p')` | `2eb65a0e` | `67388d86` |", "| `run('p')` | `2eb65a0e` | `9d1c0ffe` | `67388d86` |", 1)
+    text = text.replace("hash=2eb65a0e", "datablock=9d1c0ffe" + "2" * 56 + " hash=2eb65a0e", 1)
+    _, _, links = dashboard.links(text)
+    got = {line[a:b]: k for line, spans in links.items() for a, b, k in spans}
+    assert got["9d1c0ffe"] == ("datablock", None, "9d1c0ffe" + "2" * 56, LAMBDA)
+    assert got["2eb65a0e"][0] == "pipeline" and "9d1c0ffe" in dashboard.jobs(text)
+
+
+def test_an_entry_datablocks_anchor_is_found_by_the_pipeline_journals_entrypaths(monkeypatch):
+    from hyp import dbxpipelines
+
+    rows = [{"datalake": "/l", "anchorkeypath": "/l/pkg.P/version=1/aaaa", "anchor": "pkg.P", "key": "version=1/aaaa",
+             "entrypaths": ["/l/pkg.Train/version=1/9d1c0ffe22"]}]
+    fake = SimpleNamespace(PipeJournal=SimpleNamespace(ANCHOR=".pipelines", read=lambda *a, **k: rows))
+    monkeypatch.setattr(dbxpipelines, "_dbx_", lambda: fake)
+    assert dbxpipelines.entry_anchor("9d1c0ffe" + "2" * 56, "/l", {}, 1) == "pkg.Train"
+    assert dbxpipelines.entry_anchor("deadbeef", "/l", {}, 1) is None

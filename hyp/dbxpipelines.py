@@ -218,6 +218,22 @@ def relocated(row, lake):
             for k, v in row.items()}
 
 
+def entry_anchor(h, lake, options, n_workers):
+    """The anchor of the entry datablock whose hash begins with *h*, by the entrypaths of the pipeline journal in the
+    datalake at *lake* -- `{datalake}/{anchor}/{key}`, the key naming the hash -- or None for none there."""
+    dbx = _dbx_()
+    df = pd.DataFrame(dbx.PipeJournal.read(dbx.PipeJournal.ANCHOR, datalake=lake, storage_options=options,
+                                           n_workers=n_workers, index=None))
+    for row in df.to_dict("records"):
+        paths = row.get("entrypaths")
+        paths = [row.get("entrypath")] if paths is None or (isinstance(paths, float) and pd.isna(paths)) else list(paths)
+        base = recorded_lake(row).rstrip("/")
+        for p in (str(p) for p in paths if isinstance(p, str)):
+            if re.search(rf"/{re.escape(h[:8])}", p) and base and p.startswith(base + "/"):
+                return p[len(base) + 1 :].split("/")[0]
+    return None
+
+
 def hash_entries(anchor, h, lake, options, n_workers):
     """The entries of *anchor*'s datablocks whose hash begins with *h*, in the datalake at *lake*, from their own directories alone; None for none there.
 
@@ -3007,10 +3023,15 @@ class HypDbxJournal(Hyp):
             return self._follow_pipeline_(link, options, failed)
         if link[0] == "datablock":
             _, anchor, h, lake = link
-            self._say_(f"reading {anchor}'s journal for {h[:8]} …")
+            self._say_(f"reading {anchor or 'the pipeline journal'}'s journal for {h[:8]} …")
 
             def read():
+                nonlocal anchor
                 dbx = _dbx_()
+                if anchor is None:  # a job's entry datablock: its anchor, by the pipeline journal's entrypaths
+                    anchor = entry_anchor(h, lake, options, self.n_workers)
+                    if anchor is None:
+                        return pd.DataFrame()
                 if lake.startswith("sftp://") and (got := hash_entries(anchor, h, lake, options, self.n_workers)) is not None:
                     return got
                 df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, storage_options=options, n_workers=self.n_workers,
@@ -3019,7 +3040,9 @@ class HypDbxJournal(Hyp):
 
             def then(rows):
                 found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
-                if not found:
+                if anchor is None:
+                    self._say_(f"{h[:8]}: no pipeline in the pipeline journal of {lake} has an entry datablock so")
+                elif not found:
                     self._say_(f"{anchor}:{h[:8]}: not in its journal in {lake}")
                 elif len(found) > 1:
                     self._say_(f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}")

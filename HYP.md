@@ -502,7 +502,9 @@ was said there back.
   takes only if no other computer claimed it first: a window opened says
   where the conversation is open elsewhere too, and a conversation in the
   cloud is taken back by one computer only, the other told which. Closing
-  a window gives it up. Every minute hyp asks GitHub what changed: the
+  a window gives it up. Where another computer has it -- or a hyp that
+  stopped left it claimed -- opening it, or handing it off by hand, offers
+  **Take it anyway**. Every minute hyp asks GitHub what changed: the
   status says when another computer pushed, and **push** brings it in.
 - **By Remote Control** (setting **hand off to the cloud** off): hyp keeps
   the session running in a hidden terminal and connects it to the phone.

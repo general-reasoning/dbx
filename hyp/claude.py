@@ -1132,14 +1132,15 @@ def owners(root):
     return found
 
 
-def claim(root, url, who=None, frm=None):
+def claim(root, url, who=None, frm=None, force=False):
     """The conversation at *url* claimed on GitHub for *who* -- this computer, by default, or CLOUD: None where it is *who*'s
     now, else who has it.
 
     It is taken from no one, from *who* itself, or from *frm* -- a take-back
-    from the cloud takes it from CLOUD -- and from no one else. Where
-    another computer claims it at the same moment, GitHub takes only one
-    push: the other is told who won.
+    from the cloud takes it from CLOUD -- and from no one else; with
+    *force*, from whoever has it: "take it anyway", for a claim left behind
+    by a computer that crashed. Where another computer claims it at the
+    same moment, GitHub takes only one push: the other is told who won.
     """
     who = who or machine()
     top, remote, _ = repository(root)
@@ -1149,7 +1150,7 @@ def claim(root, url, who=None, frm=None):
         now, was = _owner_(top, remote, ref)
         if now == who:
             return None
-        if now is not None and now != frm:
+        if now is not None and now != frm and not force:
             return now
         mark = _git_(top, "commit-tree", EMPTY_TREE, "-m", f"{who} has {rel}")
         try:
@@ -1158,6 +1159,12 @@ def claim(root, url, who=None, frm=None):
         except Failed:
             continue
     return _owner_(top, remote, ref)[0] or "another computer"
+
+
+def owner(root, url):
+    """Who has the conversation at *url*, as GitHub says now: a computer, CLOUD, or None for no one."""
+    top, remote, _ = repository(root)
+    return _owner_(top, remote, _owner_ref_(os.path.relpath(url, top)))[0]
 
 
 def release(root, url, who=None):

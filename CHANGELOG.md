@@ -47,6 +47,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: take it anyway.** A conversation another computer has --
+  or one a hyp that stopped left claimed -- is offered to take anyway, by
+  a menu, as its window opens and as it is handed off by hand
+  (`claude.claim(force=True)`); a take-back from the cloud never is.
 - **hyp --think: two computers on one repository, coordinated through
   GitHub.** **push**, and every hand-off's push, brings in what another
   computer pushed first, rebasing onto it, and stops, naming the files,

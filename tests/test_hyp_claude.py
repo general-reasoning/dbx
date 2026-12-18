@@ -2002,6 +2002,63 @@ def test_a_conversation_open_on_another_computer_says_so_and_is_given_up_as_it_c
     assert claude.owners(str(tree)) == {}, "closed here, handed off nowhere: no one's"
 
 
+def test_a_claim_with_force_takes_it_from_whoever_has_it(tree, github, other):
+    url = str(tree / "a.md")
+    claude.claim(str(other), str(other / "a.md"), "laptop")
+    assert claude.claim(str(tree), url, "mac") == "laptop"
+    assert claude.claim(str(tree), url, "mac", force=True) is None and claude.owner(str(tree), url) == "mac"
+
+
+def _left_on_(tree, url, other, who="laptop"):
+    """*url*'s conversation pushed, and claimed on the other computer by *who*: left there, say, by a hyp that stopped."""
+    rel = os.path.relpath(url, str(tree))
+    claude.push_files(str(tree), [rel], "conversation")
+    claude.pull(str(other))
+    assert claude.claim(str(other), str(other / rel), who, force=True) is None
+    return rel
+
+
+def test_a_conversation_open_elsewhere_is_taken_anyway_from_the_menu(app, saved, github, other, monkeypatch):
+    tree, url = saved
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (10, 10))
+    _left_on_(tree, url, other)
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    lines = [t for t, _ in app.popup.current()]
+    assert "is open on laptop too" in lines[0] and ("Take it anyway", "take") in app.popup.current()
+    app.popup.select("take")
+    assert claude.owner(str(tree), url) == claude.machine() and window.note == "taken from laptop"
+
+
+def test_a_hand_off_by_hand_of_a_conversation_claimed_elsewhere_asks_and_left_does_nothing(app, saved, github, other,
+                                                                                        monkeypatch):
+    tree, url = saved
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (10, 10))
+    app.settings["hand off to the cloud"] = True
+    app.__click_point__(_turn_(app, url, 0), 0.0)  # here first: then left claimed on the laptop
+    window = app.center
+    _left_on_(tree, url, other)
+    app._hand_off_(window)
+    assert "is laptop's" in app.popup.current()[0][0]
+    app.popup.select(None)
+    assert window.handoff is None and claude.owner(str(tree), url) == "laptop", "left: nothing done"
+
+
+def test_a_hand_off_by_hand_takes_a_claim_left_behind_anyway_and_goes(app, saved, github, other, monkeypatch):
+    tree, url = saved
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (10, 10))
+    app.settings["hand off to the cloud"] = True
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    _left_on_(tree, url, other)
+    app._hand_off_(window)
+    app.popup.select("take")
+    if app.popup is not None:  # more to push than the conversation: asked too
+        app.popup.select("go")
+    assert isinstance(window.handoff, claude.CloudHandoff)
+    assert _until_(lambda: window.session.cloud is not None) and claude.owner(str(tree), url) == claude.CLOUD
+
+
 def test_a_cloud_handoff_pushes_the_conversation_and_begins_a_cloud_session_given_it_whole(cli, tree, github, monkeypatch):
     monkeypatch.setenv("FAKE_RECORD", "1")
     s = claude.Session(str(tree))

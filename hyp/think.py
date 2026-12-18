@@ -1337,7 +1337,7 @@ class HypThink(Hyp):
                 window.handoff.start()  # pushed, and begun, on a thread of its own
 
             if ask:
-                self._to_cloud_(go, f"“{window.session.title()}”")
+                self._unless_elsewhere_(window, lambda: self._to_cloud_(go, f"“{window.session.title()}”"))
             else:
                 go()
             return
@@ -1442,8 +1442,47 @@ class HypThink(Hyp):
         def done(who):
             if who is not None:
                 window.note = f"open on {who} too: what is said in both forks it -- close it there, or here"
+                self._take_anyway_(window, who, None, f"“{window.session.title()}” is open on {who} too")
 
         self.run_async(lambda: claude.claim(root, url), done, lambda e: None)
+
+    def _unless_elsewhere_(self, window, then):
+        """*then*, unless another computer has *window*'s conversation, as GitHub says now: if one does, a menu offers to
+        take it anyway (`_take_anyway_`), and *then* once taken. GitHub not to be asked: *then* at once."""
+        url, root = window.session.md_url, self.root(self.args)
+        if claude.github_repo(root) is None or not os.path.exists(url):
+            then()
+            return
+
+        def done(who):
+            if who in (None, claude.machine(), claude.CLOUD):
+                then()
+            else:
+                self._take_anyway_(window, who, then, f"“{window.session.title()}” is {who}'s: open there, or left claimed "
+                                                       "by a hyp that stopped")
+
+        self.run_async(lambda: claude.owner(root, url), done, lambda e: then())
+
+    def _take_anyway_(self, window, who, then, said):
+        """A menu, at the mouse, saying *said*: **Take it anyway** claims *window*'s conversation from *who* -- a claim left
+        behind, or a computer to fork from -- then *then*, if any; **Leave it** leaves it theirs."""
+        url, root = window.session.md_url, self.root(self.args)
+        items = [(said, None), (f"  taken, what is said here and on {who} forks it", None),
+                 ("Take it anyway", "take"), (f"Leave it {who}'s", None)]
+
+        def picked(pick):
+            if pick != "take":
+                return
+
+            def done(_):
+                window.note = f"taken from {who}"
+                if then is not None:
+                    then()
+
+            self.run_async(lambda: claude.claim(root, url, force=True), done,
+                           lambda e: setattr(window, "note", f"not taken: {e}"))
+
+        self.open_popup(items, picked, pygame.mouse.get_pos())
 
     def _reclaim_(self, window):
         """A session reopened here: taken back from the phone, if it is there; else what was said elsewhere since it was saved, added."""

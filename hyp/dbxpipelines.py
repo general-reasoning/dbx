@@ -2491,8 +2491,8 @@ class HypDbxJournal(Hyp):
     # A journal's rows are read again at every load: the corpus keeps only what its embeddings are of.
     SLIM = True
     HINTS = {
-        "pipelines": "click: open · right-click: entry datablocks · Ctrl+click or Shift+drag: select, then right-click: diff · drag: move · scroll: zoom · Home or double-click outside: reset",
-        "anchor": "click: open · right-click: session datablocks · Ctrl+click or Shift+drag: select, then right-click: diff · drag: move · scroll: zoom · Home or double-click outside: reset",
+        "pipelines": "click: open · right-click: entry datablocks · Ctrl+click or Shift+drag: select, then right-click: diff, or empty space: none · drag: move · scroll: zoom · Home or double-click outside: reset",
+        "anchor": "click: open · right-click: session datablocks · Ctrl+click or Shift+drag: select, then right-click: diff, or empty space: none · drag: move · scroll: zoom · Home or double-click outside: reset",
         "exec": "click: open · right-click: session datablocks · drag: move · scroll: zoom · Home or double-click outside: reset",
     }
     HINT = HINTS["pipelines"]

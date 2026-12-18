@@ -2856,3 +2856,16 @@ def test_a_datablocks_doc_is_in_its_tooltip_above_its_datetime_and_not_in_its_la
     for none in (None, "", "Datablock"):
         row["doc"] = none
         assert "Datablock" not in app.__point_tooltip__(0).split("\n")[1:]
+
+
+def test_a_right_click_on_empty_space_clears_the_selection(journal_app):
+    import pygame
+
+    app = journal_app
+    app.selected = {app._point_key_(0), app._point_key_(1)}
+    app.hover = None
+    right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(5, 5))
+    assert app._select_event_(right, 0.0)
+    assert app.selected == set() and app.popup is None, "cleared, no menu"
+    app.selected, app.hover = {app._point_key_(0), app._point_key_(1)}, 0
+    assert app._select_event_(right, 0.0) and app.selected and app.popup is not None, "on a selected point: its diff menu"

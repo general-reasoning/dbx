@@ -2461,7 +2461,8 @@ class Hyp:
         self.selected = set()
 
     def _select_event_(self, ev, now):
-        """Whether *ev* was for selecting points: a Ctrl or Cmd click, a Shift drag, a right click on what is selected, or Esc."""
+        """Whether *ev* was for selecting points: a Ctrl or Cmd click, a Shift drag, a right click on what is selected --
+        or, clearing it, on empty space -- or Esc."""
         if self.snap is None or self.__selection_items__([]) is None:
             self.marquee = None
             return False
@@ -2495,7 +2496,10 @@ class Hyp:
             return True
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 3:
             picked = self.selection()
-            if len(picked) >= 2 and (self.hover is None or self.hover in picked):
+            if picked and self.hover is None:
+                self._clear_selection_()  # a right click on empty space: what Esc does
+                return True
+            if len(picked) >= 2 and self.hover in picked:
                 # Asked again at every draw: what it says may still be being read.
                 self.open_popup(lambda: [*self.__selection_items__(picked), ("select none   Esc", self._clear_selection_)],
                                 lambda do: do(), ev.pos)

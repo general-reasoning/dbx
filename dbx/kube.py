@@ -82,6 +82,7 @@ from . import clusters as _clusters_
 from .clusters import Run, Runner
 from . import databits
 from . import db
+from . import nfs
 from .databits import _env_
 from .databits import dbx_repos, dbx_revisions
 
@@ -135,6 +136,12 @@ class KubeCluster(_clusters_.Cluster):
 
     def __post_init__(self):
         self.context = self.context or self.name
+        # Its shares, where this process does not mount them, reached through its storage: what an entry written there
+        # records as an `nfs://` datalake opens from here over it (`dbx.nfs.reach`).
+        if self.storage:
+            for mountpoint, source in self.mount_sources.items():
+                with contextlib.suppress(ValueError):
+                    nfs.add_route(nfs.url(mountpoint, mounts={mountpoint: source}), self.url(mountpoint))
 
     # 2. Declared API ------------------------------------------------------------------------ #
 

@@ -113,6 +113,41 @@ def recorded_lake(datalake, anchorkeypath=None, anchor=None, key=None):
     return path(datalake) or datalake
 
 
+# `{nfs:// url of a share: the url it is reached by where it is not mounted}`: a cluster's share, over its SFTP
+# (`dbx.kube.KubeCluster`, by its `mount_sources` and `storage`), added as the cluster is declared (`add_route`).
+_ROUTES_ = {}
+
+
+def add_route(share_url: str, url: str):
+    """Reach the share *share_url* -- `nfs://server/export` -- at *url* wherever it is not mounted (`reach`)."""
+    _ROUTES_[share_url.rstrip('/')] = url.rstrip('/')
+
+
+def reach(nfs_url: str) -> str | None:
+    """Where *nfs_url* is reached from here: its path on this machine's mount of the share, else its url by a route
+    a cluster declared (`add_route`), else None."""
+    local = path(nfs_url)
+    if local is not None:
+        return local
+    share = max((s for s in _ROUTES_ if nfs_url == s or nfs_url.startswith(s + '/')), key=len, default=None)
+    return None if share is None else _ROUTES_[share] + nfs_url[len(share):]
+
+
+def qualified(recorded, datalake, writer_lake):
+    """*recorded*, a path an entry recorded as its writer saw it, where it is from here: under the entry's *datalake*,
+    an `nfs://` url, as it is under its *writer_lake* -- this machine's path of it where the share is mounted, else
+    its route (`reach`), else the `nfs://` url itself, which opens nowhere it is not mounted rather than at the same
+    path on another share. A path not under *writer_lake*, or of an entry whose datalake names no share, as it is.
+    """
+    if not is_url(datalake) or not isinstance(recorded, str) or not isinstance(writer_lake, str) or not writer_lake:
+        return recorded
+    base = writer_lake.rstrip('/')
+    if not (recorded == base or recorded.startswith(base + '/')):
+        return recorded
+    url = datalake.rstrip('/') + recorded[len(base):]
+    return reach(url) or url
+
+
 class NFSMountFileSystem(LocalFileSystem):
     """`nfs://server/export/path`: this machine's local filesystem, at where it mounts the share.
 

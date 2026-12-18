@@ -2196,7 +2196,16 @@ class Pretty:
         the paths the build actually wrote, not paths derived from an identity
         recomputed under today's rendering.
         """
-        return self._dict_column_(self._entry, 'paths')
+        return self._qualified_(self._dict_column_(self._entry, 'paths'))
+
+    def _qualified_(self, paths):
+        """*paths*, as the entry's writer recorded them, where they are from here (`dbx.nfs.qualified`): on the share its
+        `datalake` names -- this machine's path where that is mounted, a cluster's route where it is not -- not at the
+        same path on another share."""
+        if isinstance(paths, dict):
+            return {k: self._qualified_(v) for k, v in paths.items()}
+        datalake = BuildJournalEntry.column(self._entry, 'datalake')
+        return nfs.qualified(paths, datalake, _writer_lake_(self._entry)) if nfs.is_url(datalake) else paths
 
     def topics(self, *, short: bool = False, doc: bool = False, bound: bool = False):
         """The recorded TOPICS, laid out a topic a line -- or, *short*, their names, as `Datablock.topics` answers.

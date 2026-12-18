@@ -3925,8 +3925,10 @@ class BuildJournal:
                 raise ValueError(f"{cls.__name__}.write: columns {clash} are the entry's own")
             for name, value in columns.items():
                 df[name] = [value]
-        fs, _, _ = cls._lake_(dblk)
-        with fs.open(journal_path, 'wb') as f:
+        fs, _, keydir = cls._lake_(dblk)
+        # Shared with every other writer, exclusive of a compaction of the anchor (`_journal_lock_`).
+        with cls._journal_lock_(cls._anchor_dir_of_(keydir, dblk.key), 'shared', log=dblk.log), \
+                fs.open(journal_path, 'wb') as f:
             df.to_parquet(f)
         ref = cls.entry_ref(dblk, entry_id, journal=getattr(cls, 'ANCHOR', None))
         if dj._record_(ref):
@@ -4071,7 +4073,8 @@ class BuildJournal:
         journal_dir = os.path.join(journals, fqcn, 'journal', hash)
         fs.makedirs(journal_dir, exist_ok=True)
         path = os.path.join(journal_dir, f'{fqcn}-journal-{hash}-{dt}-{entry_id}.parquet')
-        with fs.open(path, 'wb') as f:
+        anchor_dir = cls._anchor_dir_of_(os.path.dirname(journals.rstrip('/')), BuildJournalEntry.column(entry, 'key'))
+        with cls._journal_lock_(anchor_dir, 'shared'), fs.open(path, 'wb') as f:
             pd.DataFrame.from_records([row]).to_parquet(f)
         return entry_id
 
@@ -4289,6 +4292,23 @@ class BuildJournal:
     # How many directory levels under its anchor a datablock's `anchorkeypath` may be, at most
     # (`redirection_references`): `version=<v>/<hash>`, a tag above it, a Datastack's datablock below.
     _MAX_KEY_DEPTH_ = 5
+
+    @staticmethod
+    def _journal_lock_(anchor_dir: str, mode: str, *, log=None):
+        """A *mode* lock on the journal of the anchor at *anchor_dir* (`dbx.db`; a no-op without `DBX_DB`): shared by every
+        entry written, exclusive for its compaction (`UNSAFE_compact`), which removes the entry files it read -- so no
+        entry lands while one runs, to be removed unread or left out. Waited for either way: a write is a moment, and a
+        compaction minutes. Keyed by `{anchor_dir}/.journal`, apart from any datablock's lock.
+        """
+        from . import db  # Circular: dbx.db imports dbx.journals.
+        return db.lock(os.path.join(anchor_dir.rstrip('/'), '.journal'), mode, wait=True, log=log)
+
+    @staticmethod
+    def _anchor_dir_of_(keydir: str, key) -> str:
+        """The anchor's directory of a datablock's *keydir*, `{anchor dir}/{key}`: where its anchor's journal is compacted."""
+        keydir = str(keydir).rstrip('/')
+        key = str(key or '').strip('/')
+        return keydir[:-len(key) - 1] if key and keydir.endswith(f"/{key}") else os.path.dirname(keydir)
 
     @staticmethod
     def _flat_paths_(paths: dict, prefix: str = ''):
@@ -4594,6 +4614,13 @@ class BuildJournal:
         # Its path in every bar and line: the one to look into when it holds things up.
         where = fs_full_path(fs, anchordirpath)
         log.info(f"{cls.__name__}.UNSAFE_compact: compacting {where}")
+        # No entry is written meanwhile: every writer waits for it (`_journal_lock_`).
+        with cls._journal_lock_(where, 'shared' if dry_run else 'exclusive', log=log):
+            return cls._compact_anchor_locked_(fs, anchor, anchordirpath, compacted, where, dry_run, log)
+
+    @classmethod
+    def _compact_anchor_locked_(cls, fs, anchor, anchordirpath, compacted, where, dry_run, log) -> dict:
+        """`_compact_anchor_`, under its lock."""
         files = cls._journal_files_(fs, anchordirpath, n_workers=8, log=log)
         with cls._one_large_at_a_time_(len(files)):
             read, unreadable, table = cls._read_table_(fs, files, where=where, log=log)
@@ -5270,7 +5297,25 @@ class PipeJournal(BuildJournal):
                          unjournaled=False,
                          spare=(),
                          log=None) -> dict:
-        """Compact one pipeline class's journal -- see `UNSAFE_compact` -- and say what was done."""
+        """Compact one pipeline class's journal -- see `UNSAFE_compact` -- and say what was done; no entry is written
+        meanwhile: every writer waits for it (`_journal_lock_`)."""
+        fs, lake = fsspec.url_to_fs(datalake, **storage_options)
+        with cls._journal_lock_(fs_full_path(fs, os.path.join(lake, cls.ANCHOR, anchor)),
+                                'shared' if dry_run else 'exclusive', log=log):
+            return cls._compact_pipeline_anchor_(anchor, datalake, storage_options, dry_run,
+                                                 unjournaled=unjournaled, spare=spare, log=log)
+
+    @classmethod
+    def _compact_pipeline_anchor_(cls,
+                                  anchor,
+                                  datalake,
+                                  storage_options,
+                                  dry_run,
+                                  *,
+                                  unjournaled=False,
+                                  spare=(),
+                                  log=None) -> dict:
+        """`_compact_anchor_`, under its lock."""
 
         log = log or Datalog()
         fs, lake = fsspec.url_to_fs(datalake, **storage_options)

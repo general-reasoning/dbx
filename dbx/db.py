@@ -15,6 +15,11 @@ What is locked, and when:
   to. These fail fast by default: when another process holds the datablock, they raise `LockHeld`,
   naming the holder, rather than wait, perhaps for hours, behind a training. `wait=True` waits.
 
+- An anchor's journal, `{anchor dir}/.journal`: every entry written takes a shared lock on it while it
+  writes its file, and `UNSAFE_compact` -- the build journal's and the pipeline journal's -- an exclusive one
+  for the whole compaction, since it removes the entry files it read. Both wait: no entry lands mid-compaction,
+  to be removed unread.
+
 So two processes building the same datablock -- two Jobs whose trees share a subtree -- take
 turns: the second waits for the first, then finds the datablock valid and skips it, rather than
 building into the same directory at the same time. And nothing clears, copies over or ships over

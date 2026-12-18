@@ -1450,3 +1450,28 @@ def test_a_topics_diff_shows_each_topics_declaration_where_they_differ(tmp_path)
     assert "rows.parquet" in diff.loc["rows", two.hash]
     assert "train or val" in diff.loc["sr", one.hash] and "train, val or test" in diff.loc["sr", two.hash], "over= included"
     assert diff.loc["extra", one.hash] == dbx.BuildJournalFrame.DIFF_NA
+
+
+def test_a_compaction_holds_its_anchors_journal_exclusive_and_every_write_shared(tmp_path, monkeypatch):
+    """No entry is written while an anchor's journal is compacted: writers share the lock compaction holds alone."""
+    import contextlib
+
+    from dbx import db
+
+    taken = []
+
+    @contextlib.contextmanager
+    def lock(path, mode='shared', **kwargs):
+        taken.append((path, mode, kwargs.get('wait')))
+        yield
+
+    monkeypatch.setattr(db, 'lock', lock)
+    dblk = block(tmp_path).build()
+    journal = os.path.join(str(tmp_path), dblk.anchor, '.journal')
+    assert (journal, 'shared', True) in taken
+    taken.clear()
+    BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), OVERRIDE=True)
+    assert (journal, 'exclusive', True) in taken
+    taken.clear()
+    BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), dry_run=True)
+    assert taken == [(journal, 'shared', True)], "a dry run removes nothing: it only shares"

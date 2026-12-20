@@ -2690,8 +2690,9 @@ class Hyp:
 
     def _points_texts_(self):
         """`(text, point)` of every point on the disk, its label and second line in full, alphabetically."""
+        # The snapshot by identity: its own == compares its arrays, which a new one the same size makes ambiguous.
         known = (self.snap, tuple(self.settings.items()), self._reshown_)
-        if self._points_[:3] != known:
+        if self._points_[0] is not self.snap or self._points_[1:3] != known[1:]:
             def text(i):
                 sub = self.sublabel(i, full=True)
                 sub = sub.replace("\n", " · ") if sub else sub  # one line, in a menu
@@ -2706,7 +2707,8 @@ class Hyp:
         """`[bool]`, a point each: whether it is on the disk (`__point_shown__`) -- asked again only for new points or after `reshow()`."""
         n = len(self.snap.positions) if self.snap is not None else 0
         key = (self.snap, self._reshown_)
-        if getattr(self, "_shown_", (None, None))[0] != key:
+        was = getattr(self, "_shown_", ((None, None), None))[0]
+        if was[0] is not self.snap or was[1] != self._reshown_:  # the snapshot by identity, as in `_points_texts_`
             self._shown_ = (key, np.array([bool(self.__point_shown__(i)) for i in range(n)], dtype=bool))
         return self._shown_[1]
 

@@ -541,6 +541,23 @@ def test_the_points_menu_lists_every_point_alphabetically(placed):
     assert [(t.split("  ·  ")[0], i) for t, i in placed._points_items_()] == [("Alpha", 1), ("mid", 2), ("zeta", 0)]
 
 
+def test_a_new_snapshot_the_same_size_replaces_the_last_without_comparing_their_arrays(app):
+    """A conversation taken back gives a new snapshot of as many points: told apart from the last by identity, not by its
+    dataclass ==, which compares numpy arrays and raises."""
+    import numpy as np
+
+    from hyp.engine import Snapshot
+
+    def snap(at):  # the same points, laid out anew: their texts equal, their positions not
+        return Snapshot(texts=("one", "two"), summaries=("one", "two"), positions=np.array(at),
+                        neighbors=np.zeros((2, 0), dtype=int), points=({}, {}))
+
+    app.snap = snap([0.1 + 0j, -0.3 + 0.2j])
+    assert list(app.shown()) == [True, True] and [t for t, _ in app._points_items_()] == ["one", "two"]
+    app.snap = snap([0.2 + 0j, -0.1 + 0.4j])
+    assert list(app.shown()) == [True, True] and [t for t, _ in app._points_items_()] == ["one", "two"]
+
+
 def test_the_points_menu_is_cut_short(placed, monkeypatch):
     from hyp import app as app_mod
 

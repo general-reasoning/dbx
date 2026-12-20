@@ -93,6 +93,9 @@ CUT = "\0cut"
 MEDIA = "\0media"
 # What stands for a topic that is one file in a `view` menu's items, opened when picked: `(FILE, its path)`.
 FILE = "\0file"
+# A `view` item: a DATAFRAME's rows, as a table a page at a time; a DATADIR's pictures, as a gallery a page at a time.
+TABLE = "\0table"
+GALLERY = "\0gallery"
 # A captured output longer than this is shown by its end: what a run came to.
 OUTPUT_LIMIT = 1_000_000
 # How the line saying what an output or a read left out ends: a click on it opens all of it.
@@ -216,6 +219,22 @@ def relocated(row, lake):
         return row
     return {k: here + v[len(recorded):] if isinstance(v, str) and (v == recorded or v.startswith(recorded + "/")) else v
             for k, v in row.items()}
+
+
+def entry_anchor(h, lake, options, n_workers):
+    """The anchor of the entry datablock whose hash begins with *h*, by the entrypaths of the pipeline journal in the
+    datalake at *lake* -- `{datalake}/{anchor}/{key}`, the key naming the hash -- or None for none there."""
+    dbx = _dbx_()
+    df = pd.DataFrame(dbx.PipeJournal.read(dbx.PipeJournal.ANCHOR, datalake=lake, storage_options=options,
+                                           n_workers=n_workers, index=None))
+    for row in df.to_dict("records"):
+        paths = row.get("entrypaths")
+        paths = [row.get("entrypath")] if paths is None or (isinstance(paths, float) and pd.isna(paths)) else list(paths)
+        base = recorded_lake(row).rstrip("/")
+        for p in (str(p) for p in paths if isinstance(p, str)):
+            if re.search(rf"/{re.escape(h[:8])}", p) and base and p.startswith(base + "/"):
+                return p[len(base) + 1 :].split("/")[0]
+    return None
 
 
 def hash_entries(anchor, h, lake, options, n_workers):
@@ -1261,6 +1280,17 @@ class _DataViewer_(DocViewer):
 
     def close(self):
         """Nothing to let go of: the file was read whole."""
+
+
+class _PagedViewer_(DocViewer):
+    """A document shown a page at a time -- a DATAFRAME's rows, a DATADIR's pictures: its `render(page)` gives
+    `(doc, pages)`, and its links `page:<n>` turn to page *n*, `open:<i>` open its *i*-th file (`open`)."""
+
+    render = None
+    open = None
+
+    def close(self):
+        """Nothing to let go of: a page is read whole."""
 
 
 class _DashboardViewer_(DocViewer):
@@ -3007,11 +3037,19 @@ class HypDbxJournal(Hyp):
             return self._follow_pipeline_(link, options, failed)
         if link[0] == "datablock":
             _, anchor, h, lake = link
-            self._say_(f"reading {anchor}'s journal for {h[:8]} …")
+            self._say_(f"reading {anchor}'s journal for {h[:8]} …" if anchor else
+                       f"reading the pipeline journal for the anchor of {h[:8]}, then its journal …")
 
             def read():
+                nonlocal anchor
                 dbx = _dbx_()
-                if lake.startswith("sftp://") and (got := hash_entries(anchor, h, lake, options, self.n_workers)) is not None:
+                if anchor is None:  # a job's entry datablock: its anchor, by the pipeline journal's entrypaths
+                    anchor = entry_anchor(h, lake, options, self.n_workers)
+                    if anchor is None:
+                        return pd.DataFrame()
+                # Its own directory first, wherever the lake is: the whole anchor's journal -- an eval's, say, thousands
+                # of entries over ssh -- only for one filed by its tag alone, or compacted away.
+                if (got := hash_entries(anchor, h, lake, options, self.n_workers)) is not None:
                     return got
                 df = pd.DataFrame(dbx.BuildJournal.read(anchor, datalake=lake, storage_options=options, n_workers=self.n_workers,
                                                         index=None))
@@ -3019,7 +3057,9 @@ class HypDbxJournal(Hyp):
 
             def then(rows):
                 found = sorted(set(rows["hash"].astype(str))) if len(rows) else []
-                if not found:
+                if anchor is None:
+                    self._say_(f"{h[:8]}: no pipeline in the pipeline journal of {lake} has an entry datablock so")
+                elif not found:
                     self._say_(f"{anchor}:{h[:8]}: not in its journal in {lake}")
                 elif len(found) > 1:
                     self._say_(f"{anchor}:{h[:8]}: {len(found)} hashes begin so -- {', '.join(f[:16] for f in found)}")
@@ -3659,7 +3699,12 @@ class HypDbxJournal(Hyp):
             found = []
         files = [(f"{name}   {posixpath.basename(path)}", (FILE, path)) for name, path in found if mediaview.kind(path) is not None]
         dirs = [(f"{name}/ …   pictures, videos and data", (MEDIA, name)) for name, path in found if mediaview.kind(path) is None]
-        return dicts + files + dirs
+        galleries = [(f"{name}/ …   gallery", (GALLERY, name)) for name, path in found if mediaview.kind(path) is None]
+        try:
+            tables = [(f"{name}   table", (TABLE, name)) for name, _, _ in topicview.dataframes(_entry_(window.row))]
+        except Exception:
+            tables = []
+        return dicts + tables + files + dirs + galleries
 
     def _view_(self, row, picked):
         """A `view` item picked: its DATADICTs laid out, its file opened, or a DATADIR's files listed to pick one from, at the mouse.
@@ -3669,17 +3714,21 @@ class HypDbxJournal(Hyp):
         """
         if isinstance(picked, tuple) and picked and picked[0] == FILE:
             return self._open_media_(row, picked[1])
+        if isinstance(picked, tuple) and picked and picked[0] == TABLE:
+            return self._pick_table_(row, picked[1])
+        if isinstance(picked, tuple) and picked and picked[0] == GALLERY:
+            return self._open_gallery_(row, picked[1])
         if not (isinstance(picked, tuple) and picked and picked[0] == MEDIA):
             return self._open_datadicts_(row, picked)
         name = picked[1]
         pos = mouse_pos()
-        self.status = f"listing the pictures, videos and data files of {name} …"
-        self.run_async(lambda: mediaview.files(_entry_(row), [name]).get(name, []),
+        self.run_loading(lambda progress: mediaview.files(_entry_(row), [name]).get(name, []),
                        lambda found: self.open_popup([(f, p) for f, p in found], lambda p: self._open_media_(row, p), pos,
                                                      empty=f"{name} holds no picture, video or data file", pinned=True),
                        # said at the mouse, where the list was asked for: the status line is under the windows
                        failed=lambda line: self.open_popup([], lambda p: None, pos, empty=f"{name} not listed: {line}",
-                                                           pinned=True))
+                                                           pinned=True),
+                       title=f"listing the pictures, videos and data files of {name} …")
 
     def _open_media_(self, row, path):
         """Open the picture, video or data file at *path* -- a file of *row*'s datablock -- in a window over the one it
@@ -3709,6 +3758,74 @@ class HypDbxJournal(Hyp):
 
         self.run_async(lambda: mediaview.read(_entry_(row), path), shown,
                        failed=lambda line: window.set_message(line))
+
+    def _pick_table_(self, row, name):
+        """The DATAFRAME *name* of *row*'s datablock opened as a table: its one file, or -- a pattern's, `{recording}.jsonl`
+        -- the file picked from those there, at the mouse, a list that stays up to open one after another."""
+        pos = mouse_pos()
+        entry = _entry_(row)
+
+        def found():
+            matcher = topicview.pattern_re(name)
+            return [(n, p, m) for n, p, m in topicview.dataframes(entry, entry.pretty._fs_(entry))
+                    if n == name or (matcher is not None and matcher.fullmatch(n))]
+
+        def then(files):
+            if len(files) == 1:
+                return self._open_table_(row, *files[0])
+            self.open_popup([(n, (n, p, m)) for n, p, m in files], lambda f: self._open_table_(row, *f), pos,
+                            empty=f"no file of {name} is there", pinned=True)
+
+        self.run_loading(lambda progress: found(), then, title=f"listing the files of {name} …",
+                         failed=lambda line: self.open_popup([], lambda f: None, pos, empty=f"{name}: {line}", pinned=True))
+
+    def _open_table_(self, row, name, path, marker):
+        """The DATAFRAME file *path* -- *name*, its marker *marker* -- as a table, a page at a time (`topicview.table_document`)."""
+        entry = _entry_(row)
+        window = _PagedViewer_(f"{name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                               "a column per declared column, a struct's keys dotted")
+        window.render = lambda page, progress: (lambda got: (MarkdownDoc(got[0], wrap_tables=False), got[1]))(
+            topicview.table_document(entry, name, path, marker, page))
+        self._show_page_(window, 0, row)
+
+    def _open_gallery_(self, row, topic):
+        """The pictures of the DATADIR *topic* of *row*'s datablock as a gallery, a page of thumbnails at a time, each one a
+        link that opens it whole (`mediaview.gallery_document`). Listed once; a page reads only its own pictures."""
+        entry = _entry_(row)
+        window = _PagedViewer_(f"{topic}/ gallery · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
+                               "a page of thumbnails; a picture's link opens it whole")
+        found = []
+
+        def render(page, progress):
+            if not found:
+                progress(f"listing {topic}'s pictures …")
+                found.extend(mediaview.pictures(mediaview.files(entry, [topic]).get(topic, [])))
+            md, images, pages = mediaview.gallery_document(entry, topic, found, page, progress)
+            return MarkdownDoc(md, images=images), pages
+
+        window.render = render
+        window.open = lambda i: self._open_media_(row, found[int(i)][1])
+        self._show_page_(window, 0, row)
+
+    def _show_page_(self, window, page, row):
+        """Show page *page* of the paged *window*, rendered off the UI thread; its links turn its pages and open its files."""
+        if window not in self.viewers:
+            self.push_viewer(window)
+
+        def follow(href):
+            if href.startswith("page:"):
+                self._show_page_(window, int(href[len("page:"):]), row)
+            elif href.startswith("open:") and getattr(window, "open", None):
+                window.open(href[len("open:"):])
+
+        window.window.on_link = follow
+        window.window.sub = f"reading page {page + 1} …"
+        def shown(got):
+            window.set_doc(got[0])
+            window.window.sub = f"page {page + 1} of {got[1]}"
+
+        self.run_loading(lambda progress: window.render(page, progress), shown, title=f"reading page {page + 1} …",
+                         failed=lambda line: window.set_doc(Message(line)))
 
     def _open_datadicts_(self, row, names):
         """Open the DATADICTs *names* of *row*'s datablock, laid out -- keys as tables, arrays as plots -- in a window over the one it was asked from."""
@@ -3758,16 +3875,18 @@ class HypDbxJournal(Hyp):
         """
         name = "/".join(topic)
         if how == "ls":
-            window = TextViewer(f"ls {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", f"listing {name} …")
+            said = f"listing {name} …"
+            window = TextViewer(f"ls {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", said)
             fn = lambda: ls_text(row, topic)  # noqa: E731
         else:
-            window = TextViewer(f"read {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}",
-                                f"reading {name} through trueinst(): the first read of a datablock starts a Ray worker pinned to its revision, which takes a while …")
+            said = f"reading {name} through trueinst(): the first read of a datablock starts a Ray worker pinned to its revision, which takes a while …"
+            window = TextViewer(f"read {name} · {self._relative_(row, str(row.get('anchorkeypath', '')))}", said)
             fn = lambda: read_text(row, topic, self.remote_python, limit=READ_LIMIT if cut else None)  # noqa: E731
             if cut:
                 window.link = lambda line: (lambda: self._open_topic_(row, topic, how, cut=False)) if all_of_it(line) else None
         self.push_viewer(window)
-        self.run_async(fn, window.set_text)
+        self.run_loading(lambda progress: fn(), window.set_text, title=said,
+                         failed=lambda line: window.set_text(f"{name}: {line}"))
 
     # -- a datablock's slices, on a disk of their own -------------------------------
 

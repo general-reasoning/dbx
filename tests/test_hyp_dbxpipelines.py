@@ -353,6 +353,7 @@ def test_the_line_a_read_is_cut_short_at_opens_all_of_it(pipelines_app, monkeypa
     calls = []
     monkeypatch.setattr(dbxpipelines, "read_text", lambda row, topic, python, limit: calls.append(limit) or f"h\nk\n\nx\n… cut short at 1 of 2 characters{dbxpipelines.ALL_OF_IT}")
     pipelines_app.run_async = lambda fn, then, failed=None: then(fn())
+    pipelines_app.run_loading = lambda fn, then, failed=None, title=None: then(fn(lambda *a, **k: None))
     pipelines_app.viewers = []
     pipelines_app._open_topic_({"anchorkeypath": "/lake/a/k"}, ("t",), "read")
     window = pipelines_app.viewers[-1]
@@ -1707,7 +1708,7 @@ def test_a_compacted_datablocks_window_shows_its_entries_from_its_anchors_compac
     Leaf(spec={"n": 8}).build()
     row = {"datalake": str(tmp_path), "journal_entry_path": str(tmp_path)}
     before, newest = dbxpipelines.entrypoint_text(dblk.anchorkeypath, row, n_workers=2)
-    dbx.BuildJournal.UNSAFE_compact([dblk.anchor], OVERRIDE=True)
+    dbx.BuildJournal.UNSAFE_compact([dblk.anchor], OVERRIDE=True, allow_unlocked=True)
     own = os.path.relpath(dblk.anchorkeypath, str(tmp_path))
     assert len(dbx.BuildJournal.read(own, datalake=str(tmp_path), n_workers=2)) == 0, "its own entries moved into the anchor's"
     after, compacted = dbxpipelines.entrypoint_text(dblk.anchorkeypath, row, n_workers=2)
@@ -1730,7 +1731,7 @@ def test_session_datablocks_read_a_commands_references_even_compacted(tmp_path, 
     path = Leaf(spec={"n": 5}).anchorkeypath
     assert [b[:2] for b in dbxpipelines.session_datablocks(row)] == [(path, "build:end")]
     assert len(dbxpipelines.session_datablocks(row)[0][2]) == 1, "its build's tree"
-    dbx.BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True)
+    dbx.BuildJournal.UNSAFE_compact([Leaf().anchor], OVERRIDE=True, allow_unlocked=True)
     assert [b[:2] for b in dbxpipelines.session_datablocks(row)] == [(path, "build:end")], "from the anchor's compacted journal"
 
 
@@ -1814,7 +1815,7 @@ def test_a_compacted_entry_is_read_through_a_url_that_keeps_its_ssh_host(tmp_pat
     monkeypatch.setenv("DBX_DATALAKE", str(tmp_path))
     dblk = Leaf(spec={"n": 7})
     dblk.build()
-    dbx.BuildJournal.UNSAFE_compact([dblk.anchor], OVERRIDE=True)
+    dbx.BuildJournal.UNSAFE_compact([dblk.anchor], OVERRIDE=True, allow_unlocked=True)
     monkeypatch.setattr(dbx, "fs_full_path", lambda fs, path: "ssh://lake-host" + path)  # as an sftp filesystem names it
     df = dbxpipelines.compacted_entries(dblk.anchorkeypath, dblk.anchor, str(tmp_path))
     assert len(df) and all(str(u).startswith("ssh://lake-host/") for u in df["journal_entry_path"])

@@ -5352,8 +5352,10 @@ class Datablock:
                          show_progress: bool = True,
                          cluster=None,
                          wait: bool = False,
+                         with_journal: bool = True,
+                         journal_only: bool = False,
                          **kwargs):
-        """Copy topic data from an external directory into this Datablock.
+        """Copy topic data from an external directory into this Datablock -- and its journal entries with it.
 
         Parameters
         ----------
@@ -5402,6 +5404,16 @@ class Datablock:
             source shared (`dbx.db`). When another process holds a conflicting
             lock -- a build or a read of either -- False raises
             `dbx.db.LockHeld`, naming it; True waits.
+        with_journal : bool, default True
+            Once the copy is valid, bring the source's journal entries across too
+            (`_UNSAFE_copy_journal_from_`): its build, its updates, the TOPICS and
+            docs it recorded -- each once, by its `id`, stamped with its `origin`.
+            They are older than this copy's END, which stays the newest. Not after a
+            partial copy.
+        journal_only : bool, default False
+            Bring only the journal entries, for a datablock already copied -- valid
+            here -- without copying a byte of its data again; journaled
+            `UNSAFE_copy_from:JOURNAL`, the source and how many were brought.
         **kwargs
             Forwarded to `_UNSAFE_copy_topic_` for every topic; ignored
             by the base implementation but available to subclasses that
@@ -5411,6 +5423,14 @@ class Datablock:
         if not UNSAFE_allowed("UNSAFE_copy_from", OVERRIDE=OVERRIDE):
             return self
         with self._writer_locks_(reads=(anchorkeypath,), cluster=cluster, wait=wait):
+            if journal_only:
+                if not self.valid():
+                    raise ValueError(f"UNSAFE_copy_from(journal_only=True): {self} is not valid here: copy its data first")
+                n = self._UNSAFE_copy_journal_from_(anchorkeypath)
+                if n:  # nothing new, nothing to say: a tree copied again writes no entry for each datablock
+                    self.write_journal_entry(event="UNSAFE_copy_from:JOURNAL", note=f"{anchorkeypath}: {n} entries",
+                                             inline_note=True)
+                return self
             if not overwrite:
                 assert not self.valid(), f"Attempting to overwrite a valid Datablock {self}. Missing 'overwrite' argument?"
             fs, _ = self._url_to_fs_(anchorkeypath)
@@ -5443,6 +5463,8 @@ class Datablock:
                     assert valid, f"Invalid Datablock after copy: {self}"
                 note = f"{anchorkeypath}{self._COPY_SKIPPED_}{', '.join(skipped)}" if skipped else anchorkeypath
                 if valid:
+                    if with_journal:
+                        self._UNSAFE_copy_journal_from_(anchorkeypath)
                     self.write_journal_entry(event="UNSAFE_copy_from:END", note=note, inline_note=True)
                 else:
                     # The topics it did bring, whole: what a specialization may adopt from it.
@@ -5455,6 +5477,70 @@ class Datablock:
                 self.write_journal_entry(event="UNSAFE_copy_from:ERROR", note=anchorkeypath, inline_note=True)
                 raise e
         return self
+
+    def _UNSAFE_copy_journal_from_(self, anchorkeypath, journal_cls=None) -> int:
+        """Copy the journal entries of the datablock at *anchorkeypath* -- its own directory's, and its rows of its anchor's
+        compacted journal -- into this datablock's; how many were brought.
+
+        Each once: an entry whose `id` this journal holds already is skipped, so copying again brings nothing. A copied
+        entry is as it was written -- its datetime, session, datalake, paths -- but for `origin`, the entry file it was
+        copied from (kept, from an entry copied before: where it was first written). A copied entry constructs nothing
+        here (`_specialization_paths_`): it records the source's paths, and this datablock's own copy entries say where
+        its data is. A side file it names under the source's `.journal` -- a note -- is copied beside, and named there.
+
+        *journal_cls* is the journal copied, `BuildJournal` by default; a pipeline's is `PipeJournal`, keyed under
+        `{datalake}/.pipelines` as *anchorkeypath* is then.
+        """
+        journal_cls = journal_cls or BuildJournal
+        _, _, keydir = journal_cls._lake_(self)
+
+        def files(fs, base):
+            """`(origin, path, hash its rows are taken for or None for all)` of the journal under the key dir *base*."""
+            out = [(fs_full_path(fs, p), p, None) for p in sorted(fs.glob(f"{base}/.journal/*/journal/*/*.parquet"))]
+            compacted = os.path.join(journal_cls._anchor_dir_of_(base, self.key),
+                                     journal_cls.COMPACTED.format(anchor=self.anchor))
+            return out + ([(fs_full_path(fs, compacted), compacted, self.hash)] if fs.exists(compacted) else [])
+
+        def rows_of(fs, path, only_hash):
+            with fs.open(path, 'rb') as f:
+                rows = pd.read_parquet(f)
+            return rows[rows['hash'] == only_hash] if only_hash is not None and 'hash' in rows.columns else rows
+
+        fs, _ = self._url_to_fs_(anchorkeypath)
+        base = fs._strip_protocol(anchorkeypath).rstrip('/')
+        sources = files(fs, base)
+        here = self.fs._strip_protocol(keydir).rstrip('/')
+        have = {i for _, p, h in files(self.fs, here) for i in rows_of(self.fs, p, h).get('id', pd.Series(dtype=object))
+                if isinstance(i, str)}
+        journal_dir = journal_cls.dirpath(self, 'journal')
+        self.fs.makedirs(journal_dir, exist_ok=True)
+        n = 0
+        with journal_cls._journal_lock_(journal_cls._anchor_dir_of_(keydir, self.key), 'shared', log=self.log):
+            for origin, path, only_hash in sources:
+                for _, row in rows_of(fs, path, only_hash).iterrows():
+                    entry_id = row.get('id')
+                    if not isinstance(entry_id, str) or entry_id in have:
+                        continue
+                    record = row.to_dict()
+                    for column, value in record.items():
+                        # A side file -- a note, an old entry's spec -- under the source's .journal: copied beside.
+                        at = value.find('/.journal/') if isinstance(value, str) and column != 'journal_entry_path' else -1
+                        if at >= 0 and fs.isfile(f"{base}{value[at:]}"):
+                            target = f"{keydir.rstrip('/')}{value[at:]}"
+                            self.fs.makedirs(os.path.dirname(target), exist_ok=True)
+                            with fs.open(f"{base}{value[at:]}", 'rb') as src, self.fs.open(target, 'wb') as dst:
+                                dst.write(src.read())
+                            record[column] = target
+                    if not isinstance(record.get('origin'), str):
+                        record['origin'] = origin if only_hash is None else f"{origin}#{entry_id}"
+                    name = (os.path.basename(path) if only_hash is None
+                            else f"{self.fqcn}-journal-{self.hash}-{record.get('datetime')}-{entry_id}.parquet")
+                    with self.fs.open(os.path.join(journal_dir, name), 'wb') as f:
+                        pd.DataFrame.from_records([record]).to_parquet(f)
+                    have.add(entry_id)
+                    n += 1
+        self.log.info(f"UNSAFE_copy_from: {n} journal entries of {anchorkeypath} copied")
+        return n
 
     def UNSAFE_copy_from_journal(self, journal: dict, *, OVERRIDE: bool = False, overwrite: bool = False, topicpaths=None, validate: bool = True, always_copy_whole_dirpath: bool = False, show_progress: bool = True, **kwargs):
         """Copy topic data using the `anchorkeypath` recorded in a journal entry.
@@ -9507,6 +9593,10 @@ class Datablock:
         candidates = 0
         if 'datetime' in j.columns:
             j = j.sort_values('datetime', ascending=False, kind='stable')
+        if 'origin' in j.columns:
+            # Entries copied from another journal (`_UNSAFE_copy_journal_from_`) record the source's paths: this
+            # journal's own copy entries are what say where the data is here.
+            j = j[j['origin'].isna()]
         constructed = 'event' in j.columns and j['event'].isin(self.SPECIALIZATION_EVENTS).any()
         for i in range(len(j)):
             entry = BuildJournalEntry(j.iloc[i].dropna(), storage_options=self.storage_options)

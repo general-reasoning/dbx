@@ -3,7 +3,7 @@
 The dashboard is a markdown a project keeps of its cluster jobs (sctx's
 `dbx/DASHBOARD.md`). Its top is an HTML comment, YAML inside:
 
-    <!-- dbx-dashboard: 2
+    <!-- dbx-dashboard: 4
     datalake: <the datalake every hash lives in>
     datalakes:
       lambda: <a cluster's own datalake, a job there builds in>
@@ -15,30 +15,33 @@ header -- may carry its storage options after a `|`: `ssh://host/path|key=val;ke
 (`split_location`); quote it in a shell.
 
 Its tables are found by their header rows, their columns by name, any others
-ignored. A job table -- `| cluster | job | agent | entrypoint | dbx hash |
-dbx session | ... |` -- has its pipeline's hash's first eight characters in
-backticks (the pipeline journal holds every pipeline: the hash finds it) and those of the dbx session the job was
-submitted in, two of them, ` / ` between, for twin jobs; `--` for none. The
-Shipments table -- `| direction | datablocks | dbx hash | what | size | dbx
-session | ... |` -- has its datablocks' bare classes, comma-separated, and
-their hashes in backticks, in the same order. A row's last cell may end in a
-comment per job -- twins two -- `<!-- dbx: lake=<home|a datalakes key> hash=<full hash>
-session=<full DBX_SESSION> -->`: where it lives, and the full values its
-cells cut. It is hidden from the text shown, unless asked for.
+ignored. A job table -- `| cluster | job | agent | entrypoint | pipeline hash |
+entrypoint hash | dbx session | ... |` -- has, in backticks, the first eight characters of its pipeline's hash (the
+pipeline journal holds every pipeline: the hash finds it), of its pipeline's entry datablock's (found by the
+pipeline journal's entrypaths, then in its anchor's build journal), and of the dbx session the job was submitted
+in, two of them, ` / ` between, for twin jobs; `--` for none. The Shipments table -- `| direction | datablocks |
+datablock hash | what | size | dbx session | ... |` -- has its datablocks' bare classes, comma-separated, and
+their hashes in backticks, in the same order. A row's last cell may end in a comment per job -- twins two --
+`<!-- dbx: lake=<home|a datalakes key> hash=<full pipeline hash> entrypoint=<full entry datablock hash>
+session=<full DBX_SESSION> -->` -- a Shipments row's `datablock=<full datablock hash>` -- where it lives, and the full
+values its cells cut. It is hidden from the text shown, unless asked for. Format 4, since 2026-12-18: format 2's one
+`dbx hash` column is `pipeline hash` in a job table and `datablock hash` in Shipments; a job table's entry datablock
+is its `entrypoint hash` (format 3 called it `datablock hash`, its comment's `datablock=`).
 """
 
 import re
 
 import yaml
 
-VERSION = 2
+VERSION = 4
 HEADER = re.compile(r"\A\s*<!--\s*dbx-dashboard:\s*(\d+)\s*\n(.*?)-->", re.S)
 ROW_COMMENT = re.compile(r"\s*<!--\s*dbx:(.*?)-->")
 HOME = "home"
 BACKTICKED = re.compile(r"`([^`]*)`")
 HEX = re.compile(r"^[0-9a-f]{8,}$")
 COMMENT = re.compile(r"^[ \t]*<!--.*?-->", re.S | re.M)  # one that begins its line: not one quoted in the text
-COLUMNS = {"dbx hash", "datablocks"}  # the titles of a table's columns of datablocks: links to them all
+PIPELINE_HASH, ENTRYPOINT_HASH, DATABLOCK_HASH = "pipeline hash", "entrypoint hash", "datablock hash"
+COLUMNS = {PIPELINE_HASH, ENTRYPOINT_HASH, DATABLOCK_HASH, "datablocks"}  # the titles of a table's columns of hashes: links to them all
 LINK = "hyp:"  # what a link's href in `markdown` begins with, its index after it
 
 
@@ -146,7 +149,7 @@ def links(text):
         row = cells(line)
         names = [c[2] for c in row]
         if columns is None:
-            if "dbx hash" in names and ("entrypoint" in names or "datablocks" in names):
+            if ("entrypoint" in names and (PIPELINE_HASH in names or ENTRYPOINT_HASH in names)) or (DATABLOCK_HASH in names and "datablocks" in names):
                 columns = {n: i for i, n in enumerate(names)}
             continue
         if all(set(n) <= set(":- ") for n in names):  # the |---|---| under the header
@@ -173,10 +176,11 @@ def jobs(text):
         if columns is None:
             columns = {n: i for i, n in enumerate(row)}
             continue
-        if not {"dbx hash", "entrypoint", "cluster"} <= set(columns) or len(row) <= max(columns["dbx hash"], columns["cluster"]):
+        hashed = [c for c in (PIPELINE_HASH, ENTRYPOINT_HASH) if c in columns]
+        if not hashed or not {"entrypoint", "cluster"} <= set(columns) or len(row) <= max(columns["cluster"], *(columns[c] for c in hashed)):
             continue
         job = row[columns["job"]].replace("`", "") if "job" in columns else ""
-        for h in BACKTICKED.findall(row[columns["dbx hash"]]):
+        for h in (h for c in hashed for h in BACKTICKED.findall(row[columns[c]])):
             if HEX.match(h):
                 out.setdefault(h[:8], []).append(f"{section}: {row[columns['cluster']]} {'' if job == '--' else job}".rstrip())
     return out
@@ -185,7 +189,7 @@ def jobs(text):
 def markdown(text, comments=False):
     """The dashboard *text* as a markdown to render, `(header, markdown, [link])`: a link of `links` is one there, its href `hyp:<index>`.
 
-    A table's `dbx hash` and `datablocks` titles link too, each to `("column", name, [its table's datablock or pipeline links])`.
+    A table's `pipeline hash`, `entrypoint hash`, `datablock hash` and `datablocks` titles link too, each to `("column", name, [its table's datablock or pipeline links])`.
     Its HTML comments are cut, the header among them; with *comments* they stay, each row's in its last cell.
     """
     head, _, spans = links(text)
@@ -256,16 +260,21 @@ def _row_links_(head, columns, row, said):
         return next((c[key] for c in said if c.get(key, "").startswith(prefix)), prefix)
 
     out = []
-    # A job table's dbx hash is its pipeline's; Shipments' are its datablocks', the n-th of the n-th class in `datablocks`.
+    # A job table's pipeline hash is its pipeline's, and its entrypoint hash that pipeline's entry datablock's -- its anchor
+    # None, found by the pipeline journal; Shipments' datablock hashes are its datablocks', the n-th of the n-th class.
     shipped = "entrypoint" not in columns and (got := cell("datablocks")) is not None
     classes = [c.strip() for c in got[2].split(",")] if shipped else []
-    if got := cell("dbx hash"):
+    if got := cell(PIPELINE_HASH):
+        for a, b, h in (t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])):
+            out.append((a, b, ("pipeline", full(h, "hash"), lake(0))))
+    if not shipped and (got := cell(ENTRYPOINT_HASH)):
+        for a, b, h in (t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])):
+            out.append((a, b, ("datablock", None, full(h, "entrypoint"), lake(0))))
+    if shipped and (got := cell(DATABLOCK_HASH)):
         hashes = [t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])]
         for n, (a, b, h) in enumerate(hashes):
-            if not shipped:
-                out.append((a, b, ("pipeline", full(h, "hash"), lake(0))))
-            elif n < len(classes) and classes[n] not in ("", "--"):
-                out.append((a, b, ("datablock", head["anchor_prefix"] + classes[n], full(h, "hash"), lake(0))))
+            if n < len(classes) and classes[n] not in ("", "--"):
+                out.append((a, b, ("datablock", head["anchor_prefix"] + classes[n], full(h, "datablock"), lake(0))))
     if got := cell("dbx session"):
         ticked = [t for t in _ticked_(got[2], got[0]) if HEX.match(t[2])]
         for n, (a, b, s) in enumerate(ticked):

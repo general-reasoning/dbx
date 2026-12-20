@@ -18,13 +18,14 @@ import contextvars
 import dataclasses
 import functools
 import inspect
+import os
 import sys
 import uuid
 from typing import Any
 
 from .databits import default_datalake
-from .datablocks import SYNTHETIC, Datablock
-from .journals import PipeJournal
+from .datablocks import ABSENT, SAME, SYNTHETIC, Datablock
+from .journals import PipeJournal, Pretty
 from . import clusters as _clusters_
 from .clusters import Runner
 
@@ -211,6 +212,63 @@ class Pipeline(Datablock):
         explicit = set(self.__explicit_params__())
         return {k: getattr(self, k) for k in self.parameters if k not in explicit and k not in ('log', 'journal')}
 
+    def UNSAFE_copy_from(self,
+                         source=None,
+                         *,
+                         entrypoint: bool = True,
+                         entrypoint_tree: bool = True,
+                         journal_only: bool = False,
+                         OVERRIDE: bool = False,
+                         cluster=None,
+                         wait: bool = False,
+                         **kwargs) -> Datablock:
+        """Copy this pipeline from another datalake: its pipeline-journal entries, and its tree's data and journals.
+
+        *source* is that datalake: its url -- `sftp://host/lake`, each path here put under it as it is under this
+        datalake -- or a callable taking a path here to its url there (`KubeCluster.url`); *cluster*'s `url` when
+        none is given. What is copied:
+
+        - always, this pipeline's own entries in the source's pipeline journal -- its `create`, a run's `job:*` --
+          each once, by id, with its `origin` (`Datablock._UNSAFE_copy_journal_from_`), so the pipeline is found here;
+        - *entrypoint*, its entry datablock; *entrypoint_tree*, every datablock of the entry's tree (`walk_tree`,
+          bottom up). Each one not valid here is copied, data and journal (`Datablock.UNSAFE_copy_from`); each valid
+          here, the journal entries it lacks alone (`journal_only=True`), no data moved twice. *journal_only*
+          copies no data at all: a datablock not valid here is left as it is.
+
+        A datablock is looked for at the source under its own identity, then under each one its specializations
+        reconstruct -- a run there of an older VERSION, or under an old anchor (`_copy_source_`). Copied from an older
+        identity, it brings only the topics that specialization grants (its `redirect_topics`; all when it names
+        none), journaled `UNSAFE_copy_from:PARTIAL` when that is not all, and no journal: the older identity's
+        entries are of another hash. *OVERRIDE*, *cluster* (whose pods' locks are taken), *wait* and *kwargs*
+        are each `Datablock.UNSAFE_copy_from`'s. Returns the entrypoint.
+        """
+        if source is None and cluster is None:
+            raise ValueError("Pipeline.UNSAFE_copy_from: name the source datalake, or the cluster it is on")
+        where = _copy_where_(source if source is not None else cluster.url, self)
+        self._UNSAFE_copy_journal_from_(where(PipeJournal._lake_(self)[2]), journal_cls=PipeJournal)
+        tree = ([d for _, d in self.entrypoint.walk_tree()] if entrypoint_tree
+                else [self.entrypoint] if entrypoint else [])
+        for dblk in tree:
+            src, granted, own = _copy_source_(dblk, where)
+            if src is None:
+                dblk.log.warning(f"Pipeline.UNSAFE_copy_from: {dblk.anchorkeypath} is at the source under no identity")
+                continue
+            valid = dblk.valid()
+            if valid or journal_only:
+                if valid and own:
+                    dblk.UNSAFE_copy_from(src, journal_only=True, OVERRIDE=OVERRIDE, cluster=cluster, wait=wait)
+                continue
+            if granted is None:
+                dblk.UNSAFE_copy_from(src, OVERRIDE=OVERRIDE, cluster=cluster, wait=wait,
+                                      **{'with_journal': own, **kwargs})
+                continue
+            # Every topic at its own path, but those not granted at one that is not there, so the copy skips them.
+            topicpaths = {t: (f"not-copied/{t}" if t not in granted else os.path.relpath(dblk.path(t), dblk.anchorkeypath))
+                          for t in dblk.topics()}
+            dblk.UNSAFE_copy_from(src, OVERRIDE=OVERRIDE, cluster=cluster, wait=wait, topicpaths=topicpaths,
+                                  **{**kwargs, 'validate': False})
+        return self.entrypoint
+
     def runner(self, cluster=None, *, mode: str | None = None, force: bool = False, **options) -> 'Runner':
         """This pipeline's runs on *cluster*: a `dbx.clusters.Runner` of the cluster's kind, which launches, lists, watches and cancels them.
 
@@ -233,6 +291,45 @@ class Pipeline(Datablock):
         that is valid here.
         """
         return _clusters_.runner(self, cluster, mode=mode, force=force, **options)
+
+
+def _copy_where_(source, pipeline):
+    """A function taking a path in *pipeline*'s datalake to its url at *source*: *source* itself, a callable, or the
+    source datalake's url, each path put under it as it is under this datalake."""
+    if callable(source):
+        return source
+    root = pipeline.fs._strip_protocol(pipeline.datalake).rstrip('/')
+
+    def where(path):
+        bare = pipeline.fs._strip_protocol(path)
+        if not (bare == root or bare.startswith(root + '/')):
+            raise ValueError(f"Pipeline.UNSAFE_copy_from: {path} is not under this datalake, {root}")
+        return f"{str(source).rstrip('/')}{bare[len(root):]}"
+
+    return where
+
+
+def _copy_source_(dblk, where) -> tuple:
+    """`(url, granted, own)`: where datablock *dblk* is at the source *where* maps to -- under its own identity, else
+    the first identity its specializations reconstruct that is there -- the topics that one grants (its
+    `redirect_topics`; None for all, as for its own), and whether it is its own; `(None, None, False)` for none."""
+    root = dblk.anchorkeypath[:-len(f"/{dblk.anchor}/{dblk.key}")]
+    candidates = [(dblk.anchorkeypath, None)]
+    for row in dblk.specializations():
+        if not row.get('hash'):
+            continue
+        sp = row['specialization']
+        anchor = dblk.anchor if sp.anchor is SAME else sp.anchor
+        version = dblk.version if sp.version is ABSENT else sp.version
+        key = Pretty._key_from_(dblk.keyby, row['hash'], sp.tag or dblk.tag, version)
+        granted = getattr(sp, 'redirect_topics', None)
+        candidates.append((f"{root}/{anchor}/{key}", tuple(granted) if granted else None))
+    for path, granted in dict.fromkeys(candidates):
+        url = where(path)
+        fs, bare = dblk._url_to_fs_(url)
+        if fs.isdir(bare):
+            return url, granted, path == dblk.anchorkeypath
+    return None, None, False
 
 
 def _refuse_undelegated_tree_methods_():

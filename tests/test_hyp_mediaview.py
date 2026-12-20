@@ -200,6 +200,7 @@ def test_the_view_menu_offers_each_datadir_and_a_pick_opens_the_file_in_a_window
     monkeypatch.setattr(dbxpipelines.HypDbxJournal, "run_async", lambda self, fn, then, failed=None: None)
     app = dbxpipelines.HypDbxJournal(engine=None, worker=Worker())
     app.run_async = lambda fn, then, failed=None: then(fn())
+    app.run_loading = lambda fn, then, failed=None, title=None: then(fn(lambda *a, **k: None))
     window = SimpleNamespace(row=row)
     items = app._view_items_(window)
     assert ('config', ('config',)) in items, "the DATADICTs are still there"
@@ -393,3 +394,38 @@ def test_the_window_draws_with_the_mouse_over_its_x(monkeypatch):
     monkeypatch.setattr(pygame.mouse, "get_pos", lambda: window.closer.center)
     window.draw(surf, font, font)                    # hot: the fill behind the x, which took the method before
     assert window.closer.width == 24
+
+
+def test_a_read_the_window_waits_on_veils_it_and_esc_interrupts_it(monkeypatch):
+    """`run_loading`: the window loads while it runs, as on an engine job, and Esc stops it where it reports."""
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from hyp.app import Hyp, Interrupted
+
+    app = Hyp.__new__(Hyp)
+    app.worker = SimpleNamespace(pending=0, events=__import__("queue").Queue(), cancel=lambda: None,
+                                 status=lambda *a: None)
+    app.foreground, app.foreground_cancels, app.error = 0, 0, None
+    started, stopped = threading.Event(), []
+
+    def slow(progress):
+        started.set()
+        while True:
+            try:
+                progress("working")
+            except Interrupted:
+                stopped.append(True)
+                raise
+            time.sleep(0.01)
+
+    app.run_loading(slow, lambda r: None)
+    started.wait(5)
+    assert app.loading()
+    app.interrupt()
+    for _ in range(500):
+        if stopped:
+            break
+        time.sleep(0.01)
+    assert stopped

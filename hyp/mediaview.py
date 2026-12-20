@@ -25,6 +25,10 @@ PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
 VIDEOS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
 # Files of data -- whatever they hold, declared or not -- laid out as `topicview` lays out a DATADICT.
 DATA = (".json", ".yaml", ".yml")
+# A gallery's page: its pictures as thumbnails, `GALLERY_COLUMNS` a row, each fit in `THUMB` pixels square.
+GALLERY_PAGE = 24
+GALLERY_COLUMNS = 6
+THUMB = 220
 # How many frames back or forward a scrub may seek by stepping, rather than by seeking the decoder anew.
 SEEK_STEPS = 24
 # A video's controls, left to right under it: `MediaViewer.control` works one, by its button or its key.
@@ -129,6 +133,102 @@ def _listed_(fs, dirpath):
             name = str(path)[len(str(dirpath)) :].lstrip("/") or posixpath.basename(str(path))
             out.append((name, str(path)))
     return sorted(out)
+
+
+def pictures(found):
+    """The pictures of *found*, `files`' `[(name, path)]` of a topic."""
+    return [(n, p) for n, p in found if kind(p) == "picture"]
+
+
+def placeholders(entry, topic, name):
+    """`{placeholder: value}` of the file *name* -- `front/0001.jpg`, under the DATADIR *topic* of *entry*'s TOPICS -- each
+    part of it matched against the names the DATADIR declares, `{camera}/{frame}.jpg`; empty where none matches."""
+    from dbx.datablocks import DATADIR, DATAFILE, is_topicmarker
+
+    node = entry.pretty.TOPICS
+    for key in topic.split("/"):
+        node = node.get(key) if isinstance(node, dict) else None
+    declared = []
+
+    def walk(children):
+        for child in children:
+            if is_topicmarker(child, DATAFILE) and child.filename:
+                declared.append(child.filename)
+            elif is_topicmarker(child, DATADIR):
+                walk(child.__dict__.get('subdirs') or ())
+            elif isinstance(child, dict):
+                for key, grandchildren in child.items():
+                    declared.append(key)
+                    walk(grandchildren if isinstance(grandchildren, (list, tuple)) else (grandchildren,))
+            elif isinstance(child, tuple) and len(child) == 2 and isinstance(child[0], str):
+                declared.append(child[0])
+                walk(child[1] if isinstance(child[1], (list, tuple)) else (child[1],))
+
+    if is_topicmarker(node, DATADIR):
+        walk(node.__dict__.get('subdirs') or ())
+    patterns = [r for r in (_named_re_(d) for d in dict.fromkeys(declared)) if r is not None]
+    values = {}
+    for part in name.split("/"):
+        for r in patterns:
+            if m := r.fullmatch(part):
+                values.update(m.groupdict())
+                break
+    return values
+
+
+def _named_re_(name):
+    """The regex of the names the pattern *name* -- `'{recording}_{t}.png'` -- names, each placeholder a named group; None
+    for a literal name, or a placeholder named twice."""
+    import re
+    import string
+
+    parts = list(string.Formatter().parse(name))
+    fields = [f for _, f, _, _ in parts if f]
+    if not fields or len(set(fields)) != len(fields) or not all(f.isidentifier() for f in fields):
+        return None
+    return re.compile("".join(re.escape(text) + (f"(?P<{field}>[^/]+?)" if field else "") for text, field, _, _ in parts))
+
+
+def gallery_document(entry, topic, found, page=0, progress=None):
+    """`(markdown, images, pages)`: page *page* of the pictures *found* -- `pictures` of the DATADIR *topic* -- as a
+    contact sheet: `GALLERY_PAGE` thumbnails, numbered, in one picture, and under it each picture's number, name and
+    placeholder values as a link, `open:<its index in found>`, that opens it whole. Only this page's pictures are read,
+    each told *progress*, `(msg, done, total)`, where given."""
+    from PIL import Image, ImageDraw
+
+    fs = entry.pretty._fs_(entry)
+    pages = max(1, -(-len(found) // GALLERY_PAGE))
+    shown = found[page * GALLERY_PAGE:(page + 1) * GALLERY_PAGE]
+    rows = max(1, -(-len(shown) // GALLERY_COLUMNS))
+    sheet = Image.new("RGB", (GALLERY_COLUMNS * (THUMB + 8) + 8, rows * (THUMB + 8) + 8), (24, 28, 36))
+    draw = ImageDraw.Draw(sheet)
+    for i, (_, path) in enumerate(shown):
+        if progress is not None:
+            progress(f"reading page {page + 1} of {topic}'s pictures", i, len(shown))
+        x, y = 8 + (i % GALLERY_COLUMNS) * (THUMB + 8), 8 + (i // GALLERY_COLUMNS) * (THUMB + 8)
+        try:
+            with fs.open(path, "rb") as f:
+                picture = Image.open(io.BytesIO(f.read())).convert("RGB")
+            picture.thumbnail((THUMB, THUMB))
+            sheet.paste(picture, (x + (THUMB - picture.width) // 2, y + (THUMB - picture.height) // 2))
+        except Exception as e:  # unreadable: said in its place
+            draw.text((x + 6, y + THUMB // 2), type(e).__name__, fill=(220, 120, 120))
+        number = str(page * GALLERY_PAGE + i + 1)
+        draw.rectangle((x, y, x + 8 + 8 * len(number), y + 16), fill=(0, 0, 0))
+        draw.text((x + 4, y + 2), number, fill=(255, 255, 255))
+    out = io.BytesIO()
+    sheet.save(out, "PNG")
+    a, b = page * GALLERY_PAGE + 1, page * GALLERY_PAGE + len(shown)
+    nav = [f"pictures {a:,}–{b:,} of {len(found):,}" if found else "no pictures", f"page {page + 1} of {pages}"]
+    nav += ["[previous](page:%d)" % (page - 1)] * (page > 0) + ["[next](page:%d)" % (page + 1)] * (page + 1 < pages)
+
+    def caption(name):
+        values = placeholders(entry, topic, name)
+        return name + (" — " + ", ".join(f"{k}={v}" for k, v in values.items()) if values else "")
+
+    links = [f"{page * GALLERY_PAGE + i + 1}. [{caption(n)}](open:{page * GALLERY_PAGE + i})" for i, (n, _) in enumerate(shown)]
+    md = "\n\n".join([f"## {topic}", " · ".join(nav), f"![{topic}, page {page + 1}](sheet)", "\n".join(links)])
+    return md, {"sheet": out.getvalue()}, pages
 
 
 def read(entry, path):

@@ -330,7 +330,7 @@ def test_an_entrypoints_builds_are_found_in_its_compacted_journal(lake):
     p.create()
     p.entrypoint.build_tree()
     before = sorted(dbx.pipejournal(iloc=0).buildjournal()['id'])
-    BuildJournal.UNSAFE_compact([Root().anchor], OVERRIDE=True)
+    BuildJournal.UNSAFE_compact([Root().anchor], OVERRIDE=True, allow_unlocked=True)
     assert sorted(dbx.pipejournal(iloc=0).buildjournal()['id']) == before
 
 
@@ -463,3 +463,30 @@ def test_var_filters_as_spec_does(lake):
     Flat(spec={'n': 2}, journal=True).create()
     Flat(spec={'n': 3}, journal=True).create()
     assert list(dbx.pipejournal(var='n=2')['hash']) == list(dbx.pipejournal(spec='n=2')['hash']) == [Flat(spec={'n': 2}).hash]
+
+
+def test_a_pipeline_is_copied_from_another_lake_its_journal_entries_and_its_trees(tmp_path, monkeypatch):
+    """`Pipeline.UNSAFE_copy_from`: the pipeline's own pipeline-journal entries, and its tree, data and journals."""
+    there, here = str(tmp_path / 'there'), str(tmp_path / 'here')
+    monkeypatch.setenv('DBX_DATALAKE', there)
+    built = Flat(spec={'n': 2})
+    built.entrypoint.build_tree()
+    monkeypatch.setenv('DBX_DATALAKE', here)
+    p = Flat(spec={'n': 2}, journal=False)
+    assert not p.entrypoint.valid() and PipeJournal.collect(datalake=here).empty
+    entry = p.UNSAFE_copy_from(there, OVERRIDE=True)
+    assert entry.valid() and all(d.valid() for _, d in p.entrypoint.walk_tree())
+    created = PipeJournal.read(PipeJournal.ANCHOR, datalake=here)
+    assert list(created['event']) == ['create'] and created.iloc[0]['origin'].startswith(there)
+    assert list(PipeJournal.collect(datalake=here)['hash']) == [p.hash]
+    leaf = p.entrypoint.var.leaf
+    assert 'build:end' in set(leaf.buildjournal()['event']), "each datablock's own history too"
+    n = {d.anchorkeypath: len(d.buildjournal()) for _, d in p.entrypoint.walk_tree()}
+    p.UNSAFE_copy_from(there, OVERRIDE=True, journal_only=True)
+    assert {d.anchorkeypath: len(d.buildjournal()) for _, d in p.entrypoint.walk_tree()} == n, "nothing twice, no entry"
+    assert len(PipeJournal.read(PipeJournal.ANCHOR, datalake=here)) == 1
+
+
+def test_a_pipeline_copy_names_its_source(lake):
+    with pytest.raises(ValueError, match='source'):
+        Flat().UNSAFE_copy_from(OVERRIDE=True)

@@ -15,7 +15,7 @@ data, or anonymous trees uploaded beside a run.
 | direction | how | what it records |
 |---|---|---|
 | out, to another lake or cluster | `dblk.UNSAFE_ship({topic: target})`, per topic | `UNSAFE_ship:BEGIN/END` with the targets, on the shipped datablock |
-| in, from another lake or cluster | `dblk.UNSAFE_copy_from(anchorkeypath)`, every topic, validated | `UNSAFE_copy_from:BEGIN/END`, which specializations adopt |
+| in, from another lake or cluster | `dblk.UNSAFE_copy_from(anchorkeypath)`, every topic, validated, and the source's journal entries (`with_journal=True`) | `UNSAFE_copy_from:BEGIN/END`, which specializations adopt; the copied entries, each with its `origin` |
 | code and environments | a run's `workdirs={src: target}` (packed on a slow link) | the run's `job:submit` record |
 
 A project may wrap the first two to bind a cluster -- its URL and fsspec
@@ -32,6 +32,13 @@ more: sctx's `sctx.dbx.pipelines.UNSAFE_ship_to_lambda(*dblks, topics=...)` and
   inputs are: a build that cannot complete remotely stops cleanly (an
   operational kwarg, e.g. sctx's `n_viz_workers=0` before videos the remote side
   cannot render) and is finished by an ordinary build here.
+- **A copy brings the source's journal too** (dbx 7cbd935): its build, updates and
+  recorded TOPICS and docs, each once by id, marked with `origin`, older than the
+  copy's END; they adopt nothing here. For a datablock copied before that --
+  valid here, its history only there -- `UNSAFE_copy_from(src, journal_only=True)`
+  brings the entries alone, no data. A wrapper that walks a tree and skips
+  datablocks already valid must not skip them under `journal_only`: that is
+  exactly the case it is for (sctx c99608a).
 
 ## A run needs part of a topic
 

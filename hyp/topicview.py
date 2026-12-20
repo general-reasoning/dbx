@@ -33,6 +33,9 @@ LEAVES_MAX = 80
 LINES_MAX = 24
 # A pattern's files laid out at most; past them, how many more is said.
 FILES_MAX = 50
+# A DATAFRAME's rows laid out a page at a time, and a cell cut past this many characters.
+ROWS_PER_PAGE = 50
+CELL_MAX = 80
 # The plots' colors: the document window's.
 _BG_, _FG_, _GRID_ = "#181c24", "#cdd4e1", "#3c4454"
 
@@ -43,13 +46,27 @@ def datadicts(entry, fs=None):
     A file or subdir named by a pattern is, with *fs*, each one in its directory that matches it, named by its own
     name; without, the pattern itself, its path the pattern's.
     """
-    from dbx.datablocks import DATADICT, DATADIR, is_topicmarker  # dbx, as hyp imports it: when a datablock is read
+    from dbx.datablocks import DATADICT  # dbx, as hyp imports it: when a datablock is read
+
+    return _declared_(entry, DATADICT, fs)
+
+
+def dataframes(entry, fs=None):
+    """`[(name, path, marker)]`: every DATAFRAME *entry*'s TOPICS declare, as `datadicts` finds the DATADICTs."""
+    from dbx.datablocks import DATAFRAME
+
+    return _declared_(entry, DATAFRAME, fs)
+
+
+def _declared_(entry, kind, fs=None):
+    """`[(name, path, marker)]`: every marker of *kind* *entry*'s TOPICS declare -- see `datadicts`."""
+    from dbx.datablocks import DATADIR, is_topicmarker
 
     pretty = entry.pretty
     found = []
 
     def walk(node, recorded, name):
-        if is_topicmarker(node, DATADICT):
+        if is_topicmarker(node, kind):
             found.append((name, recorded, node))
         elif is_topicmarker(node, DATADIR) and isinstance(recorded, str):
             children(node.__dict__.get('subdirs') or (), recorded, name)
@@ -69,7 +86,7 @@ def datadicts(entry, fs=None):
 
     def children(subdirs, dirpath, name):
         for child in subdirs:
-            if is_topicmarker(child, DATADICT):
+            if is_topicmarker(child, kind):
                 for file in named(dirpath, child.filename):
                     found.append((f"{name}/{file}", posixpath.join(dirpath, file), child))
             elif isinstance(child, (dict, tuple)):
@@ -127,6 +144,102 @@ def document(entry, names=None):
             continue
         parts += lay_out(data, list(marker.__dict__.get('schema') or {}), name, images)
     return "\n\n".join(parts), images
+
+
+def read_rows(fs, path, offset, limit):
+    """`(rows, total)`: rows *offset* to *offset* + *limit* of the table at *path* on *fs* -- a `.jsonl` a json object a line,
+    a `.parquet`, a `.csv` -- as dicts, and how many it holds; the file is read no further than it must be, but for
+    counting a jsonl's lines."""
+    if path.endswith(".parquet"):
+        import pyarrow.parquet as pq
+
+        with fs.open(path, "rb") as f:
+            pf = pq.ParquetFile(f)
+            total, rows, seen = pf.metadata.num_rows, [], 0
+            for batch in pf.iter_batches(batch_size=max(limit, 1)):
+                if seen + batch.num_rows > offset:
+                    rows += batch.slice(max(0, offset - seen)).to_pylist()
+                seen += batch.num_rows
+                if len(rows) >= limit:
+                    break
+            return rows[:limit], total
+    if path.endswith(".csv"):
+        import pandas as pd
+
+        with fs.open(path, "r") as f:
+            frame = pd.read_csv(f)
+        return frame.iloc[offset:offset + limit].to_dict("records"), len(frame)
+    rows, total = [], 0
+    with fs.open(path, "r") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            if offset <= total < offset + limit:
+                rows.append(json.loads(line))
+            total += 1
+    return rows, total
+
+
+def columns(schema, docs, prefix=()):
+    """`[(dotted column, its key path)]` of a DATAFRAME's *schema*, in its order: a struct's keys flattened, `a.b`; a list,
+    a map or a nullable of anything but a struct, one column. *docs* is the marker's `keydocs`, read for nothing here."""
+    from dbx.datablocks import _Nullable_
+
+    out = []
+    for key, dtype in schema.items():
+        path = (*prefix, key)
+        inner = dtype.value if isinstance(dtype, _Nullable_) else dtype
+        if isinstance(inner, dict) and inner:
+            out += columns(inner, docs, path)
+        else:
+            out.append((".".join(path), path))
+    return out
+
+
+def table_document(entry, name, path, marker, page=0):
+    """`(markdown, pages)`: page *page* of the DATAFRAME file at *path* -- *name*, as `dataframes` names it -- a column per
+    declared column, in the schema's order, a struct's keys flattened (`scores.mean`), a list or map as its json, cut
+    at `CELL_MAX`; a column the rows hold that is not declared, after them. Each documented column's doc above the
+    table, and links to the pages before and after it, `page:<n>`."""
+    fs = entry.pretty._fs_(entry)
+    rows, total = read_rows(fs, path, page * ROWS_PER_PAGE, ROWS_PER_PAGE)
+    pages = max(1, -(-total // ROWS_PER_PAGE))
+    schema, docs = marker.__dict__.get('schema') or {}, marker.__dict__.get('keydocs') or {}
+    cols = columns(schema, docs)
+    cols += [(k, (k,)) for k in dict.fromkeys(k for r in rows for k in r) if k not in schema]
+    parts = [f"## {name}"]
+    if marker.__dict__.get('doc'):
+        parts.append(f"*{_cell_(marker.doc)}*")
+    a, b = page * ROWS_PER_PAGE + 1, min(total, (page + 1) * ROWS_PER_PAGE)
+    nav = [f"rows {a:,}–{b:,} of {total:,}" if total else "no rows", f"page {page + 1} of {pages}"]
+    nav += [f"[previous](page:{page - 1})"] * (page > 0) + [f"[next](page:{page + 1})"] * (page + 1 < pages)
+    parts.append(" · ".join(nav))
+    documented = [(c, docs[p]) for c, p in cols if p in docs]
+    if documented:
+        parts.append("\n".join(f"- `{c}`: {_cell_(d)}" for c, d in documented))
+    if rows:
+        head = "| " + " | ".join(_cell_(c) for c, _ in cols) + " |"
+        lines = [head, "|" + "---|" * len(cols)]
+        lines += ["| " + " | ".join(_cell_(_short_(_at_(r, p))) for _, p in cols) + " |" for r in rows]
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts), pages
+
+
+def _at_(row, path):
+    """The value at the key path *path* of *row*, a struct's keys followed; None where it holds none -- a null struct."""
+    for key in path:
+        if not isinstance(row, dict):
+            return None
+        row = row.get(key)
+    return row
+
+
+def _short_(v):
+    """A cell's value as text: a list or a dict as its compact json, anything cut at `CELL_MAX`."""
+    if v is None or (isinstance(v, float) and v != v):
+        return ""
+    text = json.dumps(_plain_(v), separators=(",", ":"), default=str) if isinstance(v, (list, dict, tuple, np.ndarray)) else _format_(v)
+    return text if len(text) <= CELL_MAX else text[:CELL_MAX - 1] + "…"
 
 
 def _patterned_(listed, declared):

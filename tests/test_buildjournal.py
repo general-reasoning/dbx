@@ -206,7 +206,7 @@ class TestWrittenEntries:
             b = block(tmp_path)
             b.build()
         assert list(BuildJournal.read_refs(dj.written_entries())['event']) == ['build:start', 'build:end']
-        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True)
+        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
         assert list(BuildJournal.read_refs(dj.written_entries())['event']) == ['build:start', 'build:end']
 
     def test_only_this_handles(self, tmp_path):
@@ -1072,7 +1072,7 @@ class TestSessionIndex:
         old = pd.read_parquet(os.path.join(exec_dir, f))
         old['buildjournal_entries'] = [list(b.buildjournal(session=row['session'])['journal_entry_path'])]
         old.to_parquet(os.path.join(exec_dir, f))
-        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True)
+        BuildJournal.UNSAFE_compact([b.anchor], datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
         entries = dbx.execjournal(id=row['id'], iloc=0).dataentries()
         assert sorted(e['event'] for e in entries) == ['build:end', 'build:start']
         assert {e['session'] for e in entries} == {row['session']}
@@ -1450,3 +1450,86 @@ def test_a_topics_diff_shows_each_topics_declaration_where_they_differ(tmp_path)
     assert "rows.parquet" in diff.loc["rows", two.hash]
     assert "train or val" in diff.loc["sr", one.hash] and "train, val or test" in diff.loc["sr", two.hash], "over= included"
     assert diff.loc["extra", one.hash] == dbx.BuildJournalFrame.DIFF_NA
+
+
+def test_a_compaction_holds_its_anchors_journal_exclusive_and_every_write_shared(tmp_path, monkeypatch):
+    """No entry is written while an anchor's journal is compacted: writers share the lock compaction holds alone."""
+    import contextlib
+
+    from dbx import db
+
+    taken = []
+
+    @contextlib.contextmanager
+    def lock(path, mode='shared', **kwargs):
+        taken.append((path, mode, kwargs.get('wait')))
+        yield
+
+    monkeypatch.setattr(db, 'lock', lock)
+    dblk = block(tmp_path).build()
+    journal = os.path.join(str(tmp_path), dblk.anchor, '.journal')
+    assert (journal, 'shared', True) in taken
+    taken.clear()
+    BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), OVERRIDE=True, allow_unlocked=True)
+    assert (journal, 'exclusive', True) in taken
+    taken.clear()
+    BuildJournal.UNSAFE_compact(dblk.anchor, datalake=str(tmp_path), dry_run=True)
+    assert taken == [(journal, 'shared', True)], "a dry run removes nothing: it only shares"
+
+
+def test_a_copy_brings_the_sources_journal_once_its_entries_marked_with_their_origin(tmp_path):
+    """`UNSAFE_copy_from` brings the source's entries, each once; `journal_only=True` brings what is new, and no data."""
+    there = block(tmp_path / 'there').build()
+    here = block(tmp_path / 'here')
+    here.UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True)
+    events = list(here.buildjournal()['event'])
+    assert events[0] == 'UNSAFE_copy_from:END', "the copy stays the newest"
+    assert {'build:start', 'build:end'} <= set(events)
+    copied = here.buildjournal(event='build:end').get(0)
+    assert copied.origin.startswith(str(tmp_path / 'there')) and copied.id == there.buildjournal(event='build:end').get(0).id
+    there.update('re-recorded there')
+    n = len(here.buildjournal())
+    here.UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, journal_only=True)
+    assert len(here.buildjournal()) == n + 2, "the update, and the JOURNAL entry: nothing twice"
+    assert here.buildjournal(event='update').get(0).read('note') == 're-recorded there', 'its note copied beside'
+    assert here.find_specialization() is None
+
+
+def test_a_copy_without_its_journal_brings_none(tmp_path):
+    there = block(tmp_path / 'there').build()
+    here = block(tmp_path / 'here')
+    here.UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, with_journal=False)
+    assert 'build:end' not in set(here.buildjournal()['event'])
+
+
+def test_journal_only_needs_the_data_here(tmp_path):
+    there = block(tmp_path / 'there').build()
+    with pytest.raises(ValueError, match='copy its data first'):
+        block(tmp_path / 'here').UNSAFE_copy_from(there.anchorkeypath, OVERRIDE=True, journal_only=True)
+
+
+def test_the_pipeline_and_exec_journals_lock_as_the_build_journal_does(tmp_path, monkeypatch):
+    """A pipeline's entry and a journaled command are written shared; their compactions hold the journal exclusive."""
+    import contextlib
+
+    from dbx import db
+    from dbx.journals import ExecJournal, PipeJournal, write_exec_journal
+
+    taken = []
+
+    @contextlib.contextmanager
+    def lock(path, mode='shared', **kwargs):
+        taken.append((path, mode))
+        yield
+
+    monkeypatch.setattr(db, 'lock', lock)
+    lake = str(tmp_path)
+    write_exec_journal("dbx.pprint 'x'", datalake=lake)
+    exec_dir = ExecJournal.dirpath(lake)
+    assert taken == [(exec_dir, 'shared')]
+    taken.clear()
+    ExecJournal.UNSAFE_compact(datalake=lake, OVERRIDE=True, allow_unlocked=True)
+    assert (exec_dir, 'exclusive') in taken
+    taken.clear()
+    PipeJournal.UNSAFE_compact(['pkg.P'], datalake=lake, OVERRIDE=True, allow_unlocked=True)
+    assert (os.path.join(lake, PipeJournal.ANCHOR, 'pkg.P', '.journal'), 'exclusive') in taken

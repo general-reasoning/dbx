@@ -2059,6 +2059,91 @@ def test_a_hand_off_by_hand_takes_a_claim_left_behind_anyway_and_goes(app, saved
     assert _until_(lambda: window.session.cloud is not None) and claude.owner(str(tree), url) == claude.CLOUD
 
 
+def test_claude_md_says_what_a_session_begun_in_the_cloud_does_and_is_rewritten_only_inside_its_markers(tree, github):
+    (tree / "CLAUDE.md").write_text("# My notes\n\nMine.\n")
+    assert claude.install_cloud_instructions(str(tree), "sessions") == [claude.CLOUD_SCRIPT_PATH, "CLAUDE.md"]
+    text = (tree / "CLAUDE.md").read_text()
+    assert text.startswith("# My notes\n\nMine.\n") and claude.CLOUD_SCRIPT_PATH in text and "CLAUDE_CODE_REMOTE" in text
+    assert claude.install_cloud_instructions(str(tree), "sessions") == [], "as it should be: nothing written"
+    (tree / "CLAUDE.md").write_text(text.replace("once, before", "OLD") + "After.\n")
+    assert claude.install_cloud_instructions(str(tree), "sessions") == ["CLAUDE.md"]
+    again = (tree / "CLAUDE.md").read_text()
+    assert again.count(claude.CLOUD_BEGIN) == 1 and "OLD" not in again and again.endswith("After.\n")
+
+
+def _run_cloud_script_(where, *args, env=None):
+    import subprocess
+    import sys
+
+    return subprocess.run([sys.executable, claude.CLOUD_SCRIPT_PATH, *args], cwd=where, capture_output=True, text=True,
+                          env={**os.environ, **(env or {})})
+
+
+CLOUD_ENV = {"CLAUDE_CODE_REMOTE": "true", "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_01PHONEbegun"}
+
+
+def test_the_cloud_script_writes_the_conversation_once_by_its_cloud_session_and_nothing_outside_the_cloud(tree, github):
+    claude.install_cloud_instructions(str(tree), "sessions")
+    done = _run_cloud_script_(tree, "Prime  gaps", env=CLOUD_ENV)
+    path = done.stdout.strip()
+    assert done.returncode == 0 and path.startswith("sessions/" + claude.PREFIX)
+    s = claude.Session.load(str(tree / path), str(tree), "sessions")
+    assert (s.cloud, s.away, s.title(), s.path()) == ("session_01PHONEbegun", True, "Prime gaps", [])
+    assert _run_cloud_script_(tree, "Again", env=CLOUD_ENV).stdout.strip() == path, "once"
+    not_cloud = _run_cloud_script_(tree, "Here", env={"CLAUDE_CODE_REMOTE": "", "CLAUDE_CODE_REMOTE_SESSION_ID": ""})
+    assert not_cloud.returncode != 0 and len(os.listdir(tree / "sessions")) == 1
+
+
+def _begun_on_phone_(other, title="Prime gaps", branch="claude/prime-gaps-x1"):
+    """A cloud session begun on the phone, on *other*'s clone, as CLAUDE.md tells it: its file written, committed, pushed."""
+    _sh_(other, "git", "checkout", "-q", "-b", branch)
+    path = _run_cloud_script_(other, title, env=CLOUD_ENV).stdout.strip()
+    _sh_(other, "git", "add", path)
+    _sh_(other, "git", "commit", "-q", "-m", "a conversation begun in the cloud")
+    _sh_(other, "git", "push", "-q", "origin", branch)
+    return path
+
+
+def test_a_conversation_begun_in_the_cloud_is_found_on_its_branch_once(tree, github, other):
+    claude.install_cloud_instructions(str(tree), "sessions")
+    claude.push_files(str(tree), [claude.CLOUD_SCRIPT_PATH, "CLAUDE.md"], "hyp: CLAUDE.md")
+    claude.pull(str(other))
+    path = _begun_on_phone_(other)
+    found, seen = claude.cloud_begun(str(tree), "sessions")
+    assert found == [str(tree / path)] and claude.Session.load(found[0], str(tree), "sessions").cloud == "session_01PHONEbegun"
+    os.remove(found[0])
+    assert claude.cloud_begun(str(tree), "sessions", seen)[0] == [], "a branch looked at, not again till it moves"
+    points = [d for d in think.documents(str(tree), progress=lambda *a: None) if d.extra.get("kind") == think.TURN]
+    assert points == []
+
+
+def test_a_conversation_begun_in_the_cloud_is_a_point_to_open(tree, github):
+    claude.install_cloud_instructions(str(tree), "sessions")
+    path = _run_cloud_script_(tree, "Prime gaps", env=CLOUD_ENV).stdout.strip()
+    (p,) = [d for d in think.documents(str(tree), progress=lambda *a: None) if d.extra.get("path") == str(tree / path)]
+    assert p.extra["words"] == think.BEGUN_IN_CLOUD and p.extra["turn"] == 0 and p.extra["away"] and "Prime gaps" in p.text
+
+
+def test_hyp_finds_a_conversation_begun_on_the_phone_and_brings_it_home_opened(app, saved, github, other, monkeypatch):
+    tree, _ = saved
+    app.__idle__(1000.0)  # the first poll: CLAUDE.md written, and committed
+    assert "hyp: CLAUDE.md" in github.here() and (tree / "CLAUDE.md").exists()
+    claude.push(str(tree))
+    claude.pull(str(other))
+    path = _begun_on_phone_(other)
+    app.__idle__(2000.0)
+    url = str(tree / path)
+    assert "1 conversation begun in the cloud" in app.status and os.path.exists(url)
+    assert github.here().splitlines()[0] == "hyp: conversations begun in the cloud" and claude.owner(str(tree), url) == claude.CLOUD
+    app.snap = _snap_of_(tree)
+    monkeypatch.setenv("FAKE_CLOUD", json.dumps([["Are there infinitely many twin primes?", "Nobody knows yet."]]))
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    assert window.handoff is None and window.note == "1 turn from the cloud"
+    assert window.session.path() == [("Are there infinitely many twin primes?", "Nobody knows yet.")]
+    assert claude.owner(str(tree), url) == claude.machine() and not window.session.away
+
+
 def test_a_cloud_handoff_pushes_the_conversation_and_begins_a_cloud_session_given_it_whole(cli, tree, github, monkeypatch):
     monkeypatch.setenv("FAKE_RECORD", "1")
     s = claude.Session(str(tree))

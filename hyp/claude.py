@@ -1180,6 +1180,135 @@ def release(root, url, who=None):
             pass  # claimed by another meanwhile: theirs
 
 
+# A conversation begun in the cloud -- on the phone, say, not handed off from hyp -- is made one of hyp's by the cloud
+# session itself: the repository's CLAUDE.md (CLOUD_INSTRUCTIONS, between CLOUD_BEGIN and CLOUD_END) tells it to run
+# CLOUD_SCRIPT once, which writes the conversation's file -- no turns yet, its cloud session's id, away -- on the branch
+# the session pushes; hyp's poll finds it there (`cloud_begun`), and opened, it is taken back as any other.
+CLOUD_SCRIPT_PATH = ".hyp/cloud-conversation.py"
+CLOUD_BEGIN = "<!-- hyp: begin -- written by hyp, and rewritten: edit outside it -->"
+CLOUD_END = "<!-- hyp: end -->"
+CLOUD_INSTRUCTIONS = f"""{CLOUD_BEGIN}
+## A conversation begun in the cloud
+
+If the environment variable `CLAUDE_CODE_REMOTE` is `true`, and this conversation's first message does not begin
+"This conversation began in hyp", then once, before you answer that first message, run
+
+    python3 {CLOUD_SCRIPT_PATH} "<a title for this conversation, a few words>"
+
+commit the file it prints -- that file alone -- and push your branch. Say nothing of it unless it fails. Change no
+file of hyp's conversations otherwise.
+{CLOUD_END}
+"""
+CLOUD_SCRIPT = '''#!/usr/bin/env python3
+"""Written by hyp, and rewritten by it: this cloud session's conversation, as a file of hyp's -- no turns yet -- in {dir}.
+
+hyp finds it on the branch this session pushes, and, opened, brings the conversation home by its cloud session's id.
+"""
+import json
+import os
+import sys
+import time
+import uuid
+
+DIR = {dir!r}
+cse = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID", "")
+if os.environ.get("CLAUDE_CODE_REMOTE") != "true" or not cse.startswith("cse_"):
+    sys.exit("not a cloud session: nothing written")
+cloud = "session_" + cse[len("cse_"):]  # the id claude.ai/code/... and `claude --teleport` know it by
+os.makedirs(DIR, exist_ok=True)
+for name in sorted(os.listdir(DIR)):  # written already, for this session: once
+    path = os.path.join(DIR, name)
+    if name.endswith(".md") and os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            if f"cloud: {{json.dumps(cloud)}}" in f.read(4000):
+                print(path)
+                sys.exit(0)
+title = " ".join(" ".join(sys.argv[1:]).split()) or "Begun in the cloud"
+now, sid = time.strftime("%Y-%m-%dT%H:%M:%S"), str(uuid.uuid4())
+path = os.path.join(DIR, "{prefix}" + now.replace("-", "").replace(":", "").replace("T", "-") + "-" + sid[:8] + ".md")
+fields = {{"hyp": "{kind}", "session": sid, "backend": "claude-code", "started": now, "updated": now, "title": title,
+          "cloud": cloud, "away": True, "cloud_seen": 0, "cloud_upto": 0, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0}}
+with open(path, "w", encoding="utf-8") as f:
+    f.write("\\n".join(["---", *(f"{{k}}: {{json.dumps(v)}}" for k, v in fields.items()), "---", "", f"# Claude · {{title}}", ""]))
+print(path)
+'''
+
+
+def install_cloud_instructions(root, subdir=""):
+    """CLOUD_INSTRUCTIONS in the CLAUDE.md at the top of --dir *root*'s repository, and CLOUD_SCRIPT beside, writing into
+    *subdir* of --dir: what changed, from the top -- [] where both are as they should be already. Not committed."""
+    top = repository(root)[0]
+    where = os.path.relpath(os.path.join(root, subdir), top)
+    changed = []
+    script = CLOUD_SCRIPT.format(dir="." if where == "." else where.replace(os.sep, "/"), prefix=PREFIX, kind=KIND)
+    path = os.path.join(top, CLOUD_SCRIPT_PATH)
+    if _file_text_(path) != script:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(script)
+        changed.append(CLOUD_SCRIPT_PATH)
+    path = os.path.join(top, "CLAUDE.md")
+    was = _file_text_(path) or ""
+    if CLOUD_BEGIN in was and CLOUD_END in was:
+        head, rest = was.split(CLOUD_BEGIN, 1)
+        now = head + CLOUD_INSTRUCTIONS.rstrip("\n") + rest.split(CLOUD_END, 1)[1]
+    else:
+        now = was + ("\n" if was and not was.endswith("\n") else "") + ("\n" if was else "") + CLOUD_INSTRUCTIONS
+    if now != was:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(now)
+        changed.append("CLAUDE.md")
+    return changed
+
+
+CLOUD_REFS = "refs/hyp/cloud-branch"  # here: the cloud sessions' branches, claude/*, as last fetched
+
+
+def cloud_begun(root, subdir="", seen=None):
+    """The conversations begun in the cloud -- their files, written by CLOUD_SCRIPT on a cloud session's `claude/*` branch --
+    that --dir *root* has not: written into *subdir* here, not committed. `(their urls, seen)`, *seen* each branch's
+    commit as looked at, to look again only at a branch that moved."""
+    seen = dict(seen or {})
+    if "://" in str(root) or github_repo(root) is None:
+        return [], seen
+    top, remote, _ = repository(root)
+    where = os.path.normpath(os.path.join(root, subdir))
+    rel = os.path.relpath(where, top)
+    _git_(top, "fetch", "--prune", remote, f"+refs/heads/claude/*:{CLOUD_REFS}/*")
+    found = []
+    for line in _git_(top, "for-each-ref", "--format=%(objectname) %(refname)", f"{CLOUD_REFS}/").splitlines():
+        sha, ref = line.split(" ", 1)
+        if seen.get(ref) == sha:
+            continue
+        seen[ref] = sha
+        try:
+            added = _git_(top, "diff", "--name-only", "--diff-filter=A", f"HEAD...{sha}", "--", rel).splitlines()
+        except Failed:
+            continue  # no history in common: not a branch of these notes
+        for path in added:
+            url = os.path.join(top, path)
+            if not path.endswith(".md") or os.path.dirname(os.path.normpath(url)) != where or os.path.exists(url):
+                continue
+            text = _git_(top, "show", f"{sha}:{path}")
+            fields, _ = front_matter(text)
+            if not is_session(fields) or not fields.get("cloud"):
+                continue
+            os.makedirs(where, exist_ok=True)
+            with open(url, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+            found.append(url)
+    return found, seen
+
+
+def _file_text_(path):
+    """The text of the file at *path*; None where there is none."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def _owner_ref_(rel):
     """The ref on GitHub saying who has the conversation whose file is at *rel*, from the repository's top: by its digest,
     as a path may hold what no ref name may."""

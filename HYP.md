@@ -506,6 +506,17 @@ was said there back.
   stopped left it claimed -- opening it, or handing it off by hand, offers
   **Take it anyway**. Every minute hyp asks GitHub what changed: the
   status says when another computer pushed, and **push** brings it in.
+- **Begun on the phone**: a cloud session started in the Claude app on the
+  repository, not handed off from hyp, becomes one of hyp's conversations.
+  hyp writes a block into the repository's `CLAUDE.md` (between
+  `<!-- hyp: begin` and `<!-- hyp: end -->`, rewritten by hyp; the rest is
+  yours) and a script, `.hyp/cloud-conversation.py`, and commits both, as
+  it first polls: the block tells such a session to run the script once,
+  which writes the conversation's file -- its title, its cloud session's
+  id, no turns yet -- and to push its branch. hyp's poll finds the file on
+  the session's `claude/…` branch, commits it here, and shows it as a point
+  saying *begun in the cloud*: open it, and the conversation is brought
+  home, as a take-back brings any.
 - **By Remote Control** (setting **hand off to the cloud** off): hyp keeps
   the session running in a hidden terminal and connects it to the phone.
   It lives only while hyp runs, at about 250 MB a session. If Claude Code

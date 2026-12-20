@@ -47,6 +47,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: a conversation begun on the phone.** hyp writes a block
+  into the repository's `CLAUDE.md`, and `.hyp/cloud-conversation.py`,
+  telling a cloud session hyp did not start to write its conversation's
+  file -- its id read from `CLAUDE_CODE_REMOTE_SESSION_ID`, `cse_…` as
+  `session_…` -- and push it. hyp's poll finds such files on the cloud
+  sessions' `claude/*` branches, commits them, and shows each as a point,
+  *begun in the cloud*; opened, it is taken back.
 - **hyp --think: take it anyway.** A conversation another computer has --
   or one a hyp that stopped left claimed -- is offered to take anyway, by
   a menu, as its window opens and as it is handed off by hand

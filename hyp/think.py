@@ -392,6 +392,9 @@ def _dir_docs_(fs, top, rels, dirs=()):
     return out
 
 
+BEGUN_IN_CLOUD = "begun in the cloud: open it to bring it here"  # a conversation begun there, as its point says
+
+
 def _turn_docs_(url, fields, body, names):
     """A saved Claude conversation's own turns -- a branch's, after those it goes on from -- as the engine takes them, a point each.
 
@@ -422,6 +425,13 @@ def _turn_docs_(url, fields, body, names):
             extra.update(cloud=fields["cloud"], away=bool(fields.get("away", True)))
         out.append(Doc(key=f"{url}#{n}", text=f"## You\n\n{asked}\n\n## Claude\n\n{answered}"[:TEXT_CHARS],
                        embed=f"{asked}\n\n{answered}"[:SESSION_CHARS], summary=extra["words"], extra=extra))
+    if not said and fields.get("cloud") and fields.get("away", True):
+        # Begun in the cloud, nothing of it here yet (`claude.cloud_begun`): one point, to open -- and so bring it home.
+        extra = {"path": url, "kind": TURN, "turn": 0, "session": fields.get("session"), "title": title,
+                 "words": BEGUN_IN_CLOUD, "named": True, "digest": None, "asked": "", "answered": "",
+                 "updated": fields.get("updated"), "cloud": fields["cloud"], "away": True}
+        out.append(Doc(key=f"{url}#0", text=f"# {title}\n\n{BEGUN_IN_CLOUD}", embed=title, summary=BEGUN_IN_CLOUD,
+                       extra=extra))
     return out
 
 
@@ -699,6 +709,7 @@ class HypThink(Hyp):
         self.owners = {}  # a conversation's path from --dir -> who has it: a computer, or claude.CLOUD
         self.behind = 0  # commits GitHub has that --dir has not: push brings them in
         self._polled_ = None  # when GitHub was last polled; None, never
+        self._cloud_seen_ = None  # each cloud session's branch, claude/*, as last looked at for conversations begun there
 
     def __click_point__(self, i, now):
         """Left click on a document: open it in the center; on a turn of a Claude conversation, the conversation up to it, to go on from it.
@@ -870,17 +881,38 @@ class HypThink(Hyp):
         """Who has each conversation, and how far GitHub is ahead, fetched: a status saying so, where commits came."""
         root = self.root(self.args)
 
+        subdir, first, engine, put = self.claude_dir(self.args), self._cloud_seen_ is None, self.engine, self.worker.events.put
+
         def job():
+            if first:  # once a run: CLAUDE.md says what a session begun in the cloud does (`claude.install_cloud_instructions`)
+                written = claude.install_cloud_instructions(root, subdir)
+                if written:
+                    claude.commit_files(root, written, "hyp: CLAUDE.md, for conversations begun in the cloud")
             found = claude.owners(root)
             claude.fetch(root)
-            return found, claude.behind(root) or 0
+            begun, seen = claude.cloud_begun(root, subdir, self._cloud_seen_)
+            if begun:
+                top = claude.repository(root)[0]
+                claude.commit_files(root, [os.path.relpath(u, top) for u in begun], "hyp: conversations begun in the cloud")
+                for url in begun:
+                    try:
+                        claude.claim(root, url, claude.CLOUD, force=True)  # where it is: in the cloud
+                    except claude.Failed:
+                        pass
+                if engine is not None:
+                    engine.refresh(self.worker.status)
+                    put(("snapshot", (engine.snapshot(), None)))
+            return found, claude.behind(root) or 0, begun, seen
 
         def done(said):
-            self.owners, behind = said
+            self.owners, behind, begun, self._cloud_seen_ = said
             if behind and behind != self.behind:
                 self.status = (f"GitHub has {behind} commit{'s' * (behind != 1)} from another computer: "
                                "push brings them in")
             self.behind = behind
+            if begun:
+                n = len(begun)
+                self.status = f"{n} conversation{'s' * (n != 1)} begun in the cloud: on the disk, to open"
 
         self.run_async(job, done, lambda e: None)  # offline, say: polled again later
 

@@ -555,6 +555,14 @@ at once. A conversation taken back from the cloud keeps its cloud session
 to go on in, but is not teleported again as it reopens: what was said there
 meanwhile comes home as it is next handed off.
 
+Closing hyp itself hands off every conversation here -- open, or closed
+and not away -- to the cloud first, a bar in the middle saying which, so
+none is left on a Mac that may sleep (with **sessions on remote** and
+**hand off to the cloud** on). Esc stops it, and hyp quits with what was
+sent; closing again quits at once. Where it fails -- the push meets
+another computer's changes, say -- hyp stays open, says why, and closing
+it again quits as it is.
+
 On the disk, a conversation away -- in the cloud or on the phone -- is drawn
 hollow and faint; one here, solid; the one open in a window, ringed. The
 **points** menu marks them the same way: a hollow, dim diamond for away, a

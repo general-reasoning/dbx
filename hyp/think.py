@@ -710,6 +710,7 @@ class HypThink(Hyp):
         self.behind = 0  # commits GitHub has that --dir has not: push brings them in
         self._polled_ = None  # when GitHub was last polled; None, never
         self._cloud_seen_ = None  # each cloud session's branch, claude/*, as last looked at for conversations begun there
+        self._quit_anyway_ = False  # handing off before quitting failed, and said so: closed again, hyp goes as it is
 
     def __click_point__(self, i, now):
         """Left click on a document: open it in the center; on a turn of a Claude conversation, the conversation up to it, to go on from it.
@@ -1323,6 +1324,60 @@ class HypThink(Hyp):
                 put(("snapshot", (self.engine.snapshot(), None)))
 
         self.worker.submit(job)
+
+    def __before_quit__(self):
+        """As hyp is closed, with sessions on remote and to the cloud: every conversation here -- open, or closed and not away
+        -- handed off to the cloud, so that none is left behind on a Mac that may sleep. The open windows' first saved; one
+        Claude is answering in is left. One job, its bar in the middle -- "handing off before quitting", a conversation at a
+        time -- Esc to stop it; what stops it said, hyp left open, and closing it again quits as it is."""
+        if self._quit_anyway_ or self.args is None or not (self.settings.get("sessions on remote")
+                                                          and self.settings.get("hand off to the cloud")):
+            return False
+        root, subdir = self.root(self.args), self.claude_dir(self.args)
+        if claude.github_repo(root) is None:
+            return False
+        windows = [w for w in self.windows() if isinstance(w, claude.ClaudeWindow)]
+        for w in windows:
+            w.close_input()
+            if w.session.dirty():
+                w.session.save()
+        busy = {w.session.md_url for w in windows if w.busy()}
+        away = {w.session.md_url for w in windows if w.handoff is not None}
+        phone = {h.session.id for h in self.handoffs.values()}
+        todo = [w.session.md_url for w in windows if w.handoff is None and w.session.resumable and not w.busy()]
+        todo += [p["path"] for p in (self.snap.points if self.snap is not None else ())
+                 if p.get("kind") == TURN and p.get("path") and not p.get("away") and p.get("session") not in phone]
+        todo = [u for u in dict.fromkeys(todo) if u not in busy and u not in away and os.path.exists(u)]
+        if not todo:
+            return False
+        names = {url: self._branch_name_(url) for url in todo}
+
+        def job(progress):
+            n = len(todo)
+            progress(f"handing off before quitting: pushing {n} conversation{'s' * (n != 1)}", 0, n)
+            top = claude.repository(root)[0]
+            claude.push_files(root, sorted(os.path.relpath(url, top) for url in todo), "hyp: every conversation, to the cloud")
+            problems = []
+            for k, url in enumerate(todo):
+                progress(f"handing off before quitting: {names[url]}", k, n)
+                handoff = claude.CloudHandoff(claude.Session.load(url, root, subdir), names[url])
+                handoff.begin(push=False)
+                if handoff.problem is not None:
+                    problems.append(f"{names[url]}: {handoff.problem}")
+            progress("handed off: quitting", n, n)
+            return problems
+
+        def stay(said):
+            self.quitting, self._quit_anyway_ = False, True
+            self.status = f"{said} -- close hyp again to quit as it is"
+
+        def then(problems):
+            if problems:
+                k = len(problems)
+                stay(f"{k} conversation{'s' * (k != 1)} not handed off -- {problems[0]}")
+
+        self.run_loading(job, then, lambda line: stay(f"not handed off: {line}"), title="handing off before quitting …")
+        return True
 
     def area(self):
         """Where windows go: between the top bar and the status line."""

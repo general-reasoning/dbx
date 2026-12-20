@@ -2674,6 +2674,59 @@ def test_the_points_menu_marks_conversations_here_and_away_apart(app, saved, mon
     assert surf.get_at((x, y))[:3] == app_mod.LABEL, "here: solid"
 
 
+def _loading_now_(app):
+    """*app*'s jobs the window waits on, run there and then: their bar's reports kept, `app.reports`."""
+    app.reports = []
+
+    def run_loading(fn, then, failed=None, title=""):
+        try:
+            result = fn(lambda msg, done=None, total=None: app.reports.append((msg, done, total)))
+        except Exception as e:
+            if failed is not None:
+                failed(f"{type(e).__name__}: {e}")
+            return
+        then(result)
+
+    app.run_loading = run_loading
+
+
+def test_closing_hyp_hands_off_every_conversation_here_with_a_bar(app, saved, github, cli):
+    tree, url = saved
+    _loading_now_(app)
+    assert not app.__before_quit__(), "sessions on remote off: nothing to do first"
+    app.settings.update({"hand off to the cloud": True, "sessions on remote": True})
+    assert app.__before_quit__()
+    s = claude.Session.load(url, str(tree))
+    assert s.away and s.cloud == "session_01FAKEcloud", "handed off, as its file says"
+    rel = os.path.relpath(url, str(tree))
+    assert rel in _sh_(tree, "git", "--git-dir", str(github.bare), "ls-tree", "--name-only", "main"), "on GitHub, for the cloud"
+    assert app.reports[-1] == ("handed off: quitting", 1, 1) and any("handing off before quitting: " in m for m, _, _ in app.reports)
+
+
+def test_closing_hyp_leaves_alone_what_is_away_and_quits_at_once(app, saved, github):
+    tree, url = saved
+    _loading_now_(app)
+    app.settings.update({"hand off to the cloud": True, "sessions on remote": True})
+    app.snap.points[_turn_(app, url, 0)]["away"] = True
+    assert not app.__before_quit__()
+
+
+def test_a_hand_off_on_quitting_that_fails_keeps_hyp_open_saying_why_and_closing_again_quits(app, saved, github, other):
+    tree, url = saved
+    _loading_now_(app)
+    app.settings.update({"hand off to the cloud": True, "sessions on remote": True})
+    rel = os.path.relpath(url, str(tree))
+    (other / rel).write_text("theirs\n")  # the same file, changed on another computer: the push cannot go
+    claude.commit_files(str(other), [rel], "theirs")
+    claude.push(str(other))
+    with open(url, "a") as f:
+        f.write("\nmine\n")
+    app.quitting = True
+    assert app.__before_quit__()
+    assert not app.quitting and "close hyp again to quit as it is" in app.status and "not handed off" in app.status
+    assert not app.__before_quit__(), "closed again: quits as it is"
+
+
 def test_the_right_x_is_plain_where_closing_hands_nothing_off(app, saved, monkeypatch):
     tree, url = saved
     app.settings["sessions on remote"] = False

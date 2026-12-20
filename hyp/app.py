@@ -2142,6 +2142,12 @@ class Hyp:
         """What of the specialization's layers asks to be redrawn: anything with an `animating()` that says so."""
         return []
 
+    def __before_quit__(self):
+        """As the window is closed: whether the specialization has work to do first -- begun as a job the window waits on
+        (`run_loading`), its bar shown, hyp gone once it is done or Esc stops it, or once closed again. Its job may put
+        `quitting` back to False, to stay open: to say what stopped it. Here, none."""
+        return False
+
     def __idle__(self, now):
         """Each pass of the loop, the specialization's own: for what it does now and then -- polling, say -- not drawing."""
 
@@ -2294,6 +2300,7 @@ class Hyp:
         self._points_ = (None, None, None, [])  # (snapshot, settings, reshown, [(text, point)]): every shown point's, as the points menu last listed them
         self._found_ = (None, None, [])  # (that list, the words searched for, items): what its search last found
         self._reshown_ = 0  # bumped as what `__point_shown__` says changes: `shown()` asks it again
+        self.quitting = False  # closed, its last work under way (`__before_quit__`): gone once it is done
         self.popup = None  # a menu opened on the disk, at the mouse: see open_popup
         self.popup_under = []  # the windows open when it opened, drawn under it: any other is drawn over it
         self.reload_button = Button("reload", self.reload)
@@ -3254,8 +3261,12 @@ class Hyp:
             for ev in events:
                 side = self._side_of_(ev)
                 if ev.type == pygame.QUIT or ev.type == pygame.WINDOWCLOSE and side is None:  # QUIT comes only with the last window's
-                    pygame.quit()
-                    return
+                    # The specialization's last work first -- a bar, Esc to stop it -- unless closed again meanwhile.
+                    if self.quitting or not self.__before_quit__():
+                        pygame.quit()
+                        return
+                    self.quitting = True
+                    continue
                 if self._repeated_(ev):
                     continue
                 if side is not None:
@@ -3263,6 +3274,9 @@ class Hyp:
                     continue
                 self.handle(ev, now)
             news = self.drain(now)
+            if self.quitting and not self.loading():  # its last work done, or stopped by Esc: gone
+                pygame.quit()
+                return
             self.__idle__(now)
             pointed = self._point_()
             self._sync_text_input_()  # after the events and what came back: either may open or close what is typed into

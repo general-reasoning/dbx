@@ -47,6 +47,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: closing hyp hands off everything here, with a bar.**
+  Every conversation here, open or closed and not away, is pushed and
+  handed off to the cloud as hyp is closed: one job, "handing off before
+  quitting", a conversation at a time; Esc stops it, closing again quits.
+  A failure keeps hyp open, saying why. `Hyp.__before_quit__`, for a
+  specialization's last work.
 - **hyp --think: where each conversation is, at a glance.** On the disk a
   conversation away (cloud or phone) is hollow and faint, one here solid,
   the one open ringed (`Hyp.__points_emphasis__`); the points menu marks

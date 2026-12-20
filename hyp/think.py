@@ -814,6 +814,32 @@ class HypThink(Hyp):
         kind = (self.snap.points[i] if self.snap.points else {}).get("kind")
         return "diamond" if kind == TURN else "square" if kind == DIR else "circle"
 
+    def __points_emphasis__(self):
+        """A Claude conversation's turns, as where it is: away -- in the cloud, as its file says, or on the phone -- faint;
+        open here, in a window, bright; here and closed, as ever."""
+        if self.snap is None or not self.snap.points:
+            return {}
+        remote = {h.session.id for h in self.handoffs.values()}
+        open_ = {w.session.md_url for w in self.windows() if isinstance(w, claude.ClaudeWindow) and w.handoff is None}
+        away = {w.session.md_url for w in self.windows() if isinstance(w, claude.ClaudeWindow) and w.handoff is not None}
+        out = {}
+        for i, p in enumerate(self.snap.points):
+            if p.get("kind") != TURN:
+                continue
+            path = p.get("path")
+            if path in away or (path not in open_ and (p.get("away") or p.get("session") in remote)):
+                out[i] = "faint"
+            elif path in open_:
+                out[i] = "bright"
+        return out
+
+    def __points_styles__(self):
+        """The points menu's marks: every Claude conversation's turn -- faint where it is away, bright where it is open
+        here, as on the disk -- and "here" for the rest of them, here and closed; files and directories, none."""
+        emphasis = self.__points_emphasis__()
+        return {i: emphasis.get(i, "here") for i, p in enumerate(self.snap.points if self.snap is not None else ())
+                if p.get("kind") == TURN}
+
     def __point_label__(self, i):
         """A file's or a directory's name, in the directory open -- a directory's with a / -- any other point's, as ever."""
         point = self.snap.points[i] if self.snap.points else {}
@@ -936,6 +962,7 @@ class HypThink(Hyp):
             session = session or claude.Session(self.root(args), self.claude_dir(args))
             session.web = self.settings.get("web access", False)
             window = claude.ClaudeWindow(session, self._send_claude_, self._rename_claude_, self._hand_off_, self._take_back_)
+            window.hands_off_on_close = lambda: self._hands_off_on_close_(window)
             self._reclaim_(window)
             window.account = self.claude_account  # as last read, until read again: an account switched to since is shown
             self.run_async(claude.account, lambda said: self._account_(window, said))
@@ -1517,9 +1544,16 @@ class HypThink(Hyp):
         self.open_popup(items, picked, pygame.mouse.get_pos())
 
     def _reclaim_(self, window):
-        """A session reopened here: taken back from the phone, if it is there; else what was said elsewhere since it was saved, added."""
+        """A session reopened here: taken back from the phone or the cloud, if it is there; else what was said elsewhere since it
+        was saved, added.
+
+        A conversation here, its cloud session only kept -- to go on in again
+        -- is not teleported: a teleport is slow, and every reopen would pay
+        it. What was said in that cloud session meanwhile comes home as it is
+        next handed off (`CloudHandoff._resume_`).
+        """
         handoff = self.handoffs.pop(window.session.id, None)
-        if handoff is None and window.session.cloud:
+        if handoff is None and window.session.cloud and window.session.away:
             handoff = claude.CloudHandoff(window.session, self._branch_name_(window.session.md_url))  # since hyp last ran: as its file says
         if handoff is not None:
             window.handoff = handoff
@@ -1690,13 +1724,19 @@ class HypThink(Hyp):
             return {}
         return kept if isinstance(kept, dict) else {}
 
-    def _close_(self, window):
+    def _hands_off_on_close_(self, window):
+        """Whether closing *window* by its right × -- or Esc -- hands its session off, as `_close_` would."""
+        return bool(window.handoff is None and self.settings.get("sessions on remote") and window.session.resumable
+                    and not window.busy())
+
+    def _close_(self, window, hand_off=True):
+        """Close *window*, saving what it holds. A Claude session's, with *hand_off* -- its right ×, or Esc -- is handed off
+        too, where the settings say so (`_hands_off_on_close_`); without -- its left × -- it stays here, unclaimed."""
         if isinstance(window, notes.NoteWindow):
             window.sync()
             self._file_(window.note, check_in=True)  # saved as it closes, and checked in: for a cloud session to see
         if isinstance(window, claude.ClaudeWindow):
-            handing = window.handoff is None and self.settings.get("sessions on remote") and window.session.resumable \
-                and not window.busy()
+            handing = hand_off and self._hands_off_on_close_(window)
             window.close_input()
             if handing:
                 self._hand_off_(window, ask=False)  # saved first, there and then: the conversation alone, nothing asked
@@ -1760,8 +1800,9 @@ class HypThink(Hyp):
                 return False
             typed = ev.type == pygame.TEXTINPUT and isinstance(self.focus, self.TYPED)  # typed with the mouse away
             if self.focus is not None and (typed or ev.type == pygame.KEYDOWN and ev.key not in (pygame.K_HOME,)):
-                if self.focus.handle(ev) == "close":
-                    self._close_(self.focus)
+                said = self.focus.handle(ev)
+                if said in ("close", "close here"):
+                    self._close_(self.focus, hand_off=said == "close")
                 return True
             return False
         window = self._window_at_(layer, getattr(ev, "pos", None) or pygame.mouse.get_pos())
@@ -1780,6 +1821,7 @@ class HypThink(Hyp):
             return True
         if ev.type == pygame.MOUSEBUTTONUP:
             self.capture = None  # released over a window: its drag is over too, not only one released off them
-        if window.handle(ev) == "close":
-            self._close_(window)
+        said = window.handle(ev)
+        if said in ("close", "close here"):
+            self._close_(window, hand_off=said == "close")
         return True

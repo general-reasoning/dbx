@@ -1024,7 +1024,7 @@ class EditableTitle:
     def _draw_title_(self, surf, font, small):
         """The title being edited, drawn where the window's title is, after the window."""
         if self.naming is not None:
-            x = self.rect.x + 12
+            x = self.rect.x + 12 + getattr(self, "title_left", 0)
             room = self.close.x - small.size("100%")[0] - 24 - self.header_reserve - x
             self.title_rect = self.naming.draw(surf, font, x, self.rect.y + 10, room, self.title_color() or EDGE,
                                                prefix=self.TITLE_PREFIX)
@@ -1173,6 +1173,7 @@ class DocWindow:
         self.close = pygame.Rect(0, 0, 0, 0)
         self.title_rect = pygame.Rect(0, 0, 0, 0)  # the title's, as last drawn
         self.header_reserve = 0  # pixels kept free at the title row's right, by the zoom: a button of the window's own there
+        self.title_left = 0  # pixels kept free at the title row's left, before the title: a button of the window's own there
         self.title_color = lambda: None
         self.on_link = None  # called with a link's href when it is clicked; None: links are text
         self.on_hover = None  # called with the href of the link the mouse is over, or None, as that changes
@@ -1428,9 +1429,9 @@ class DocWindow:
             pygame.draw.line(surf, EDGE if hot else TEXT, a, b, 2)
         zoom = small.render(f"{self.zoom:.0%}", True, DIM)
         surf.blit(zoom, (self.close.x - zoom.get_width() - 10, y + pad))
-        room = self.close.x - zoom.get_width() - 24 - self.header_reserve - (x + pad)
+        room = self.close.x - zoom.get_width() - 24 - self.header_reserve - (x + pad + self.title_left)
         title = font.render(fit(font, self.title, room), True, self.title_color() or EDGE)
-        self.title_rect = surf.blit(title, (x + pad, y + pad - 2))  # where a click finds it
+        self.title_rect = surf.blit(title, (x + pad + self.title_left, y + pad - 2))  # where a click finds it
         top = y + pad + font.get_linesize()
         for line in self.sub.split("\n") if self.sub else ():  # a line each
             surf.blit(small.render(fit(small, line, w - 2 * pad), True, DIM), (x + pad, top))

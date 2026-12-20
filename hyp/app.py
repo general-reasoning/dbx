@@ -82,6 +82,7 @@ LINK = (95, 110, 135)  # a point's link to the one it grew from: a branch's to i
 STATUS = (150, 160, 175)
 LINK = (120, 175, 255)  # a line of a text window that opens something when clicked
 SELECTED = (90, 225, 170)  # the ring of a selected point, and the rectangle being dragged over more
+BRIGHT_RING = (255, 236, 170)  # a point in hand -- a conversation open here -- ringed: `__points_emphasis__`
 DIMMED = (85, 92, 105)  # a menu shown but not yet usable
 DISK_SEE_THROUGH = 150  # the disk's alpha, out of 255, over layers behind it
 LOADING_VEIL = 170  # the alpha, out of 255, of the veil over the window while a job loads
@@ -358,6 +359,12 @@ class Dropdown:
     typed there, the list is of what is found. Up/Down go through the list,
     Enter picks the one they are at -- the first found, till they are used --
     and Esc clears what is typed, then closes the list.
+
+    With *styles*, a function giving `{value: "faint" | "here" | "bright"}`,
+    asked once as the list is drawn, an item in it is marked as the disk's
+    points stand out (`Hyp.__points_emphasis__`): "faint", dim and marked
+    hollow; "here", marked solid; "bright", bright and marked solid. One not
+    in it is unmarked.
     """
 
     ROWS = 16
@@ -377,8 +384,10 @@ class Dropdown:
                  copy_hint="right-click: copy",
                  keep_open=False,
                  pinned=False,
-                 search=None):
+                 search=None,
+                 styles=None):
         self.label = label
+        self.styles = styles  # {value: "faint" | "here" | "bright"}, asked as the list is drawn: see the class
         self.keep_open = keep_open
         self.pinned = pinned  # it stays open until closed: see the class
         # Right click on an item: `on_context(value, pos)`; None, and a right click only closes the list.
@@ -627,11 +636,21 @@ class Dropdown:
             c = self.closer.inflate(-8, -8)
             for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
                 pygame.draw.line(surf, EDGE if hot else LABEL, a, b, 1)
+        styles = self.styles() if self.styles is not None and items else None
         for i, t in enumerate(shown):
             row = pygame.Rect(self.list.x + 1, self.list.y + 4 + i * self.row_h, self.list.width - 2, self.row_h)
             if items and (row.collidepoint(mx, my) or self.at == self.top + i):
                 pygame.draw.rect(surf, (52, 60, 76), row)
-            surf.blit(font.render(t, True, LABEL if items else STATUS), (row.x + 10, row.y + 1))
+            color, x = LABEL if items else STATUS, row.x + 10
+            if styles:  # every row given room for a mark; a styled one marked, hollow where faint
+                style = styles.get(items[self.top + i][1])
+                if style is not None:
+                    color = STATUS if style == "faint" else BRIGHT_RING if style == "bright" else LABEL
+                    c, d = (x + 4, row.centery), 4
+                    pygame.draw.polygon(surf, color, [(c[0], c[1] - d), (c[0] + d, c[1]), (c[0], c[1] + d), (c[0] - d, c[1])],
+                                        1 if style == "faint" else 0)
+                x += 14
+            surf.blit(font.render(t, True, color), (x, row.y + 1))
         if footer:
             y = self.list.y + 4 + len(shown) * self.row_h
             pygame.draw.line(surf, EDGE, (self.list.x + 6, y), (self.list.right - 6, y))
@@ -2026,6 +2045,16 @@ class Hyp:
         """How point *i* is drawn: "circle", "square" or "diamond" -- here, a circle, every one."""
         return "circle"
 
+    def __points_emphasis__(self):
+        """How points stand out, asked once a frame: `{i: "faint" | "bright"}` -- "faint", hollow and receding (somewhere
+        else, say); "bright", ringed (in hand) -- every other drawn as ever. Here, none."""
+        return {}
+
+    def __points_styles__(self):
+        """How the points menu marks its items: `{i: "faint" | "here" | "bright"}` -- as the disk's points stand out
+        (`__points_emphasis__`), and "here" for a point of the same kind drawn as ever. Here, as they stand out."""
+        return self.__points_emphasis__()
+
     def __point_shown__(self, i):
         """Whether point *i* is on the disk: here, every one. A corpus that hides some calls `reshow()` as what it hides changes."""
         return True
@@ -2258,7 +2287,8 @@ class Hyp:
         self.settings_menu = Dropdown("settings", self._settings_items_, self._toggle_setting_)
         self.layers_menu = Dropdown("layers", self._layers_items_, self._arrange_)
         self.points_menu = Dropdown("points", self._points_items_, self.go_to, empty="no points",
-                                    on_context=lambda i, pos: self.__context_point__(i, pos), search=self._search_points_)
+                                    on_context=lambda i, pos: self.__context_point__(i, pos), search=self._search_points_,
+                                    styles=lambda: self.__points_styles__())
         self._points_ = (None, None, None, [])  # (snapshot, settings, reshown, [(text, point)]): every shown point's, as the points menu last listed them
         self._found_ = (None, None, [])  # (that list, the words searched for, items): what its search last found
         self._reshown_ = 0  # bumped as what `__point_shown__` says changes: `shown()` asks it again
@@ -2831,22 +2861,30 @@ class Hyp:
 
             # Far points first, so the near ones draw over them; size follows
             # the conformal factor, so distance reads as shrinkage.
+            emphasis = self.__points_emphasis__()
             for i in np.argsort(-r2):
                 if not on[i]:
                     continue
                 col = self.point_color(data[i])
+                style = emphasis.get(i)
+                if style == "faint":
+                    col = tuple(int(b + 0.55 * (c - b)) for c, b in zip(col, DISK))  # elsewhere: recedes
                 if self.highlighted:
                     col = tuple(int(b + 0.3 * (c - b)) for c, b in zip(col, DISK))  # the rest recede
                 rad = 1.5 + 6.0 * (1.0 - r2[i])
                 shape = self.__point_shape__(i)
+                width = 2 if style == "faint" and rad > 3 else 0  # faint: an outline, hollow
                 if shape == "square":
                     side = rad * 1.7
-                    pygame.draw.rect(surf, col, pygame.Rect(sx[i] - side / 2, sy[i] - side / 2, side, side))
+                    pygame.draw.rect(surf, col, pygame.Rect(sx[i] - side / 2, sy[i] - side / 2, side, side), width)
                 elif shape == "diamond":
                     d = rad * 1.35
-                    pygame.draw.polygon(surf, col, [(sx[i], sy[i] - d), (sx[i] + d, sy[i]), (sx[i], sy[i] + d), (sx[i] - d, sy[i])])
+                    pygame.draw.polygon(surf, col, [(sx[i], sy[i] - d), (sx[i] + d, sy[i]), (sx[i], sy[i] + d), (sx[i] - d, sy[i])],
+                                        width)
                 else:
-                    pygame.draw.circle(surf, col, (sx[i], sy[i]), rad)
+                    pygame.draw.circle(surf, col, (sx[i], sy[i]), rad, width)
+                if style == "bright":
+                    pygame.draw.circle(surf, BRIGHT_RING, (sx[i], sy[i]), rad * 1.35 + 4, 2)  # in hand: ringed
                 if i == self.hover:
                     pygame.draw.circle(surf, EDGE, (sx[i], sy[i]), rad + 3, 2)
             for i in self.highlighted:

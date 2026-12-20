@@ -15,6 +15,7 @@ import pygame
 import pytest
 import subprocess
 
+from hyp import app as app_mod
 from hyp import claude, notes, think, thinkview
 from hyp.app import Worker
 from hyp.engine import Engine
@@ -2583,6 +2584,107 @@ def test_a_window_closed_hands_off_its_conversation_alone_asking_nothing_however
     assert isinstance(window.handoff, claude.CloudHandoff) and window.session.id in app.handoffs and "in the cloud" in app.status
     assert _until_(lambda: window.session.cloud is not None)
     assert "draft.py" in " ".join(f for _, f in claude.changes(str(tree))), "the rest left as it was: not committed"
+
+
+def _click_(window, pos):
+    return window.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos))
+
+
+def test_the_left_x_closes_a_session_here_and_the_right_one_red_where_it_hands_it_off(app, saved, github, monkeypatch):
+    tree, url = saved
+    app.settings.update({"hand off to the cloud": True, "sessions on remote": True})
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    surf = pygame.Surface((900, 700))
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (0, 0))
+    window.draw(surf, pygame.Rect(0, 0, 900, 700), pygame.font.Font(None, 20), pygame.font.Font(None, 16))
+    assert window.close_here.x < window.title_rect.x and window.close_here.right < window.close.x
+    ring = [surf.get_at((window.close.centerx + dx, window.close.centery))[:3] for dx in range(-11, 12)]
+    assert claude.CLOSE_RED in ring, "the right ×, red: closing it hands the session off"
+    assert _click_(window, window.close_here.center) == "close here" and _click_(window, window.close.center) == "close"
+    app._close_(window, hand_off=False)
+    assert window.handoff is None and window.session.id not in app.handoffs and not window.session.away
+    assert claude.owner(str(tree), url) is None, "closed here: given up, sent nowhere"
+
+
+def test_a_conversation_back_from_the_cloud_reopens_at_once_without_a_teleport(app, saved, cli):
+    tree, url = saved
+    s = claude.Session.load(url, str(tree))
+    s.cloud, s.away = "session_01KEPTthere", False  # taken back before: its cloud session kept, to go on in again
+    s.save()
+    teleports = lambda: len([r for r in cli.runs() if r.get("argv", [""])[0] == "--teleport"])  # noqa: E731
+    before = teleports()
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    assert window.handoff is None and teleports() == before and window.session.cloud == "session_01KEPTthere"
+
+
+def test_remote_conversations_are_faint_on_the_disk_and_one_open_here_bright(app, saved):
+    tree, url = saved
+    i = _turn_(app, url, 0)
+    assert app.__points_emphasis__() == {}, "here, and closed: as ever"
+    app.snap.points[i]["away"] = True  # in the cloud, as its file says
+    assert app.__points_emphasis__() == {i: "faint"}
+    app.snap.points[i]["away"] = False
+    app.handoffs["the-phone"] = NS(session=NS(id=app.snap.points[i]["session"]))  # on the phone, by Remote Control
+    assert app.__points_emphasis__() == {i: "faint"}
+    app.handoffs.clear()
+    app.__click_point__(i, 0.0)
+    assert app.__points_emphasis__() == {i: "bright"}, "open here"
+    app.center.handoff = NS(cloud=True, problem=None)  # handed off from its open window
+    assert app.__points_emphasis__() == {i: "faint"}
+    app.center.handoff = None
+    app.snap.points[i]["away"] = True  # the disk not yet told it came back: the open window says where it is
+    assert app.__points_emphasis__() == {i: "bright"}
+    files = [k for k, p in enumerate(app.snap.points) if p.get("kind") != think.TURN]
+    assert files and not set(files) & set(app.__points_emphasis__()), "a file is no conversation: as ever"
+
+
+def test_the_disk_draws_faint_and_bright_points(app, saved, monkeypatch):
+    tree, url = saved
+    i = _turn_(app, url, 0)
+    app.screen = pygame.Surface((800, 600))
+    app.snap.points[i]["away"] = True
+    app.draw_disk(0.0)
+    monkeypatch.setattr(app, "__points_emphasis__", lambda: {i: "bright"})
+    app.draw_disk(0.0)
+
+
+def test_the_points_menu_marks_conversations_here_and_away_apart(app, saved, monkeypatch):
+    tree, url = saved
+    i = _turn_(app, url, 0)
+    files = [k for k, p in enumerate(app.snap.points) if p.get("kind") != think.TURN]
+    assert app.__points_styles__() == {i: "here"} and files, "a file: unmarked"
+    app.snap.points[i]["away"] = True
+    assert app.__points_styles__() == {i: "faint"}
+    app.screen = surf = pygame.Surface((900, 700))
+    menu = app.points_menu
+    menu.button = pygame.Rect(400, 20, 80, 20)
+    menu.open = True
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (0, 0))
+    font = pygame.font.Font(None, 18)
+    menu.draw_list(surf, font)
+    row = next(k for k, (_, v) in enumerate(menu.current()) if v == i)
+    y = menu.list.y + 4 + row * menu.row_h + menu.row_h // 2
+    x = menu.list.x + 1 + 10 + 4
+    assert surf.get_at((x, y))[:3] != app_mod.STATUS, "faint: hollow, its middle not filled"
+    assert app_mod.STATUS in {surf.get_at((x + dx, y))[:3] for dx in (-4, -3, 3, 4)}, "its outline, dim"
+    app.snap.points[i]["away"] = False
+    menu.draw_list(surf, font)
+    assert surf.get_at((x, y))[:3] == app_mod.LABEL, "here: solid"
+
+
+def test_the_right_x_is_plain_where_closing_hands_nothing_off(app, saved, monkeypatch):
+    tree, url = saved
+    app.settings["sessions on remote"] = False
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    surf = pygame.Surface((900, 700))
+    monkeypatch.setattr(pygame.mouse, "get_pos", lambda: (0, 0))
+    window.draw(surf, pygame.Rect(0, 0, 900, 700), pygame.font.Font(None, 20), pygame.font.Font(None, 16))
+    pixels = {surf.get_at((x, y))[:3] for x in range(window.close.left, window.close.right)
+              for y in range(window.close.top, window.close.bottom)}
+    assert claude.CLOSE_RED not in pixels
 
 
 def test_a_message_queued_while_claude_answered_is_a_turn_of_its_own(cli):

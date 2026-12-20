@@ -43,7 +43,7 @@ from datetime import datetime
 import pygame
 import segno
 
-from .thinkview import DIM, EDGE, TEXT, AreaEdit, DocWindow, EditableTitle, MarkdownDoc, fit, front_matter
+from .thinkview import DIM, EDGE, TEXT, WINDOW_BG, AreaEdit, DocWindow, EditableTitle, MarkdownDoc, fit, front_matter
 
 KIND = "claude-session"
 PREFIX = "claude-session-"
@@ -72,6 +72,7 @@ DEFAULT_CONFIG = os.path.expanduser("~/.claude")
 MODELS = (None, "opus", "sonnet", "haiku")
 # The session's url on claude.ai, as a session handed off to a phone shows it: what its QR code is of.
 SESSION_URL = re.compile(r"https://claude\.ai/code/session_[A-Za-z0-9]+")
+CLOSE_RED = (235, 70, 60)  # a Claude window's right ×, where closing hands the session off: the heavier close
 CLOUD_SESSION = re.compile(r"https://claude\.ai/code/(session_[A-Za-z0-9]+)")
 # In --dir: the GitHub repository its notes are pushed to, `owner/name`, for handing a conversation off to the cloud.
 GITHUB_FILE = ".hyp-github"
@@ -1838,6 +1839,11 @@ class ClaudeWindow(EditableTitle, DocWindow):
         super().__init__("Claude", posixpath.basename(session.md_url))
         self.session, self.on_send, self.on_rename = session, on_send, on_rename
         self.on_hand_off, self.on_take_back = on_hand_off, on_take_back
+        # Two closes: the left ×, `close_here`, closes the window and nothing more; the right one, `close`, hands the session
+        # off too where its owner says it would (`hands_off_on_close`) -- drawn red then, the heavier of the two.
+        self.close_here = pygame.Rect(0, 0, 0, 0)
+        self.hands_off_on_close = lambda: False
+        self.title_left = 28
         self.handoff = None  # the Handoff, while the session is elsewhere
         self.handoff_lines = []  # what its panel says beneath the QR code, as last drawn
         self._shown_ = (None, None)  # the handoff's (url, problem), as its panel last drew them
@@ -1908,8 +1914,33 @@ class ClaudeWindow(EditableTitle, DocWindow):
         unshown = h is not None and (h.url is None and h.problem is None or (h.url, h.problem) != self._shown_)
         return self.busy() or self.doc.pending() or unshown
 
+    def _draw_closes_(self, surf):
+        """The left ×, which only closes; and the right, redrawn thick and red in a ring of red where it hands off too."""
+        mouse = pygame.mouse.get_pos()
+        self.close_here = pygame.Rect(self.rect.x + 6, self.rect.y + 6, 22, 22)
+        hot = self.close_here.collidepoint(mouse)
+        if hot:
+            pygame.draw.rect(surf, (52, 60, 76), self.close_here, border_radius=4)
+        c = self.close_here.inflate(-10, -10)
+        for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
+            pygame.draw.line(surf, EDGE if hot else TEXT, a, b, 2)
+        if not self.hands_off_on_close():
+            return
+        hot = self.close.collidepoint(mouse)
+        pygame.draw.rect(surf, WINDOW_BG, self.close)  # the plain × under it, gone
+        center, radius = self.close.center, self.close.width // 2
+        if hot:
+            pygame.draw.circle(surf, (90, 30, 30), center, radius)
+        pygame.draw.circle(surf, CLOSE_RED, center, radius, 2)
+        c = self.close.inflate(-12, -12)
+        for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
+            pygame.draw.line(surf, CLOSE_RED, a, b, 3)
+
     def handle(self, ev):
-        """Returns "close" or None."""
+        """Returns "close" -- the right ×, or Esc: closed, and handed off where `hands_off_on_close` says so -- "close here"
+        -- the left ×: closed, handed off nowhere -- or None."""
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.close_here.collidepoint(ev.pos):
+            return "close here"
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.close.collidepoint(ev.pos):
             return "close"
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.chip.collidepoint(ev.pos):
@@ -1988,6 +2019,7 @@ class ClaudeWindow(EditableTitle, DocWindow):
         self.sub = "\n".join([f"{account}{web} · {posixpath.basename(self.session.md_url)}",
                               f"{self.session.usage_line()} · {self.quota_line()}"])
         super().draw(surf, pygame.Rect(rect.x, rect.y, rect.width, rect.height - box_h), font, small)
+        self._draw_closes_(surf)
         self._draw_title_(surf, font, small)
         zoom_w = small.size(f"{self.zoom:.0%}")[0]
         self.remote_button = remote.get_rect(topright=(self.close.x - zoom_w - 22, self.rect.y + 12)).inflate(10, 4)

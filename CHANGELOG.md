@@ -47,6 +47,16 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: where each conversation is, at a glance.** On the disk a
+  conversation away (cloud or phone) is hollow and faint, one here solid,
+  the one open ringed (`Hyp.__points_emphasis__`); the points menu marks
+  them alike (`Dropdown(styles=)`, `Hyp.__points_styles__`).
+- **hyp --think: two closes, and fast reopens.** A Claude window's left ×
+  closes it and nothing more; the right × (and Esc) closes and hands off,
+  drawn thick and red in a red ring where it will. Reopening a conversation
+  that is here, its cloud session only kept, no longer teleports it -- a
+  slow `claude --teleport` at every reopen; what was said in the cloud
+  meanwhile comes home at its next hand-off.
 - **hyp --think: a conversation begun on the phone.** hyp writes a block
   into the repository's `CLAUDE.md`, and `.hyp/cloud-conversation.py`,
   telling a cloud session hyp did not start to write its conversation's

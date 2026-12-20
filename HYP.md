@@ -525,7 +525,17 @@ was said there back.
 
 With **sessions on remote** (settings, on by default), every session is
 handed off as its window closes, so all but the one open in hyp can be
-continued on the phone.
+continued on the phone. A Claude window has two ×s: the **right** one (and
+Esc) closes and hands off -- drawn thick and red, in a red ring, whenever
+it will -- and the **left** one only closes: saved, kept here, and reopened
+at once. A conversation taken back from the cloud keeps its cloud session
+to go on in, but is not teleported again as it reopens: what was said there
+meanwhile comes home as it is next handed off.
+
+On the disk, a conversation away -- in the cloud or on the phone -- is drawn
+hollow and faint; one here, solid; the one open in a window, ringed. The
+**points** menu marks them the same way: a hollow, dim diamond for away, a
+solid one for here, bright for open.
 
 ## Arrows
 

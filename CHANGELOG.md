@@ -47,6 +47,14 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: rename a conversation from the cloud by asking.**
+  `CLAUDE.md` tells a cloud session asked to rename its conversation to run
+  `.hyp/cloud-conversation.py --rename "<title>"` (`--file` for a hyp
+  conversation whose file has no cloud id yet), commit and push; a
+  take-back adopts the title -- the file's, or, newer, the one on a cloud
+  session's `claude/*` branch, which `claude --teleport` does not always
+  check out (`claude.cloud_title`) -- unless renamed here and not yet saved
+  (`CloudHandoff._adopt_title_`).
 - **hyp --think: closing hyp hands off everything here, with a bar.**
   Every conversation here, open or closed and not away, is pushed and
   handed off to the cloud as hyp is closed: one job, "handing off before

@@ -63,6 +63,17 @@ if "--teleport" in sys.argv:  # a cloud session brought here: its record written
             f.write("written in the cloud\n")
         subprocess.run(["git", "add", "-A"], check=True)
         subprocess.run(["git", "commit", "-q", "-m", "from the cloud"], check=True)
+    if os.environ.get("FAKE_CLOUD_RENAME"):  # asked there to rename it: CLAUDE.md's script run, on a branch of its own
+        subprocess.run(["git", "checkout", "-q", "-b", "claude/fake-rename"], check=True)
+        there = {{**os.environ, "CLAUDE_CODE_REMOTE": "true", "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_" + sys.argv[-1][len("session_"):]}}
+        path = subprocess.run([sys.executable, ".hyp/cloud-conversation.py", "--rename", os.environ["FAKE_CLOUD_RENAME"]],
+                              env=there, check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "add", path], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "renamed in the cloud"], check=True)
+        if os.environ.get("FAKE_CLOUD_STAYS"):  # pushed there, and not checked out here: as --teleport may leave it
+            subprocess.run(["git", "push", "-q", "origin", "claude/fake-rename"], check=True)
+            subprocess.run(["git", "checkout", "-q", "-"], check=True)
+            subprocess.run(["git", "branch", "-q", "-D", "claude/fake-rename"], check=True)
     print("Teleporting session\nSession resumed\n\u276f ", flush=True)
     typed = sys.stdin.readline().strip()
     home = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", "here")
@@ -183,7 +194,7 @@ def cli(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))  # where the conversations handed off are recorded
     for v in ("FAKE_REPLY", "FAKE_FAIL", "FAKE_STDERR", "FAKE_TOOL", "FAKE_ACCOUNT", "FAKE_PHONE", "FAKE_FIRST_RUN",
               "FAKE_API_BILLING", "FAKE_SILENT", "FAKE_CONSENT", "FAKE_RECORD", "FAKE_CLOUD", "FAKE_CLOUD_FILE",
-              "FAKE_CLOUD_FAIL"):
+              "FAKE_CLOUD_FAIL", "FAKE_CLOUD_RENAME", "FAKE_CLOUD_STAYS"):
         monkeypatch.delenv(v, raising=False)
     return NS(runs=lambda: [json.loads(ln) for ln in log.read_text().splitlines()] if log.exists() else [])
 
@@ -2103,6 +2114,81 @@ def _begun_on_phone_(other, title="Prime gaps", branch="claude/prime-gaps-x1"):
     _sh_(other, "git", "commit", "-q", "-m", "a conversation begun in the cloud")
     _sh_(other, "git", "push", "-q", "origin", branch)
     return path
+
+
+def test_the_cloud_script_renames_this_session_s_conversation_by_its_id_or_the_file_given(tree, github):
+    claude.install_cloud_instructions(str(tree), "")
+    path = _run_cloud_script_(tree, "Prime gaps", env=CLOUD_ENV).stdout.strip()
+    done = _run_cloud_script_(tree, "--rename", "Twin  primes", env=CLOUD_ENV)
+    assert done.returncode == 0 and done.stdout.strip() == path
+    text = (tree / path).read_text()
+    assert 'title: "Twin primes"' in text and "\n# Claude · Twin primes\n" in text and "Prime gaps" not in text
+    assert claude.Session.load(str(tree / path), str(tree)).cloud == "session_01PHONEbegun", "the rest as it was"
+    other = {**CLOUD_ENV, "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_01NOFILE"}
+    missing = _run_cloud_script_(tree, "--rename", "X", env=other)
+    assert missing.returncode != 0 and "--file" in missing.stderr
+    given = _run_cloud_script_(tree, "--file", "a.md", "--rename", "X", env=other)
+    assert given.returncode != 0 and "no conversation of hyp's" in given.stderr and (tree / "a.md").read_text() == "# Alpha\n"
+    s = claude.Session(str(tree))
+    s.turns, s.resumable = [("Hi", "Hello.")], True
+    url = s.save()
+    assert _run_cloud_script_(tree, "--file", os.path.relpath(url, str(tree)), "--rename", "Greeting", env=other).returncode == 0
+    assert claude.Session.load(url, str(tree)).title() == "Greeting", "a hyp conversation's file, named by the first message"
+
+
+def test_claude_md_says_how_to_rename(tree, github):
+    claude.install_cloud_instructions(str(tree), "")
+    text = (tree / "CLAUDE.md").read_text()
+    assert "## Renaming this conversation" in text and f"{claude.CLOUD_SCRIPT_PATH} --rename" in text and "--file" in text
+
+
+def test_a_conversation_renamed_in_the_cloud_on_request_comes_home_renamed(app, saved, github, monkeypatch):
+    tree, url = saved
+    claude.install_cloud_instructions(str(tree), "")
+    s = claude.Session.load(url, str(tree))
+    s.cloud, s.away, s.cloud_seen, s.cloud_upto = "session_01RENAMED", True, 0, len(s.path())
+    s.save()
+    claude.push_files(str(tree), [claude.CLOUD_SCRIPT_PATH, "CLAUDE.md", os.path.relpath(url, str(tree))], "handed off")
+    app.snap = _snap_of_(tree)
+    monkeypatch.setenv("FAKE_CLOUD", json.dumps([["Rename it Alpha notes", "Renamed."]]))
+    monkeypatch.setenv("FAKE_CLOUD_RENAME", "Alpha notes")
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    assert window.note == "1 turn from the cloud" and window.session.title() == "Alpha notes"
+    assert claude.Session.load(url, str(tree)).title() == "Alpha notes", "saved so: not written back over"
+
+
+def test_a_rename_left_on_the_cloud_s_branch_unmerged_comes_home_too(app, saved, github, monkeypatch):
+    tree, url = saved
+    claude.install_cloud_instructions(str(tree), "")
+    s = claude.Session.load(url, str(tree))
+    s.cloud, s.away, s.cloud_seen, s.cloud_upto = "session_01RENAMED", True, 0, len(s.path())
+    s.save()
+    claude.push_files(str(tree), [claude.CLOUD_SCRIPT_PATH, "CLAUDE.md", os.path.relpath(url, str(tree))], "handed off")
+    app.snap = _snap_of_(tree)
+    monkeypatch.setenv("FAKE_CLOUD", json.dumps([["Rename it Alpha notes", "Renamed."]]))
+    monkeypatch.setenv("FAKE_CLOUD_RENAME", "Alpha: Gödel notes")
+    monkeypatch.setenv("FAKE_CLOUD_STAYS", "1")
+    app.__click_point__(_turn_(app, url, 0), 0.0)
+    window = app.center
+    assert window.note == "1 turn from the cloud" and _sh_(tree, "git", "branch", "--show-current") == "main"
+    assert window.session.title() == "Alpha: Gödel notes" and claude.Session.load(url, str(tree)).title() == "Alpha: Gödel notes"
+    assert claude.cloud_title(str(tree), url) is None, "once committed here, newer than the cloud's: none newer there"
+
+
+def test_a_title_given_here_and_not_yet_saved_wins_over_the_cloud_s(tree, github):
+    s = claude.Session(str(tree))
+    s.turns, s.resumable = [("Hi", "Hello.")], True
+    url = s.save()
+    text = open(url).read().replace(f'title: "{s.title()}"', 'title: "From the cloud"')
+    open(url, "w").write(text)
+    h = claude.CloudHandoff(s)
+    s.rename("Mine")
+    h._adopt_title_()
+    assert s.title() == "Mine"
+    s.renamed = False
+    h._adopt_title_()
+    assert s.title() == "From the cloud"
 
 
 def test_a_conversation_begun_in_the_cloud_is_found_on_its_branch_once(tree, github, other):

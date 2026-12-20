@@ -540,6 +540,13 @@ was said there back.
   the session's `claude/…` branch, commits it here, and shows it as a point
   saying *begun in the cloud*: open it, and the conversation is brought
   home, as a take-back brings any.
+- **Renamed in the cloud**: ask the cloud session to rename the
+  conversation -- "call this *Twin primes*" -- and, as `CLAUDE.md` tells
+  it, it runs `.hyp/cloud-conversation.py --rename`, which retitles the
+  conversation's file, and pushes its branch; taken back, the conversation
+  comes home under the new title (unless it was renamed in hyp
+  meanwhile). The app's own rename button does not reach hyp: Claude Code
+  offers no way to read a cloud session's name.
 - **By Remote Control** (setting **hand off to the cloud** off): hyp keeps
   the session running in a hidden terminal and connects it to the phone.
   It lives only while hyp runs, at about 250 MB a session. If Claude Code

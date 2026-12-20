@@ -790,6 +790,7 @@ class CloudHandoff:
             record, turns = self._fetch_()
         finally:
             self._lock_.release()
+        self._adopt_title_()
         came = turns[s.cloud_seen :]
         if came and s.resumable and len(s.path()) > s.cloud_upto:
             branch = s.branch(s.cloud_upto)
@@ -805,6 +806,25 @@ class CloudHandoff:
         return len(came), None
 
     # 4. Helpers ----------------------------------------------------------------
+
+    def _adopt_title_(self):
+        """The title the user asked the cloud session to give the conversation (CLOUD_INSTRUCTIONS) taken as the session's,
+        unless it was renamed here and not yet saved: as the conversation's file has it now, or -- newer -- on a cloud
+        session's `claude/*` branch (`cloud_title`), which `claude --teleport` does not always check out to merge."""
+        s = self.session
+        if s.renamed:
+            return
+        try:
+            fields, _ = front_matter(_read_(s.md_url, s.storage_options))
+        except OSError:
+            return
+        title = " ".join(str(fields.get("title") or "").split())
+        try:
+            title = cloud_title(s.root, s.md_url) or title
+        except Failed:
+            pass  # GitHub not to be asked: the file's
+        if title and title != s.title():
+            s._title_ = title
 
     def _resume_(self, files):
         """Go on in the point's own cloud session, rather than begin one: whether it could, its files pushed already.
@@ -1198,12 +1218,28 @@ If the environment variable `CLAUDE_CODE_REMOTE` is `true`, and this conversatio
 
 commit the file it prints -- that file alone -- and push your branch. Say nothing of it unless it fails. Change no
 file of hyp's conversations otherwise.
+
+## Renaming this conversation
+
+If `CLAUDE_CODE_REMOTE` is `true` and the user asks to rename this conversation -- to retitle it, call it something,
+in any words -- run
+
+    python3 {CLOUD_SCRIPT_PATH} --rename "<the new title, as the user gave it>"
+
+If it says it found no file of this conversation, and the first message named this conversation's files, run it
+again with `--file <the last file the first message named>` before `--rename`. Commit the file it prints -- that file
+alone -- and push your branch, then say in a line that it is renamed, in hyp too once hyp takes the conversation
+back. The app's own rename button does not reach hyp: this does.
 {CLOUD_END}
 """
 CLOUD_SCRIPT = '''#!/usr/bin/env python3
-"""Written by hyp, and rewritten by it: this cloud session's conversation, as a file of hyp's -- no turns yet -- in {dir}.
+"""Written by hyp, and rewritten by it: this cloud session's conversation, as a file of hyp's, in {dir}.
 
-hyp finds it on the branch this session pushes, and, opened, brings the conversation home by its cloud session's id.
+    cloud-conversation.py "<title>"                        its file written -- no turns yet -- once
+    cloud-conversation.py [--file <path>] --rename "<title>"  its file retitled
+
+hyp finds the file on the branch this session pushes, and, opened, brings the conversation home by its cloud
+session's id -- its title as the file has it.
 """
 import json
 import os
@@ -1212,25 +1248,80 @@ import time
 import uuid
 
 DIR = {dir!r}
-cse = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID", "")
-if os.environ.get("CLAUDE_CODE_REMOTE") != "true" or not cse.startswith("cse_"):
-    sys.exit("not a cloud session: nothing written")
-cloud = "session_" + cse[len("cse_"):]  # the id claude.ai/code/... and `claude --teleport` know it by
+HEADING = "# Claude · "
+
+
+def cloud_id():
+    """This cloud session's id, as claude.ai/code/... and `claude --teleport` know it: session_..."""
+    cse = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID", "")
+    if os.environ.get("CLAUDE_CODE_REMOTE") != "true" or not cse.startswith("cse_"):
+        sys.exit("not a cloud session: nothing written")
+    return "session_" + cse[len("cse_"):]
+
+
+def found(cloud):
+    """The file of the conversation whose cloud session is *cloud*, in DIR; None for none."""
+    for name in sorted(os.listdir(DIR)) if os.path.isdir(DIR) else ():
+        path = os.path.join(DIR, name)
+        if name.endswith(".md") and os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                if f"cloud: {{json.dumps(cloud)}}" in f.read(4000):
+                    return path
+    return None
+
+
+def title_of(words):
+    return " ".join(" ".join(words).split())
+
+
+def rename(path, title):
+    """The file at *path* retitled *title*: its front matter's title, and its heading."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if not text.startswith("---\\n") or "\\n---\\n" not in text[4:]:
+        sys.exit(f"{{path}} is no conversation of hyp's: nothing renamed")
+    head, body = text[4:].split("\\n---\\n", 1)
+    lines = [f"title: {{json.dumps(title)}}" if line.startswith("title: ") else line for line in head.split("\\n")]
+    if not any(line.startswith("title: ") for line in lines):
+        lines.append(f"title: {{json.dumps(title)}}")
+    rows = body.split("\\n")
+    for k, row in enumerate(rows):
+        if row.startswith(HEADING):
+            rows[k] = HEADING + title
+            break
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("---\\n" + "\\n".join(lines) + "\\n---\\n" + "\\n".join(rows))
+
+
+args = sys.argv[1:]
+given = None
+if args[:1] == ["--file"]:
+    if len(args) < 2:
+        sys.exit("--file: which file?")
+    given, args = args[1], args[2:]
+cloud = cloud_id()
+if args[:1] == ["--rename"]:
+    title = title_of(args[1:])
+    if not title:
+        sys.exit("--rename: to what?")
+    path = given or found(cloud)
+    if path is None or not os.path.isfile(path):
+        sys.exit("found no file of this conversation: give it with --file <path>")
+    rename(path, title)
+    print(path)
+    sys.exit(0)
 os.makedirs(DIR, exist_ok=True)
-for name in sorted(os.listdir(DIR)):  # written already, for this session: once
-    path = os.path.join(DIR, name)
-    if name.endswith(".md") and os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            if f"cloud: {{json.dumps(cloud)}}" in f.read(4000):
-                print(path)
-                sys.exit(0)
-title = " ".join(" ".join(sys.argv[1:]).split()) or "Begun in the cloud"
+path = found(cloud)
+if path is not None:  # written already, for this session: once
+    print(path)
+    sys.exit(0)
+title = title_of(args) or "Begun in the cloud"
 now, sid = time.strftime("%Y-%m-%dT%H:%M:%S"), str(uuid.uuid4())
 path = os.path.join(DIR, "{prefix}" + now.replace("-", "").replace(":", "").replace("T", "-") + "-" + sid[:8] + ".md")
 fields = {{"hyp": "{kind}", "session": sid, "backend": "claude-code", "started": now, "updated": now, "title": title,
           "cloud": cloud, "away": True, "cloud_seen": 0, "cloud_upto": 0, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0}}
 with open(path, "w", encoding="utf-8") as f:
-    f.write("\\n".join(["---", *(f"{{k}}: {{json.dumps(v)}}" for k, v in fields.items()), "---", "", f"# Claude · {{title}}", ""]))
+    f.write("\\n".join(["---", *(f"{{k}}: {{json.dumps(v)}}" for k, v in fields.items()), "---", "", HEADING + title, ""]))
 print(path)
 '''
 
@@ -1299,6 +1390,34 @@ def cloud_begun(root, subdir="", seen=None):
                 f.write(text + "\n")
             found.append(url)
     return found, seen
+
+
+def cloud_title(root, url):
+    """The title a cloud session gave the conversation at *url* -- its file's, on a `claude/*` branch, committed there
+    after this computer last wrote it (committed it, or saved it: its `updated`) -- the newest such; None where none did."""
+    if "://" in str(root) or github_repo(root) is None:
+        return None
+    top, remote, _ = repository(root)
+    rel = os.path.relpath(url, top)
+    _git_(top, "fetch", "--prune", remote, f"+refs/heads/claude/*:{CLOUD_REFS}/*")
+    here = int(_git_(top, "log", "-1", "--format=%ct", "HEAD", "--", rel) or 0)
+    try:  # saved here since, unless committed: its front matter's `updated`, this computer's local time
+        saved = time.mktime(time.strptime(str(front_matter(_file_text_(url) or "")[0].get("updated")), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        saved = 0
+    newest, title = max(here, int(saved)), None
+    for ref in _git_(top, "for-each-ref", "--format=%(refname)", f"{CLOUD_REFS}/").splitlines():
+        when = _git_(top, "log", "-1", "--format=%ct", ref, "--", rel)
+        if not when or int(when) <= newest:
+            continue
+        try:
+            fields, _ = front_matter(_git_(top, "show", f"{ref}:{rel}"))
+        except Failed:
+            continue  # not there: deleted on that branch
+        said = " ".join(str(fields.get("title") or "").split())
+        if said:
+            newest, title = int(when), said
+    return title
 
 
 def _file_text_(path):

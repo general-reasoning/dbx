@@ -2941,6 +2941,32 @@ def test_handed_off_again_after_the_mac_went_on_the_cloud_session_is_told_of_its
     assert "**You** (turn 2):\n\nbanana" in posted["posted"] and "(turn 1)" not in posted["posted"], "the Mac's turns since, as said"
 
 
+def test_renamed_here_the_cloud_session_is_asked_to_follow_once_as_it_is_handed_off_again(remembered, cli, tree):
+    s = remembered
+    assert s.cloud_title == s.title(), "as it went: what the cloud knows it by"
+    s.rename("Fruit")
+    s.save()
+    h = claude.CloudHandoff(s)
+    h.begin()
+    (posted,) = [r["posted"] for r in cli.runs() if "posted" in r]
+    assert posted == claude.HYP_MARK + claude.RENAMED.format(title="Fruit") + " Reply only: OK."
+    assert claude.Session.load(s.md_url, str(tree)).cloud_title == "Fruit", "told: kept so in its file"
+    claude.CloudHandoff(s).take_back()
+    claude.CloudHandoff(s).begin()
+    assert len([r for r in cli.runs() if "posted" in r]) == 1, "not renamed since: nothing told"
+
+
+def test_renamed_and_gone_on_here_the_cloud_is_told_both_in_one_message_the_name_first(remembered, cli, tree):
+    s = remembered
+    s.send("banana")
+    s.rename("Fruit")
+    s.save()
+    claude.CloudHandoff(s).begin()
+    (posted,) = [r["posted"] for r in cli.runs() if "posted" in r]
+    assert posted.startswith(claude.HYP_MARK + claude.RENAMED.format(title="Fruit") + "\n\nMeanwhile the conversation")
+    assert "**You** (turn 2):\n\nbanana" in posted and posted.count("Reply only") == 1
+
+
 def test_turns_made_in_the_cloud_since_it_was_back_come_home_as_it_opens_and_go_on_there(remembered, cli, tree, monkeypatch):
     s = remembered
     monkeypatch.setenv("FAKE_CLOUD", json.dumps([["cherry", "From the phone, later."]]))

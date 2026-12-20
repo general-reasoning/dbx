@@ -47,6 +47,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **hyp --think: renamed in hyp, the cloud session is asked to follow.**
+  A conversation keeps the title its cloud session last knew
+  (`cloud_title`, in its front matter); handed off again under another, the
+  session is asked in one message from hyp to rename itself -- ahead of the
+  turns to catch up on, where there are any.
 - **hyp --think: rename a conversation from the cloud by asking.**
   `CLAUDE.md` tells a cloud session asked to rename its conversation to run
   `.hyp/cloud-conversation.py --rename "<title>"` (`--file` for a hyp

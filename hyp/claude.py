@@ -83,6 +83,9 @@ CLOUD_PROMPT = (
     "said, and the `## Claude` section after it what you answered. Change none of them. Then say in a line that you have "
     "the conversation, and wait for the user's next message."
 )
+# Told a cloud session as it is handed off again, where the conversation was renamed in hyp since: alone, or after a catch-up.
+RENAMED = ("This conversation was renamed in hyp, on the Mac: it is now titled \u201c{title}\u201d. If you can, rename this "
+           "session so too. Its file is renamed already: run no script for it.")
 TAKE_BACK = "The conversation goes on on the Mac now. Reply only: OK."  # typed as a teleported one starts: so it is recorded here
 # What a cloud session is first told: the conversation so far, every turn as it was said -- so the phone shows it whole.
 CLOUD_OPENING = (
@@ -185,6 +188,7 @@ class Session:
         # while it is there; *cloud_seen*, how many of the cloud's turns are here; *cloud_upto*, how many of its own turns
         # the cloud has -- the turns it was given, the last time they met.
         self.cloud, self.away, self.cloud_seen, self.cloud_upto = None, False, 0, 0
+        self.cloud_title = None  # the title its cloud session last knew it by: told anew at a hand-off, where it changed
         stamp = self.started.replace("-", "").replace(":", "").replace("T", "-")
         # By its start and its id: two sessions begun in one second are two files, not one written over.
         name = f"{PREFIX}{stamp}-{self.id[:8]}.md"
@@ -209,6 +213,7 @@ class Session:
         session.cloud = fields.get("cloud") or None
         session.away = bool(fields.get("away", session.cloud is not None))  # before kept: only while away
         session.cloud_seen, session.cloud_upto = int(fields.get("cloud_seen") or 0), int(fields.get("cloud_upto") or 0)
+        session.cloud_title = fields.get("cloud_title") or None
         parent = parent_url(md_url, fields)
         if parent is not None:
             session.fork = int(fields.get("fork") or 0)
@@ -362,6 +367,8 @@ class Session:
             fields.update(start=self.start, earlier=[list(e) for e in self.earlier])
         if self.cloud:
             fields.update(cloud=self.cloud, away=self.away, cloud_seen=self.cloud_seen, cloud_upto=self.cloud_upto)
+            if self.cloud_title:
+                fields["cloud_title"] = self.cloud_title
         if self.model:
             fields["model"] = self.model
         if self.choice:
@@ -716,6 +723,7 @@ class CloudHandoff:
                 self.stop()  # the cloud session goes on: what began it here is done
                 s.cloud, self.url = m[1], m[0]
                 s.away, s.cloud_seen, s.cloud_upto = True, 0, len(s.path())
+                s.cloud_title = s.title()  # what it is called as it goes: a rename after, told at the next hand-off
                 if s.resumable:
                     s.save()  # where it went, in its file: a restart of hyp takes it back from there
                 return
@@ -818,13 +826,14 @@ class CloudHandoff:
             fields, _ = front_matter(_read_(s.md_url, s.storage_options))
         except OSError:
             return
-        title = " ".join(str(fields.get("title") or "").split())
+        merged = " ".join(str(fields.get("title") or "").split())  # the cloud's, merged in, where it differs from this
         try:
-            title = cloud_title(s.root, s.md_url) or title
+            title = cloud_title(s.root, s.md_url)
         except Failed:
-            pass  # GitHub not to be asked: the file's
-        if title and title != s.title():
-            s._title_ = title
+            title = None  # GitHub not to be asked: the file's alone
+        title = title or (merged if merged and merged != s.title() else None)
+        if title:
+            s._title_ = s.cloud_title = title  # the cloud's own: nothing to tell it, handed off again
 
     def _resume_(self, files):
         """Go on in the point's own cloud session, rather than begin one: whether it could, its files pushed already.
@@ -839,13 +848,18 @@ class CloudHandoff:
         came, branch = self.sync()
         if branch is not None:
             return False
+        renamed = s.title() if s.cloud_title is not None and s.title() != s.cloud_title else None
+        told = RENAMED.format(title=renamed) + "\n\n" if renamed else ""  # renamed here since: the cloud asked to follow, first
         if not came and last > known:  # the Mac went on, the cloud not: told of the Mac's turns, as they were said
             turns = _written_out_(s.path()[known:last], known)
             if len(turns) <= CLOUD_TEXT_CHARS:
-                self._post_(HYP_MARK + CATCH_UP_TURNS.format(turns=turns))
+                self._post_(HYP_MARK + told + CATCH_UP_TURNS.format(turns=turns))
             else:
                 said = ", then ".join(f"{f} ({how})" for f, how in files)
-                self._post_(HYP_MARK + CATCH_UP.format(first=known + 1, last=last, files=said))
+                self._post_(HYP_MARK + told + CATCH_UP.format(first=known + 1, last=last, files=said))
+        elif told:
+            self._post_(HYP_MARK + told.strip() + " Reply only: OK.")
+        s.cloud_title = s.title()
         s.away, s.cloud_upto, self.url = True, len(s.path()), f"https://claude.ai/code/{s.cloud}"
         if s.resumable:
             s.save()

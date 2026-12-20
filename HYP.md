@@ -546,7 +546,10 @@ was said there back.
   conversation's file, and pushes its branch; taken back, the conversation
   comes home under the new title (unless it was renamed in hyp
   meanwhile). The app's own rename button does not reach hyp: Claude Code
-  offers no way to read a cloud session's name.
+  offers no way to read a cloud session's name. The other way round, a
+  conversation renamed in hyp asks its cloud session to rename itself as
+  it is next handed off -- one message from hyp, with any turns to catch
+  up on.
 - **By Remote Control** (setting **hand off to the cloud** off): hyp keeps
   the session running in a hidden terminal and connects it to the phone.
   It lives only while hyp runs, at about 250 MB a session. If Claude Code

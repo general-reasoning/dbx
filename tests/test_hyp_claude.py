@@ -2813,7 +2813,7 @@ def test_a_hand_off_on_quitting_that_fails_keeps_hyp_open_saying_why_and_closing
     assert not app.__before_quit__(), "closed again: quits as it is"
 
 
-def test_the_right_x_is_plain_where_closing_hands_nothing_off(app, saved, monkeypatch):
+def test_the_right_x_is_a_plain_ring_where_closing_hands_nothing_off(app, saved, monkeypatch):
     tree, url = saved
     app.settings["sessions on remote"] = False
     app.__click_point__(_turn_(app, url, 0), 0.0)
@@ -2824,6 +2824,9 @@ def test_the_right_x_is_plain_where_closing_hands_nothing_off(app, saved, monkey
     pixels = {surf.get_at((x, y))[:3] for x in range(window.close.left, window.close.right)
               for y in range(window.close.top, window.close.bottom)}
     assert claude.CLOSE_RED not in pixels
+    r = window.close.width // 2
+    edge = {surf.get_at((window.close.centerx + dx, window.close.centery))[:3] for dx in (-r, -r + 1, r - 2, r - 1)}
+    assert thinkview.TEXT in edge, "in its ring all the same, plain"
 
 
 def test_a_message_queued_while_claude_answered_is_a_turn_of_its_own(cli):

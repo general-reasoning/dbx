@@ -2048,7 +2048,7 @@ class ClaudeWindow(EditableTitle, DocWindow):
         return self.busy() or self.doc.pending() or unshown
 
     def _draw_closes_(self, surf):
-        """The left ×, which only closes; and the right, redrawn thick and red in a ring of red where it hands off too."""
+        """The left ×, which only closes; and the right, always in a ring -- red, and thick, where it hands off too."""
         mouse = pygame.mouse.get_pos()
         self.close_here = pygame.Rect(self.rect.x + 6, self.rect.y + 6, 22, 22)
         hot = self.close_here.collidepoint(mouse)
@@ -2057,17 +2057,17 @@ class ClaudeWindow(EditableTitle, DocWindow):
         c = self.close_here.inflate(-10, -10)
         for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
             pygame.draw.line(surf, EDGE if hot else TEXT, a, b, 2)
-        if not self.hands_off_on_close():
-            return
+        heavy = self.hands_off_on_close()
         hot = self.close.collidepoint(mouse)
         pygame.draw.rect(surf, WINDOW_BG, self.close)  # the plain × under it, gone
         center, radius = self.close.center, self.close.width // 2
         if hot:
-            pygame.draw.circle(surf, (90, 30, 30), center, radius)
-        pygame.draw.circle(surf, CLOSE_RED, center, radius, 2)
+            pygame.draw.circle(surf, (90, 30, 30) if heavy else (52, 60, 76), center, radius)
+        color = CLOSE_RED if heavy else EDGE if hot else TEXT
+        pygame.draw.circle(surf, color, center, radius, 2 if heavy else 1)
         c = self.close.inflate(-12, -12)
         for a, b in ((c.topleft, c.bottomright), (c.topright, c.bottomleft)):
-            pygame.draw.line(surf, CLOSE_RED, a, b, 3)
+            pygame.draw.line(surf, color, a, b, 3 if heavy else 2)
 
     def handle(self, ev):
         """Returns "close" -- the right ×, or Esc: closed, and handed off where `hands_off_on_close` says so -- "close here"
